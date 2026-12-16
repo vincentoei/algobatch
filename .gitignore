@@ -1,0 +1,58 @@
+# Local configuration and signing credentials
+.env
+.env.*
+!.env.example
+!.env.*.example
+.aws/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Browser sessions and local automation evidence
+.auth/
+playwright/.auth/
+storageState*.json
+storage-state*.json
+/user-data/
+/browser-profile/
+/runs/
+/screenshots/
+/traces/
+trace*.zip
+playwright-report/
+test-results/
+*.log
+*.jsonl
+
+# Recruiter data and local recovery
+/inputs/
+/exports/
+/recovery/
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+*.[xX][lL][sS]
+*.[xX][lL][sS][xXmMbB]
+*.[cC][sS][vV]
+!docs/algobatch-template.xlsx
+!docs/algobatch-sample.xlsx
+!docs/discovery-baseline.csv
+~$*
+
+# Node, Electron and test outputs
+node_modules/
+dist/
+out/
+release/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# Local tools and OS metadata
+/.scratch/
+/.codex/
+/.agents/
+.DS_Store
+Thumbs.db
