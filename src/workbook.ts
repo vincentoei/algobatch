@@ -38,12 +38,12 @@ function readSheet(sheet: ExcelJS.Worksheet, headers: string[], errors: Problem[
     row.eachCell((cell, column) => {
       if (cell.value === null || cell.value === "") return
       const location = { sheet: name, cell: cell.address }
+      if (number >= 4 && column <= headers.length) first ??= cell.address
       if (cell.type === ExcelJS.ValueType.Formula) {
         errors.push({ code: "formula", ...location })
       } else if (number >= 3 && column > headers.length) {
         errors.push({ code: "column", ...location })
       } else if (number >= 4) {
-        first ??= cell.address
         if (cell.isMerged) {
           if (cell.master === cell) errors.push({ code: "merged", ...location })
           return
@@ -53,7 +53,7 @@ function readSheet(sheet: ExcelJS.Worksheet, headers: string[], errors: Problem[
         else errors.push({ code: "value", ...location })
       }
     })
-    if (!first || values.every(value => value === null)) return
+    if (!first) return
     if (name === "Assessment" && rows.length) errors.push({ code: "assessment", sheet: name, cell: first })
     rows.push({ number, values })
   })

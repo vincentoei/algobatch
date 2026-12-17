@@ -19,6 +19,8 @@ export const fixes = {
   source: { en: "Choose New, Company or Algobash.", id: "Pilih New, Company, atau Algobash." },
   type: { en: "Choose Multiple Choice or Essay.", id: "Pilih Multiple Choice atau Essay." },
   language: { en: "Choose English or Indonesian.", id: "Pilih English atau Indonesian." },
+  paket: { en: "Enter one letter for Paket.", id: "Masukkan satu huruf untuk Paket." },
+  level: { en: "Choose Beginner, Intermediate or Advanced.", id: "Pilih Beginner, Intermediate, atau Advanced." },
   name: { en: "Enter a name or fill in Role, Paket and Level.", id: "Masukkan nama atau lengkapi Role, Paket, dan Level." },
   reference: {
     en: "Use the unique Ref of a new module of this question type. Remove questions for reused modules.",
@@ -48,6 +50,12 @@ function checkMinutes(value: Value, field: string, report: Report) {
   if (!Number.isSafeInteger(minutes) || minutes <= 0) report(field, "minutes")
 }
 
+function checkToggles(fields: Record<string, Value>, names: string[], report: Report) {
+  for (const field of names) {
+    if (!["", "Yes", "No"].includes(text(fields[field]))) report(field, "toggle")
+  }
+}
+
 function entries(sheets: Sheet[], name: string, errors: Finding[]) {
   const sheet = sheets.find(sheet => sheet.name === name)
   if (!sheet) return []
@@ -64,9 +72,7 @@ export function validateWorkbook(sheets: Sheet[]) {
     if (!text(fields.Title)) report("Title", "required")
     const date = fields.Deadline
     if (text(date) && !(date instanceof Date) && !z.iso.date().safeParse(text(date)).success) report("Deadline", "date")
-    for (const field of ["Webcam", "Screen"]) {
-      if (!["", "Yes", "No"].includes(text(fields[field]))) report(field, "toggle")
-    }
+    checkToggles(fields, ["Webcam", "Screen"], report)
     if (text(fields["Expected Minutes"])) checkMinutes(fields["Expected Minutes"], "Expected Minutes", report)
     const score = numeric(fields["Passing Score"])
     if (text(fields["Passing Score"]) && !(score >= 0 && score <= 100)) report("Passing Score", "range")
@@ -80,21 +86,25 @@ export function validateWorkbook(sheets: Sheet[]) {
     byRef.set(module.ref, matches)
   }
   const choices = entries(sheets, "Multiple Choice", errors)
-  const prompts = new Set(choices.filter(({ fields }) => text(fields.Question)).map(row => row.ref))
+  const refsWithQuestions = new Set(choices.filter(({ fields }) => text(fields.Question)).map(row => row.ref))
   for (const { fields, ref, report } of modules) {
     if (!ref) report("Ref", "required")
     else if (byRef.get(ref)!.length > 1) report("Ref", "unique")
+    checkToggles(fields, ["Randomize Questions", "Randomize Options"], report)
     const source = text(fields.Source)
     if (source !== "New") {
       if (!["Company", "Algobash"].includes(source)) report("Source", "source")
       else if (!text(fields.Name)) report("Name", "required")
       continue
     }
-    if (!text(fields.Name) && !(text(fields.Role) && /^[a-z]$/i.test(text(fields.Paket))
-      && ["Beginner", "Intermediate", "Advanced"].includes(text(fields.Level)))) report("Name", "name")
+    const paket = text(fields.Paket)
+    const level = text(fields.Level)
+    if (!text(fields.Name) && !(text(fields.Role) && paket && level)) report("Name", "name")
+    if (paket && !/^[a-z]$/i.test(paket)) report("Paket", "paket")
+    if (level && !["Beginner", "Intermediate", "Advanced"].includes(level)) report("Level", "level")
     const type = text(fields.Type)
     if (!["Multiple Choice", "Essay"].includes(type)) report("Type", "type")
-    if (type === "Multiple Choice" && ref && !prompts.has(ref)) report("Ref", "questions")
+    if (type === "Multiple Choice" && ref && !refsWithQuestions.has(ref)) report("Ref", "questions")
     checkMinutes(fields.Minutes, "Minutes", report)
     if (!["English", "Indonesian"].includes(text(fields.Language))) report("Language", "language")
   }

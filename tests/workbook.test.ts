@@ -83,6 +83,7 @@ test("only merged cells require unmerging", async () => {
   expect(preview).toEqual({ ok: false, errors: [
     { code: "value", sheet: "Essay", cell: "B4" },
     { code: "merged", sheet: "Essay", cell: "B5" },
+    ...[4, 5].map(row => expect.objectContaining({ sheet: "Essay", row, field: "Ref" })),
   ] })
 })
 
@@ -177,7 +178,7 @@ test("imports four Modules and 127 questions with Excel and ISO leap dates", asy
       for (let i = 0; i < 127; i++) {
         book.getWorksheet("Multiple Choice")!.getRow(4 + i).values = [
           "m" + i % 4, "Question " + i, i % 2 ? "Single" : "Weighted", "a", "b", "c", "d", "e", "f", "g", "h",
-          ...i % 2 ? ["H"] : ["", 0, 0, 0, 0, 0, 0, 0, 0.5],
+          ...(i % 2 ? ["H"] : ["", 0, 0, 0, 0, 0, 0, 0, 0.5]),
         ]
       }
     })
@@ -185,4 +186,28 @@ test("imports four Modules and 127 questions with Excel and ISO leap dates", asy
     expect(preview.warnings).toEqual([])
     expect(preview.sheets.map(sheet => sheet.rows.length)).toEqual([1, 4, 127, 0])
   }
+})
+
+test("a formula-only question row still reports its missing Ref and options", async () => {
+  const preview = await fixture(book => {
+    addModule(book).getCell("B12").value = { formula: "1+1" }
+  })
+  expect(preview).toMatchObject({ ok: false, errors: expect.arrayContaining([
+    expect.objectContaining({ code: "formula", sheet: "Multiple Choice", cell: "B12" }),
+    ...["Ref", "A", "B", "Scoring"].map(field => expect.objectContaining({ row: 12, field })),
+  ]) })
+})
+
+test("locates invalid pasted Module dropdown values even with an explicit name", async () => {
+  const preview = await fixture(book => {
+    addModule(book)
+    const modules = book.getWorksheet("Modules")!
+    for (const [cell, value] of Object.entries({ F4: "123", G4: "Expert", M4: "Y", N4: "Maybe" })) {
+      modules.getCell(cell).value = value
+    }
+  })
+  expect(preview).toMatchObject({ ok: false, errors: expect.arrayContaining(
+    ["Paket", "Level", "Randomize Questions", "Randomize Options"].map(field =>
+      expect.objectContaining({ sheet: "Modules", row: 4, field })),
+  ) })
 })
