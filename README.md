@@ -1,6 +1,8 @@
 # Algobatch desktop
 
-The Dashboard opens in English. Open New Import, Module Library, Run History,
+The Dashboard opens in English on first launch. In Settings, choose English
+or Bahasa Indonesia. Algobatch remembers your choice in SQLite on this device.
+Open New Import, Module Library, Run History,
 Presets or Settings and use Back to return. Actions marked unavailable are
 placeholders. This version works offline and needs no Algobash account.
 

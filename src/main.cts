@@ -1,5 +1,33 @@
-import { app, BrowserWindow, Menu, session } from "electron"
+import { app, BrowserWindow, ipcMain, Menu, session } from "electron"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import type { Language } from "./preload.cjs"
+
+function withPreferences<T>(operation: (db: DatabaseSync) => T) {
+  const db = new DatabaseSync(join(app.getPath("userData"), "algobatch.sqlite"))
+  try {
+    db.exec("CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    return operation(db)
+  } finally {
+    db.close()
+  }
+}
+
+function registerPreferences() {
+  ipcMain.handle("language:read", (): Language => withPreferences(db => {
+    const row = db.prepare("SELECT value FROM preferences WHERE key = 'displayLanguage'").get()
+    return row?.value === "id" ? "id" : "en"
+  }))
+  ipcMain.handle("language:save", (event, language: unknown) => {
+    if (event.senderFrame !== event.sender.mainFrame || (language !== "en" && language !== "id")) {
+      throw new Error("Invalid language request")
+    }
+    withPreferences(db => {
+      db.prepare(`INSERT INTO preferences (key, value) VALUES ('displayLanguage', ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(language)
+    })
+  })
+}
 
 function openDashboard() {
   const window = new BrowserWindow({
@@ -7,7 +35,10 @@ function openDashboard() {
     height: 760,
     minWidth: 640,
     minHeight: 500,
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
+    webPreferences: {
+      preload: join(__dirname, "preload.cjs"),
+      sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false,
+    },
   })
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
   window.webContents.on("will-navigate", event => event.preventDefault())
@@ -25,6 +56,7 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(process.platform === "darwin"
     ? Menu.buildFromTemplate([{ role: "appMenu" }])
     : null)
+  registerPreferences()
   openDashboard()
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) openDashboard()
