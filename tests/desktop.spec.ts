@@ -211,10 +211,14 @@ test("New Import preserves workbook content and translates structural errors in 
   const invalid = testInfo.outputPath("invalid.xlsx")
   const prompt = "  Jika α ≤ 2…\n    return '✓'"
   book.getWorksheet("Multiple Choice")!.getCell("B4").value = prompt
-  book.getWorksheet("Modules")!.getCell("A8").value = " pJm-零 "
+  book.getWorksheet("Modules")!.getRow(8).values = [" pJm-零 ", "Library", "Company"]
   await book.xlsx.writeFile(valid)
   const headers = new Map(book.worksheets.map(sheet => [sheet.name, Object.values(sheet.getRow(3).values).map(String)]))
   book.getWorksheet("Modules")!.getCell("I3").value = "Wrong"
+  const choice = book.getWorksheet("Multiple Choice")!
+  choice.getCell("B5").value = prompt
+  choice.getCell("L4").value = "D"
+  choice.getCell("O5").value = null
   await book.xlsx.writeFile(invalid)
 
   await withDesktop(testInfo.outputPath("profile"), async page => {
@@ -256,6 +260,13 @@ test("New Import preserves workbook content and translates structural errors in 
       await chooseWorkbook(page, choose, invalid)
       await expect(page.getByRole("alert")).toContainText("Modules · I3")
       await expect(page.getByRole("alert")).toContainText(fix + " “Language”")
+      const english = row === "Row"
+      const alert = page.getByRole("alert")
+      await expect(alert).toContainText(`Multiple Choice · ${row} 4 · Answer`)
+      await expect(alert).toContainText(english ? "Enter one letter" : "Masukkan satu huruf")
+      await expect(alert).toContainText(`Multiple Choice · ${row} 5 · Score C`)
+      await expect(alert).toContainText(english ? "Enter a number of zero or more" : "Masukkan angka nol atau lebih")
+      await expect(page.getByRole("status")).toContainText(english ? "Review this repeated question" : "Tinjau soal yang berulang")
       await expect(page.getByRole("table")).toHaveCount(0)
     }
   })

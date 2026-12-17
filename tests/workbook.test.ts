@@ -85,3 +85,104 @@ test("only merged cells require unmerging", async () => {
     { code: "merged", sheet: "Essay", cell: "B5" },
   ] })
 })
+
+test("reports assessment, module and reference errors together, even alongside formulas", async () => {
+  const preview = await fixture(book => {
+    book.getWorksheet("Assessment")!.getRow(6).values = [" ", "2025-02-29", "Maybe", "No", 1.5, 101]
+    const modules = book.getWorksheet("Modules")!
+    modules.getRow(4).values = [" Ab ", "One", "New", "Multiple Choice", "", "", "", 0, "French"]
+    modules.getRow(5).values = ["aB", "", "Company"]
+    modules.getRow(6).values = ["lib", "Two", "Algobash"]
+    modules.getRow(7).values = ["es", "Three", "New", "Essay"]
+    modules.getRow(8).values = ["", "", "New", "SQL"]
+    modules.getRow(9).values = ["X", "Four", "Other"]
+    modules.getRow(10).values = ["empty", "Five", "New", "Multiple Choice"]
+    const choice = book.getWorksheet("Multiple Choice")!
+    for (const [i, ref] of ["missing", " lib ", "ES", "", "ab"].entries()) {
+      choice.getRow(4 + i).values = [ref, "Prompt " + i, "Single", "x", "y"]
+    }
+    choice.getCell("L4").value = { formula: "1+1" }
+    book.getWorksheet("Essay")!.getRow(9).values = ["lib", "Essay prompt"]
+  })
+  expect(preview).toMatchObject({ ok: false, errors: expect.arrayContaining([
+    ...["Title", "Deadline", "Webcam", "Expected Minutes", "Passing Score"].map(field =>
+      expect.objectContaining({ sheet: "Assessment", row: 6, field })),
+    ...[[4, "Ref"], [5, "Ref"], [5, "Name"], [4, "Minutes"], [4, "Language"], [7, "Minutes"],
+      [8, "Ref"], [8, "Type"], [8, "Name"], [9, "Source"], [10, "Ref"]].map(([row, field]) =>
+      expect.objectContaining({ sheet: "Modules", row, field })),
+    ...[4, 5, 6, 7, 8].map(row => expect.objectContaining({ sheet: "Multiple Choice", row, field: "Ref" })),
+    expect.objectContaining({ sheet: "Essay", row: 9, field: "Ref" }),
+    { code: "formula", sheet: "Multiple Choice", cell: "L4" },
+  ]) })
+})
+
+function addModule(book: ExcelJS.Workbook) {
+  book.getWorksheet("Modules")!.getRow(4).values = ["MC", "Practice", "New", "Multiple Choice", "", "", "", 10, "English"]
+  return book.getWorksheet("Multiple Choice")!
+}
+
+test("locates missing prompts, option gaps, duplicates and invalid Single keys", async () => {
+  const preview = await fixture(book => {
+    const sheet = addModule(book)
+    sheet.getRow(4).values = [" mc ", " ", "Single", "", "x", "", " x ", "", "", "", "", "C", 0]
+    sheet.getRow(6).values = ["MC", "Pick one", "Single", "x", "", "", "", "", "", "", "", "AB"]
+    sheet.getRow(7).values = ["MC", "Missing answer", "Single", "x", "y"]
+    sheet.getRow(8).values = ["MC", "Bad mode", "Other", "x", "y"]
+  })
+  expect(preview).toMatchObject({ ok: false, errors: expect.arrayContaining([
+    ...["Question", "A", "C", "D", "Answer", "Score A"].map(field => expect.objectContaining({ row: 4, field })),
+    expect.objectContaining({ row: 6, field: "B" }),
+    expect.objectContaining({ row: 6, field: "Answer" }),
+    expect.objectContaining({ row: 7, field: "Answer" }),
+    expect.objectContaining({ row: 8, field: "Scoring" }),
+  ]) })
+})
+
+test("Weighted distinguishes blank, negative, nonnumeric, zero and unused scores", async () => {
+  const preview = await fixture(book => {
+    const sheet = addModule(book)
+    sheet.getRow(4).values = ["MC", "Rate", "Weighted", "a", "b", "c", "d", "", "", "", "", "A", 0, "", -1, "no", 0]
+    sheet.getRow(5).values = ["MC", "No points", "Weighted", "a", "b", "", "", "", "", "", "", "", 0, 0]
+  })
+  if (preview.ok) throw new Error("Accepted invalid scores")
+  expect(preview.errors).toEqual(expect.arrayContaining([
+    ...["Answer", "Score B", "Score C", "Score D", "Score E"].map(field => expect.objectContaining({ row: 4, field })),
+    expect.objectContaining({ row: 5, fix: "positive" }),
+  ]))
+  expect(preview.errors).not.toContainEqual(expect.objectContaining({ field: "Score A" }))
+})
+
+test("repeated prompts are review warnings and preserve the original question text", async () => {
+  const preview = await fixture(book => {
+    const sheet = addModule(book)
+    for (const row of [4, 9]) {
+      sheet.getRow(row).values = [" mc ", row === 4 ? "Pick" : " Pick ", "Single", 0, 1, "", "", "", "", "", "", "B"]
+    }
+  })
+  expect(preview).toMatchObject({ ok: true, warnings: [
+    { sheet: "Multiple Choice", row: 9, field: "Question", fix: "repeated" },
+  ] })
+  if (preview.ok) expect(preview.sheets[2].rows[1].values[1]).toBe(" Pick ")
+})
+
+test("imports four Modules and 127 questions with Excel and ISO leap dates", async () => {
+  for (const deadline of [new Date("2028-02-29T00:00:00Z"), "2028-02-29"]) {
+    const preview = await fixture(book => {
+      book.getWorksheet("Assessment")!.getRow(4).values = ["Pilot", deadline, "Yes", "No", 40, 0]
+      for (let i = 0; i < 4; i++) {
+        book.getWorksheet("Modules")!.getRow(4 + i).values = [
+          " M" + i, "", "New", "Multiple Choice", "BA", "ABCD"[i], "Intermediate", 10, "Indonesian", "", "Business", "Analyst",
+        ]
+      }
+      for (let i = 0; i < 127; i++) {
+        book.getWorksheet("Multiple Choice")!.getRow(4 + i).values = [
+          "m" + i % 4, "Question " + i, i % 2 ? "Single" : "Weighted", "a", "b", "c", "d", "e", "f", "g", "h",
+          ...i % 2 ? ["H"] : ["", 0, 0, 0, 0, 0, 0, 0, 0.5],
+        ]
+      }
+    })
+    if (!preview.ok) throw new Error(JSON.stringify(preview.errors))
+    expect(preview.warnings).toEqual([])
+    expect(preview.sheets.map(sheet => sheet.rows.length)).toEqual([1, 4, 127, 0])
+  }
+})

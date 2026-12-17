@@ -1,3 +1,4 @@
+import { validateWorkbook, type Finding } from "./workbook-validation"
 import JSZip from "jszip"
 import { SaxesParser } from "saxes"
 import ExcelJS from "exceljs"
@@ -14,13 +15,15 @@ const columns = {
 
 const literal = z.union([z.string(), z.number(), z.boolean(), z.date(), z.null()])
 type Row = { number: number, values: z.infer<typeof literal>[] }
-type Sheet = { name: string, headers: string[], rows: Row[] }
+export type Sheet = { name: string, headers: string[], rows: Row[] }
 export type Problem =
+  | Finding
   | { code: "format" | "unreadable" }
   | { code: "missing" | "extra", sheet: string }
   | { code: "header", sheet: string, cell: string, expected: string }
   | { code: "formula" | "column" | "assessment" | "value" | "merged", sheet: string, cell: string }
-export type Preview = { ok: true, modulesOnly: boolean, sheets: Sheet[] } | { ok: false, errors: Problem[] }
+export type Preview = { ok: true, modulesOnly: boolean, sheets: Sheet[], warnings: Finding[] }
+  | { ok: false, errors: Problem[], warnings?: Finding[] }
 
 function readSheet(sheet: ExcelJS.Worksheet, headers: string[], errors: Problem[]): Sheet {
   const name = sheet.name
@@ -50,7 +53,7 @@ function readSheet(sheet: ExcelJS.Worksheet, headers: string[], errors: Problem[
         else errors.push({ code: "value", ...location })
       }
     })
-    if (!first) return
+    if (!first || values.every(value => value === null)) return
     if (name === "Assessment" && rows.length) errors.push({ code: "assessment", sheet: name, cell: first })
     rows.push({ number, values })
   })
@@ -93,6 +96,8 @@ export async function readWorkbook(name: string, bytes: ArrayBuffer): Promise<Pr
     if (!sheet) errors.push({ code: "missing", sheet: name })
     else sheets.push(readSheet(sheet, headers, errors))
   }
-  if (errors.length) return { ok: false, errors }
-  return { ok: true, modulesOnly: !sheets.find(sheet => sheet.name === "Assessment")?.rows.length, sheets }
+  const { errors: findings, warnings } = validateWorkbook(sheets)
+  errors.push(...findings)
+  if (errors.length) return { ok: false, errors, ...(warnings.length ? { warnings } : {}) }
+  return { ok: true, warnings, modulesOnly: !sheets.find(sheet => sheet.name === "Assessment")?.rows.length, sheets }
 }
