@@ -10,8 +10,8 @@ jobs:
         os: [ubuntu-22.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
@@ -45,7 +45,7 @@ jobs:
           hdiutil detach "$mount"
           trap - EXIT
           ALGOBATCH_EXECUTABLE="$app/Contents/MacOS/Algobatch" npx playwright test
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Algobatch-${{ matrix.os }}
           if-no-files-found: error
