@@ -78,14 +78,18 @@ function entries(sheets: Sheet[], name: string, errors: Finding[]) {
   })
 }
 
-function newModuleName(fields: Record<string, Value>) {
-  if (text(fields.Source) !== "New") return ""
-  const name = text(fields.Name)
-  if (name) return name
+export function moduleNameKey(name: string) {
+  return name.trim().toLowerCase()
+}
+
+function moduleNaming(fields: Record<string, Value>) {
+  const isNew = text(fields.Source) === "New"
   const role = text(fields.Role)
   const paket = text(fields.Paket)
   const level = text(fields.Level)
-  return role && paket && level ? `${role} - Paket ${paket} - ${level}` : ""
+  const generated = isNew && role && paket && level ? `${role} - Paket ${paket} - ${level}` : ""
+  const name = text(fields.Name) ? String(fields.Name) : generated
+  return { isNew, generated, name }
 }
 
 function groupModules<T>(modules: T[], keyFor: (module: T) => string) {
@@ -115,24 +119,28 @@ export function validateWorkbook(sheets: Sheet[]) {
 
   const modules = entries(sheets, "Modules", errors)
   const byRef = groupModules(modules, module => module.ref)
-  const byName = groupModules(modules, module => newModuleName(module.fields).toLowerCase())
+  const naming = new Map(modules.map(({ number, fields }) => [number, moduleNaming(fields)]))
+  const byName = groupModules(modules, ({ number }) => {
+    const { isNew, name } = naming.get(number)!
+    return isNew ? moduleNameKey(name) : ""
+  })
   const choices = entries(sheets, "Multiple Choice", errors)
   const refsWithQuestions = new Set(choices.filter(({ fields }) => text(fields.Question)).map(row => row.ref))
-  for (const { fields, ref, report } of modules) {
+  for (const { number, fields, ref, report } of modules) {
     if (!ref) report("Ref", "required")
     else if (byRef.get(ref)!.length > 1) report("Ref", "unique")
     checkToggles(fields, ["Randomize Questions", "Randomize Options"], report)
     const source = text(fields.Source)
-    if (source !== "New") {
+    const { isNew, name } = naming.get(number)!
+    if (!isNew) {
       if (!["Company", "Algobash"].includes(source)) report("Source", "source")
       else if (!text(fields.Name)) report("Name", "required")
       continue
     }
     const paket = text(fields.Paket)
     const level = text(fields.Level)
-    const name = newModuleName(fields)
     if (!name) report("Name", "name")
-    else if (byName.get(name.toLowerCase())!.length > 1) report("Name", "duplicateName")
+    else if (byName.get(moduleNameKey(name))!.length > 1) report("Name", "duplicateName")
     if (paket && !/^[a-z]$/i.test(paket)) report("Paket", "paket")
     if (level && !["Beginner", "Intermediate", "Advanced"].includes(level)) report("Level", "level")
     const type = text(fields.Type)
@@ -161,7 +169,7 @@ export function validateWorkbook(sheets: Sheet[]) {
     }
     seen.add(prompt)
   }
-  return { errors, warnings }
+  return { errors, warnings, naming }
 }
 
 const letters = [..."ABCDEFGH"]

@@ -4,10 +4,13 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import type { Language } from "./preload.cjs"
 
-function withPreferences<T>(operation: (db: DatabaseSync) => T) {
+function withDatabase<T>(operation: (db: DatabaseSync) => T) {
   const db = new DatabaseSync(join(app.getPath("userData"), "algobatch.sqlite"))
   try {
     db.exec("CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    db.exec(`CREATE TABLE IF NOT EXISTS roles (
+      id INTEGER PRIMARY KEY, name TEXT NOT NULL, abbreviation TEXT NOT NULL, normalized TEXT UNIQUE NOT NULL
+    )`)
     return operation(db)
   } finally {
     db.close()
@@ -15,7 +18,7 @@ function withPreferences<T>(operation: (db: DatabaseSync) => T) {
 }
 
 function registerPreferences() {
-  ipcMain.handle("language:read", (): Language => withPreferences(db => {
+  ipcMain.handle("language:read", (): Language => withDatabase(db => {
     const row = db.prepare("SELECT value FROM preferences WHERE key = 'displayLanguage'").get()
     return row?.value === "id" ? "id" : "en"
   }))
@@ -23,9 +26,30 @@ function registerPreferences() {
     if (event.senderFrame !== event.sender.mainFrame || (language !== "en" && language !== "id")) {
       throw new Error("Invalid language request")
     }
-    withPreferences(db => {
+    withDatabase(db => {
       db.prepare(`INSERT INTO preferences (key, value) VALUES ('displayLanguage', ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(language)
+    })
+  })
+}
+
+function registerRoles() {
+  ipcMain.handle("roles:list", event => {
+    if (event.senderFrame !== event.sender.mainFrame) throw new Error("Invalid role request")
+    return withDatabase(db => db.prepare("SELECT id, name, abbreviation FROM roles ORDER BY normalized").all())
+  })
+  ipcMain.handle("roles:save", (event, name: unknown, abbreviation: unknown, id: unknown) => {
+    if (event.senderFrame !== event.sender.mainFrame || typeof name !== "string" || !name.trim()
+      || typeof abbreviation !== "string" || !abbreviation.trim()
+      || (id !== undefined && (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1))) {
+      throw new Error("Invalid role request")
+    }
+    const values = [name.trim(), abbreviation.trim(), abbreviation.trim().toLowerCase()]
+    return withDatabase(db => {
+      const result = id === undefined
+        ? db.prepare("INSERT OR IGNORE INTO roles (name, abbreviation, normalized) VALUES (?, ?, ?)").run(...values)
+        : db.prepare("UPDATE OR IGNORE roles SET name = ?, abbreviation = ?, normalized = ? WHERE id = ?").run(...values, id)
+      return result.changes === 1
     })
   })
 }
@@ -72,6 +96,7 @@ app.whenReady().then(() => {
     return true
   })
   registerPreferences()
+  registerRoles()
   openDashboard()
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) openDashboard()

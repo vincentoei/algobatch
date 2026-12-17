@@ -1,3 +1,4 @@
+import { RoleDirectory } from "./roles"
 import { useState } from "react"
 import { createRoot } from "react-dom/client"
 import {
@@ -26,7 +27,7 @@ const messages = {
     import: { name: "New Import", action: "Choose workbook", description: "Start with an Assessment Workbook in Excel." },
     library: { name: "Module Library", action: "Search modules", description: "Find existing modules to reuse." },
     history: { name: "Run History", action: "Open run", description: "Review past runs and their results." },
-    presets: { name: "Presets", action: "Create preset", description: "Save frequently used module settings." },
+    presets: { name: "Presets", action: "Create preset", description: "Manage roles and abbreviations for module names." },
     settings: { name: "Settings", description: "Choose your display language." },
   },
   id: {
@@ -37,7 +38,7 @@ const messages = {
     import: { name: "Impor Baru", action: "Pilih buku kerja", description: "Mulai dengan buku kerja asesmen di Excel." },
     library: { name: "Pustaka Modul", action: "Cari modul", description: "Temukan modul yang sudah ada untuk digunakan kembali." },
     history: { name: "Riwayat Proses", action: "Buka proses", description: "Tinjau proses sebelumnya dan hasilnya." },
-    presets: { name: "Prasetel", action: "Buat prasetel", description: "Simpan pengaturan modul yang sering digunakan." },
+    presets: { name: "Prasetel", action: "Buat prasetel", description: "Kelola peran dan singkatan untuk nama modul." },
     settings: { name: "Pengaturan", description: "Pilih bahasa tampilan Anda." },
   },
 }
@@ -79,7 +80,7 @@ function App({ initialLanguage }: { initialLanguage: Language }) {
           <FileSpreadsheet className="mb-4 text-teal-800" size={32} />
           <p className="mb-6">{t.import.description}</p>
           <p className="mb-6 text-slate-700">{t.moduleLanguageHelp}</p>
-          <WorkbookImport language={language} action={t.import.action} />
+          <WorkbookImport active={current === "import"} language={language} action={t.import.action} />
         </section>
         {current === "import" ? null : current && CurrentIcon ? (
           <section className="rounded-2xl border border-slate-200 bg-white p-8">
@@ -96,6 +97,7 @@ function App({ initialLanguage }: { initialLanguage: Language }) {
               </label>
             ) : (
               <>
+                {current === "presets" && <RoleDirectory language={language} />}
                 <Button disabled aria-describedby="availability">{t[current].action}</Button>
                 <p id="availability" className="mt-3 text-sm text-slate-600">{t.unavailable}</p>
               </>
