@@ -1,0 +1,65 @@
+{
+  "name": "algobatch",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Prepare recruitment assessments on your desktop",
+  "author": "Vincent Oei",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && vite build && tsc src/main.cts --ignoreConfig --target es2023 --module nodenext --outDir dist --skipLibCheck",
+    "start": "npm run build && electron .",
+    "package": "npm run build && electron-builder --publish never",
+    "test": "npm run package -- --dir && playwright test"
+  },
+  "build": {
+    "appId": "com.algobatch.desktop",
+    "productName": "Algobatch",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "mac": {
+      "target": "dmg"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Office"
+    }
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "class-variance-authority": "^0.7.1",
+    "electron": "^42.11.18",
+    "electron-builder": "^26.18.0",
+    "lucide-react": "^1.93.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.3",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.4"
+  },
+  "overrides": {
+    "tar@7": "^8.1.9",
+    "app-builder-lib": {
+      "semver": "^7.8.6"
+    },
+    "@electron/asar": "^4.3.4",
+    "minimatch@9": "^11.0.13",
+    "minimatch@10": "^11.0.13",
+    "rimraf": {
+      "glob": "^14.0.9"
+    }
+  }
+}

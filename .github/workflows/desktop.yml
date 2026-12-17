@@ -1,0 +1,55 @@
+name: Desktop
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm audit
+      - run: npm run package
+      - if: runner.os == 'Linux'
+        run: |
+          artifact=(release/*.AppImage)
+          export APPIMAGE_EXTRACT_AND_RUN=1 ALGOBATCH_EXECUTABLE="$PWD/${artifact[0]}"
+          xvfb-run -a npx playwright test
+      - name: Install Windows setup EXE and test first launch
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Get-Item release/*.exe
+          $installDir = Join-Path $env:RUNNER_TEMP 'Algobatch'
+          $result = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$installDir" -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw "Setup failed with exit code $($result.ExitCode)" }
+          $env:ALGOBATCH_EXECUTABLE = Join-Path $installDir 'Algobatch.exe'
+          npx playwright test
+      - name: Install macOS app from DMG and test first launch
+        if: runner.os == 'macOS'
+        run: |
+          mount="$RUNNER_TEMP/algobatch-dmg"
+          app="$HOME/Applications/Algobatch.app"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" release/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          mkdir -p "$HOME/Applications"
+          ditto "$mount/Algobatch.app" "$app"
+          hdiutil detach "$mount"
+          trap - EXIT
+          ALGOBATCH_EXECUTABLE="$app/Contents/MacOS/Algobatch" npx playwright test
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Algobatch-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            release/*.exe
+            release/*.dmg
+            release/*.AppImage
