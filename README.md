@@ -6,6 +6,14 @@ Open New Import, Module Library, Run History,
 Presets or Settings and use Back to return. Actions marked unavailable are
 placeholders. This version works offline and needs no Algobash account.
 
+## Preview an Assessment Workbook
+
+Open New Import to download the blank template or worked example. Keep the
+four sheet names and row 3 headers, then paste values starting in row 4.
+Leave Assessment blank for Modules only. Choose the saved .xlsx file to see
+row counts and original cell values. Correct structural errors in Excel and
+choose the file again. Preview runs locally and does not start a Run.
+
 ## Open a build
 
 Use the artifact for your operating system. These development builds are unsigned.
@@ -22,7 +30,8 @@ Use Node.js 24 and npm. Run `npm ci` once, then `npm start` for a local build
 and launch. The first build needs internet access to download build tools.
 
 - `npm run typecheck` checks the main process, renderer and Playwright tests.
-- `npm test` builds the unpacked native package and drives its executable with
+- `npm run test:workbook` runs the offline reader tests with Vitest.
+- `npm test` runs the reader tests, builds the unpacked native package and drives its executable with
   Playwright in a fresh profile. On headless Linux use `xvfb-run -a npm test`.
 - `npm run package` creates the native distribution in `release/`. The Desktop
   workflow runs `npm audit` and builds on all three operating systems. It runs

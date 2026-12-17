@@ -1,0 +1,75 @@
+import ExcelJS from "exceljs"
+import { z } from "zod"
+
+const columns = {
+  Assessment: ["Title", "Deadline", "Webcam", "Screen", "Expected Minutes", "Passing Score"],
+  Modules: ["Ref", "Name", "Source", "Type", "Role", "Paket", "Level", "Minutes", "Language", "Difficulty",
+    "Category", "Positions", "Randomize Questions", "Randomize Options", "Description", "Instructions"],
+  "Multiple Choice": ["Ref", "Question", "Scoring", "A", "B", "C", "D", "E", "F", "G", "H", "Answer",
+    "Score A", "Score B", "Score C", "Score D", "Score E", "Score F", "Score G", "Score H"],
+  Essay: ["Ref", "Question", "Format", "AI Scoring", "AI Guidance"],
+}
+
+const literal = z.union([z.string(), z.number(), z.boolean(), z.date(), z.null()])
+type Row = { number: number, values: z.infer<typeof literal>[] }
+type Sheet = { name: string, headers: string[], rows: Row[] }
+export type Problem =
+  | { code: "format" | "unreadable" }
+  | { code: "missing" | "extra", sheet: string }
+  | { code: "header", sheet: string, cell: string, expected: string }
+  | { code: "formula" | "column" | "assessment" | "value", sheet: string, cell: string }
+export type Preview = { ok: true, modulesOnly: boolean, sheets: Sheet[] } | { ok: false, errors: Problem[] }
+
+function readSheet(sheet: ExcelJS.Worksheet, headers: string[], errors: Problem[]): Sheet {
+  const name = sheet.name
+  const rows: Row[] = []
+  headers.forEach((expected, index) => {
+    const cell = sheet.getCell(3, index + 1)
+    if (cell.value !== expected) errors.push({ code: "header", sheet: name, cell: cell.address, expected })
+  })
+  sheet.eachRow((row, number) => {
+    const values: Row["values"] = Array(headers.length).fill(null)
+    let first: string | undefined
+    row.eachCell((cell, column) => {
+      if (cell.value === null || cell.value === "") return
+      const location = { sheet: name, cell: cell.address }
+      if (cell.type === ExcelJS.ValueType.Formula) {
+        errors.push({ code: "formula", ...location })
+      } else if (number >= 3 && column > headers.length) {
+        errors.push({ code: "column", ...location })
+      } else if (number >= 4) {
+        first ??= cell.address
+        const value = literal.safeParse(cell.value)
+        if (value.success && !cell.isMerged) values[column - 1] = value.data
+        else errors.push({ code: "value", ...location })
+      }
+    })
+    if (!first) return
+    if (name === "Assessment" && rows.length) errors.push({ code: "assessment", sheet: name, cell: first })
+    rows.push({ number, values })
+  })
+  return { name, headers, rows }
+}
+
+export async function readWorkbook(name: string, bytes: ArrayBuffer): Promise<Preview> {
+  if (!/\.xlsx$/i.test(name)) return { ok: false, errors: [{ code: "format" }] }
+  const book = new ExcelJS.Workbook()
+  try {
+    // Template dropdowns span over a million rows. Only the cell values matter here.
+    await book.xlsx.load(bytes, { ignoreNodes: ["dataValidations"] })
+  } catch {
+    return { ok: false, errors: [{ code: "unreadable" }] }
+  }
+  const errors: Problem[] = []
+  const sheets: Sheet[] = []
+  for (const sheet of book.worksheets) {
+    if (!Object.hasOwn(columns, sheet.name)) errors.push({ code: "extra", sheet: sheet.name })
+  }
+  for (const [name, headers] of Object.entries(columns)) {
+    const sheet = book.getWorksheet(name)
+    if (!sheet) errors.push({ code: "missing", sheet: name })
+    else sheets.push(readSheet(sheet, headers, errors))
+  }
+  if (errors.length) return { ok: false, errors }
+  return { ok: true, modulesOnly: !sheets.find(sheet => sheet.name === "Assessment")?.rows.length, sheets }
+}

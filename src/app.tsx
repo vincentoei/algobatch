@@ -4,6 +4,7 @@ import {
   ArrowLeft, ArrowRight, FileSpreadsheet, History, Layers, Library, Settings, SlidersHorizontal,
 } from "lucide-react"
 import { Button } from "./components/ui/button"
+import { WorkbookImport } from "./workbook-import"
 import type { Language } from "./preload.cjs"
 import "./app.css"
 
@@ -79,7 +80,9 @@ function App({ initialLanguage }: { initialLanguage: Language }) {
             <CurrentIcon className="mb-4 text-teal-800" size={32} />
             <p className="mb-6">{t[current].description}</p>
             {current === "import" && <p className="mb-6 text-slate-700">{t.moduleLanguageHelp}</p>}
-            {current === "settings" ? (
+            {current === "import" ? (
+              <WorkbookImport language={language} action={t.import.action} />
+            ) : current === "settings" ? (
               <label className="flex flex-col items-start gap-2 font-medium">
                 {t.language}
                 <select className="rounded-lg border border-slate-400 px-3 py-2 focus:outline-teal-700"
