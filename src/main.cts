@@ -1,6 +1,9 @@
+import { SessionStore } from "./session.js"
+import { Recruiter, type Status } from "./recruiter.cjs"
+import { chromium } from "playwright-core"
 import { parsePreset } from "./preset.js"
-import { app, BrowserWindow, dialog, ipcMain, Menu, session } from "electron"
-import { chmodSync } from "node:fs"
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, session } from "electron"
+import { chmodSync, readFileSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -159,6 +162,7 @@ app.whenReady().then(() => {
     await writeFile(filePath, new Uint8Array(bytes), { flag: "wx" })
     return true
   })
+  registerRecruiter()
   registerRecovery()
   registerPreferences()
   registerRoles()
@@ -172,3 +176,24 @@ app.whenReady().then(() => {
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit()
 })
+
+function registerRecruiter() {
+  const executable = app.isPackaged
+    ? join(process.resourcesPath, "chromium", readFileSync(join(process.resourcesPath, "chromium-path"), "utf8"))
+    : chromium.executablePath()
+  const recruiter = new Recruiter(executable, new SessionStore(join(app.getPath("userData"), "recruiter.bin"), safeStorage))
+  let pending = Promise.resolve<Status>({ state: "offline" })
+  ipcMain.handle("recruiter", (event, command, identity) => {
+    if (event.senderFrame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender)) {
+      throw new Error("Invalid recruiter request")
+    }
+    pending = pending.then(async () => {
+      if (command === "connect") await recruiter.connect(identity)
+      else if (command === "signOut") await recruiter.signOut()
+      else if (command !== "check") throw new Error()
+      return recruiter.check()
+    }).catch(() => ({ state: "failed" as const }))
+    return pending
+  })
+  app.on("before-quit", () => { void recruiter.close() })
+}

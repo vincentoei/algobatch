@@ -12,10 +12,11 @@
     "start": "npm run build && electron .",
     "package": "npm run build && electron-builder --publish never",
     "test": "npm run test:workbook && npm run package -- --dir && playwright test",
-    "test:workbook": "vitest run tests/workbook.test.ts"
+    "test:workbook": "vitest run tests/workbook.test.ts tests/session.test.ts"
   },
   "build": {
     "appId": "com.algobatch.desktop",
+    "afterPack": "scripts/bundle-chromium.cjs",
     "productName": "Algobatch",
     "directories": {
       "output": "release"
@@ -74,5 +75,8 @@
         "glob": "^14.0.9"
       }
     }
+  },
+  "dependencies": {
+    "playwright-core": "1.66.0"
   }
 }

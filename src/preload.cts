@@ -1,3 +1,5 @@
+import type { Identity, Status } from "./recruiter.cjs"
+
 import type { Preset } from "./preset.js"
 import { contextBridge, ipcRenderer } from "electron"
 
@@ -34,8 +36,16 @@ const workbook = {
 
 contextBridge.exposeInMainWorld("workbook", workbook)
 
+const recruiter = {
+  connect: (identity: Identity): Promise<Status> => ipcRenderer.invoke("recruiter", "connect", identity),
+  check: (): Promise<Status> => ipcRenderer.invoke("recruiter", "check"),
+  signOut: (): Promise<Status> => ipcRenderer.invoke("recruiter", "signOut"),
+}
+contextBridge.exposeInMainWorld("recruiter", recruiter)
+
 declare global {
   interface Window {
+    recruiter: typeof recruiter
     presets: typeof presets
     roles: typeof roles
     workbook: typeof workbook

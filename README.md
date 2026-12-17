@@ -4,7 +4,24 @@ The Dashboard opens in English on first launch. In Settings, choose English
 or Bahasa Indonesia. Algobatch remembers your choice in SQLite on this device.
 Open New Import, Module Library, Run History,
 Presets or Settings and use Back to return. Actions marked unavailable are
-placeholders. This version works offline and needs no Algobash account.
+placeholders. Workbook preparation works offline without an Algobash account.
+
+## Connect to Algobash
+
+Enter your recruiter email and the exact organization name on the Dashboard.
+Choose **Connect to Algobash** and complete login and any verification challenge
+in the separate Chromium window at https://team2.algobash.com/. Keep it open.
+Algobatch checks the visible account, organization and navigation labels.
+The result shows the dashboard language independently of Settings. If the
+session expires, sign in again with the same identity. Missing or unfamiliar
+controls stop verification. This check grants no permission to make changes.
+
+**Sign out** closes the isolated browser and removes local session data.
+On systems with secure OS storage, Algobatch can restore encrypted cookies
+when you reconnect with the same email and organization. Otherwise, sign in
+again. Browser storage other than cookies is temporary. These checks use
+controlled fixtures in tests. Live identity markup still needs confirmation
+with an authorized synthetic account.
 
 ## Preview an Assessment Workbook
 
@@ -59,14 +76,15 @@ Only use builds from a trusted source that your device policy permits.
 
 ## Build and test
 
-Use Node.js 24 and npm. Run `npm ci` once, then `npm start` for a local build
+Use Node.js 24 and npm. Run `npm ci` and
+`npx playwright install --no-shell chromium` once, then `npm start` for a local build
 and launch. The first build needs internet access to download build tools.
 
 - `npm run typecheck` checks the main process, renderer and Playwright tests.
-- `npm run test:workbook` runs the offline reader tests with Vitest.
+- `npm run test:workbook` runs the offline reader and session storage tests with Vitest.
 - `npm test` runs the reader tests, builds the unpacked native package and drives its executable with
   Playwright in a fresh profile. On headless Linux use `xvfb-run -a npm test`.
-- `npm run package` creates the native distribution in `release/`. The Desktop
+- `npm run package` bundles the matching Playwright Chromium build (downloaded if missing) and creates the native distribution in `release/`. The Desktop
   workflow runs `npm audit` and builds on all three operating systems. It runs
   the Linux AppImage, installs the Windows setup EXE silently, and copies the
   macOS app from the DMG to Applications before ejecting the image. Playwright

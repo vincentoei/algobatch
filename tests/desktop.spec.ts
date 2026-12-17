@@ -685,3 +685,143 @@ test("failed autosave keeps edits visible and the next save recovers them until 
     await expect(button("Resume changes")).toHaveCount(0)
   })
 })
+
+async function dashboardFixture(desktop: ElectronApplication) {
+  await desktop.evaluate(({ app }) => {
+    const load = process.getBuiltinModule("module").createRequire(app.getAppPath() + "/package.json")
+    const { chromium } = load("playwright-core") as typeof import("playwright-core")
+    const launch = chromium.launch.bind(chromium)
+    chromium.launch = async options => {
+      if (!options?.executablePath?.startsWith(process.resourcesPath)) throw Error("Expected bundled Chromium")
+      const browser = await launch({ ...options, args: ["--host-resolver-rules=MAP * ~NOTFOUND"] })
+      browser.on("context", context => {
+        void context.route("**/*", route => route.fulfill({
+          contentType: "text/html",
+          body: `<html lang="en"><body>
+            <input type="password"><button onclick="document.body.innerHTML = '<input autocomplete=one-time-code><button onclick=dashboard()>Verify</button>'">Log in</button>
+            <script>
+            function dashboard() {
+              document.body.innerHTML = '<header><span aria-label="Account">ada@example.test</span><span aria-label="Organization">Example Labs</span></header>' +
+                '<nav><a href="/modules">Modul</a><a href="/assessments">Assessments</a></nav>' +
+                '<button onclick="english()">English</button><button onclick="indonesian()">ID</button>' +
+                '<button onclick="location.reload()">Expire</button>'
+            }
+            function english() {
+              document.querySelector("nav a").innerText = "Modules"
+              document.querySelector("nav a:last-child").innerText = "Assessments"
+            }
+            function indonesian() {
+              document.querySelector("nav a").innerText = "Modul"
+              document.querySelector("nav a:last-child").innerText = "Asesmen"
+            }
+            </script></body></html>`,
+        }))
+        context.on("page", page => Object.assign(globalThis, { recruiterPage: page }))
+      })
+      return browser
+    }
+  })
+}
+
+async function recruiterClick(desktop: ElectronApplication, text: string) {
+  await desktop.evaluate(async (_, name) => {
+    const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+    await recruiterPage.getByText(name, { exact: true }).click({ timeout: 3000 })
+  }, text)
+}
+
+async function connectFixture(page: Page, desktop: ElectronApplication) {
+  await dashboardFixture(desktop)
+  await page.getByLabel("Recruiter email").fill("ada@example.test")
+  await page.getByLabel("Organization").fill("Example Labs")
+  await page.getByRole("button", { name: "Connect to Algobash" }).click()
+  await expect(page.getByText(/Sign in directly/)).toBeVisible()
+}
+
+async function changeDashboard(desktop: ElectronApplication, script: string) {
+  await desktop.evaluate(async (_, script) => {
+    const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+    await recruiterPage.evaluate(script)
+  }, script)
+}
+
+test("recruiter completes login and 2FA in bundled Chromium before mixed controls verify", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await connectFixture(page, desktop)
+    await recruiterClick(desktop, "Log in")
+    await expect(page.getByText(/verification code/)).toBeVisible()
+    await recruiterClick(desktop, "Verify")
+    await expect(page.getByText(/Verified.*Example Labs.*ada@example.test.*Bahasa Indonesia.*English/)).toBeVisible()
+    await page.getByRole("button", { name: "Sign out" }).click()
+    await expect(page.getByLabel("Recruiter email")).toBeVisible()
+  })
+})
+
+test("changing desktop language preserves dashboard controls through expiry and reauthentication", async ({}, info) => {
+  const profile = info.outputPath("profile")
+  await withDesktop(profile, async (page, desktop) => {
+    await connectFixture(page, desktop)
+    await recruiterClick(desktop, "Log in")
+    await recruiterClick(desktop, "Verify")
+    await recruiterClick(desktop, "ID")
+    const status = page.getByRole("status")
+    await expect(status).toHaveText("Verified · Example Labs · ada@example.test · Bahasa Indonesia")
+    await page.getByRole("button", { name: "Settings" }).click()
+    await page.getByLabel("Display language").selectOption("id")
+    await page.getByRole("button", { name: "Kembali" }).click()
+    await expect(status).toHaveText("Terverifikasi · Example Labs · ada@example.test · Bahasa Indonesia")
+    await desktop.evaluate(async () => {
+      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+      await recruiterPage.getByText("Asesmen", { exact: true }).waitFor({ timeout: 2000 })
+    })
+    await recruiterClick(desktop, "English")
+    await expect(status).toHaveText("Terverifikasi · Example Labs · ada@example.test · English")
+    await recruiterClick(desktop, "Expire")
+    await expect(status).toContainText("Sesi berakhir")
+    await recruiterClick(desktop, "Log in")
+    await expect(status).toContainText("kode verifikasi")
+    await changeDashboard(desktop, `document.querySelector("button").onclick = () => {
+      dashboard()
+      document.querySelector("header span:last-child").innerText = "Other"
+    }`)
+    await recruiterClick(desktop, "Verify")
+    await expect(status).toContainText("Dihentikan")
+    await changeDashboard(desktop, "dashboard()")
+    await recruiterClick(desktop, "English")
+    await expect(status).toHaveText("Terverifikasi · Example Labs · ada@example.test · English")
+    await page.getByRole("button", { name: "Keluar" }).click()
+  })
+  await withDesktop(profile, async page => {
+    await expect(page.getByLabel("Email perekrut")).toBeVisible()
+  })
+})
+
+test("wrong identity, unsupported controls, tutorials and excluded workflows stop verification", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await connectFixture(page, desktop)
+    await recruiterClick(desktop, "Log in")
+    await recruiterClick(desktop, "Verify")
+    const status = page.getByRole("status")
+    for (const change of [
+      'document.querySelector("header span:last-child").textContent = "Other"',
+      'document.querySelector("header span").textContent = "other@example.test"',
+      'document.querySelector("nav a").textContent = "Módulos"',
+      'document.querySelector("nav").hidden = true',
+      'document.body.insertAdjacentHTML("beforeend", "<dialog open>Tutorial</dialog>")',
+      'history.replaceState({}, "", "/participants")',
+      'history.replaceState({}, "", "/invitations")',
+    ]) {
+      await expect(status).toContainText("Verified")
+      await changeDashboard(desktop, change)
+      await expect(status).toContainText("Stopped")
+      await changeDashboard(desktop, 'history.replaceState({}, "", "/"); dashboard()')
+    }
+    await expect(status).toContainText("Verified")
+    await desktop.evaluate(async () => {
+      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+      await recruiterPage.goto("https://candidate.example.test/").catch(() => {})
+    })
+    await expect(status).toContainText("Stopped")
+    await page.getByRole("button", { name: "Sign out" }).click()
+  })
+})

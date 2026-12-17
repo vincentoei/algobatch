@@ -1,0 +1,76 @@
+import { useEffect, useState } from "react"
+import type { Language } from "./preload.cjs"
+import type { Status } from "./recruiter.cjs"
+import { Button } from "./components/ui/button"
+
+const copy = {
+  en: {
+    email: "Recruiter email", organization: "Organization", connect: "Connect to Algobash",
+    signOut: "Sign out", verified: "Verified", waiting: "Opening Chromium…",
+    login: "Sign in directly in the Algobash window.",
+    challenge: "Enter your verification code in Algobash.",
+    paused: "Session expired. Sign in again in Algobash to resume.",
+    blocked: "Stopped. Check the recruiter page, email and organization. Use English or Bahasa Indonesia and close any tutorial.",
+    failed: "Could not check Algobash. Sign out and reconnect.",
+  },
+  id: {
+    email: "Email perekrut", organization: "Organisasi", connect: "Hubungkan ke Algobash",
+    signOut: "Keluar", verified: "Terverifikasi", waiting: "Membuka Chromium…",
+    login: "Masuk langsung di jendela Algobash.",
+    challenge: "Masukkan kode verifikasi Anda di Algobash.",
+    paused: "Sesi berakhir. Masuk kembali di Algobash untuk melanjutkan.",
+    blocked: "Dihentikan. Periksa halaman perekrut, email, dan organisasi. Gunakan bahasa Inggris atau Bahasa Indonesia dan tutup tutorial.",
+    failed: "Algobash tidak dapat diperiksa. Keluar lalu hubungkan kembali.",
+  },
+}
+
+export function Connection({ language }: { language: Language }) {
+  const t = copy[language]
+  const [status, setStatus] = useState<Status>({ state: "offline" })
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (busy) return
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    async function check() {
+      const next = await window.recruiter.check().catch(() => ({ state: "failed" as const }))
+      if (!active) return
+      setStatus(next)
+      if (next.state !== "offline") timer = setTimeout(check, 750)
+    }
+    void check()
+    return () => { active = false; clearTimeout(timer) }
+  }, [busy])
+
+  async function update(action: Promise<Status>) {
+    setBusy(true)
+    try { setStatus(await action) }
+    catch { setStatus({ state: "failed" }) }
+    finally { setBusy(false) }
+  }
+
+  return <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-5">
+    {status.state === "offline" ? <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
+      event.preventDefault()
+      const data = new FormData(event.currentTarget)
+      void update(window.recruiter.connect({
+        account: String(data.get("account")).trim(), organization: String(data.get("organization")).trim(),
+      }))
+    }}>
+      {(["account", "organization"] as const).map(field =>
+        <label key={field} className="grid flex-1 gap-1 text-sm font-medium">
+          {field === "account" ? t.email : t.organization}
+          <input required name={field} type={field === "account" ? "email" : "text"} maxLength={field === "account" ? 254 : 200}
+            pattern={field === "organization" ? ".*\\S.*" : undefined}
+            className="min-w-0 rounded-lg border border-slate-400 p-2 focus:outline-teal-700" />
+        </label>)}
+      <Button disabled={busy}>{busy ? t.waiting : t.connect}</Button>
+    </form> : <div className="flex items-center justify-between gap-4">
+      <p role="status" className="break-all">{status.state === "verified"
+        ? [t.verified, status.identity.organization, status.identity.account,
+          status.locale === "mixed" ? "Bahasa Indonesia / English" : status.locale === "id" ? "Bahasa Indonesia" : "English"].join(" · ")
+        : t[status.state]}</p>
+      <Button disabled={busy} className="shrink-0" onClick={() => update(window.recruiter.signOut())}>{t.signOut}</Button>
+    </div>}
+  </section>
+}
