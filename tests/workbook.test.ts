@@ -1,3 +1,4 @@
+import JSZip from "jszip"
 import ExcelJS from "exceljs"
 import { readFile } from "node:fs/promises"
 import { expect, test } from "vitest"
@@ -12,9 +13,12 @@ test("the worked example keeps source rows, ordered references and both kinds of
   ])
   const [, modules, choice, essay] = preview.sheets
   expect(modules.rows.map(row => row.values[0])).toEqual(["BA1", "PM1"])
-  expect(choice.rows[0].values[11]).toBe("B")
+  const questions = choice.rows.map(row => Object.fromEntries(
+    choice.headers.map((field, index) => [field, row.values[index]]),
+  ))
+  expect(questions[0].Answer).toBe("B")
   expect(choice.rows[1].number).toBe(5)
-  expect(choice.rows[1].values.slice(12, 16)).toEqual([10, 3, 0, null])
+  expect(questions[1]).toMatchObject({ "Score A": 10, "Score B": 3, "Score C": 0, "Score D": null })
   expect(essay.rows[0].values[1]).toContain("minggu.\nBagaimana")
 })
 
@@ -58,4 +62,26 @@ test("rejects unsupported extensions and unreadable .xlsx content", async () => 
     expect(await readWorkbook(name, new Uint8Array(valid).buffer)).toEqual({ ok: false, errors: [{ code: "format" }] })
   }
   expect(await readWorkbook("bad.xlsx", new ArrayBuffer(0))).toEqual({ ok: false, errors: [{ code: "unreadable" }] })
+})
+
+test("a renamed macro-enabled workbook is still an unsupported format", async () => {
+  const archive = await JSZip.loadAsync(await readFile("docs/algobatch-template.xlsx"))
+  const manifest = "[Content_Types].xml"
+  const xml = await archive.file(manifest)!.async("string")
+  archive.file(manifest, xml.replace("openxmlformats-officedocument.spreadsheetml.sheet.main", "ms-excel.sheet.macroEnabled.main"))
+  const preview = await readWorkbook("renamed.xlsx", await archive.generateAsync({ type: "arraybuffer" }))
+  expect(preview).toEqual({ ok: false, errors: [{ code: "format" }] })
+})
+
+test("only merged cells require unmerging", async () => {
+  const preview = await fixture(book => {
+    const sheet = book.getWorksheet("Essay")!
+    sheet.getCell("B4").value = { text: "Link", hyperlink: "https://example.invalid" }
+    sheet.getCell("B5").value = "Merged"
+    sheet.mergeCells("B5:C5")
+  })
+  expect(preview).toEqual({ ok: false, errors: [
+    { code: "value", sheet: "Essay", cell: "B4" },
+    { code: "merged", sheet: "Essay", cell: "B5" },
+  ] })
 })

@@ -1,3 +1,5 @@
+import JSZip from "jszip"
+import { SaxesParser } from "saxes"
 import ExcelJS from "exceljs"
 import { z } from "zod"
 
@@ -17,7 +19,7 @@ export type Problem =
   | { code: "format" | "unreadable" }
   | { code: "missing" | "extra", sheet: string }
   | { code: "header", sheet: string, cell: string, expected: string }
-  | { code: "formula" | "column" | "assessment" | "value", sheet: string, cell: string }
+  | { code: "formula" | "column" | "assessment" | "value" | "merged", sheet: string, cell: string }
 export type Preview = { ok: true, modulesOnly: boolean, sheets: Sheet[] } | { ok: false, errors: Problem[] }
 
 function readSheet(sheet: ExcelJS.Worksheet, headers: string[], errors: Problem[]): Sheet {
@@ -39,8 +41,12 @@ function readSheet(sheet: ExcelJS.Worksheet, headers: string[], errors: Problem[
         errors.push({ code: "column", ...location })
       } else if (number >= 4) {
         first ??= cell.address
+        if (cell.isMerged) {
+          if (cell.master === cell) errors.push({ code: "merged", ...location })
+          return
+        }
         const value = literal.safeParse(cell.value)
-        if (value.success && !cell.isMerged) values[column - 1] = value.data
+        if (value.success) values[column - 1] = value.data
         else errors.push({ code: "value", ...location })
       }
     })
@@ -51,10 +57,27 @@ function readSheet(sheet: ExcelJS.Worksheet, headers: string[], errors: Problem[
   return { name, headers, rows }
 }
 
+// ExcelJS also opens macro-enabled packages, even when renamed to .xlsx.
+async function isStandardWorkbook(bytes: ArrayBuffer) {
+  const archive = await JSZip.loadAsync(bytes)
+  const manifest = await archive.file("[Content_Types].xml")?.async("string")
+  if (!manifest) return false
+  let workbookType: string | undefined
+  const parser = new SaxesParser()
+  parser.on("opentag", ({ name, attributes }) => {
+    if (name === "Override" && attributes.PartName === "/xl/workbook.xml") {
+      workbookType = attributes.ContentType
+    }
+  })
+  parser.write(manifest).close()
+  return workbookType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+}
+
 export async function readWorkbook(name: string, bytes: ArrayBuffer): Promise<Preview> {
   if (!/\.xlsx$/i.test(name)) return { ok: false, errors: [{ code: "format" }] }
   const book = new ExcelJS.Workbook()
   try {
+    if (!await isStandardWorkbook(bytes)) return { ok: false, errors: [{ code: "format" }] }
     // Template dropdowns span over a million rows. Only the cell values matter here.
     await book.xlsx.load(bytes, { ignoreNodes: ["dataValidations"] })
   } catch {

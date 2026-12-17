@@ -213,7 +213,7 @@ test("New Import preserves workbook content and translates structural errors in 
   book.getWorksheet("Multiple Choice")!.getCell("B4").value = prompt
   book.getWorksheet("Modules")!.getCell("A8").value = " pJm-零 "
   await book.xlsx.writeFile(valid)
-  const headers = book.worksheets.map(sheet => Object.values(sheet.getRow(3).values).map(String))
+  const headers = new Map(book.worksheets.map(sheet => [sheet.name, Object.values(sheet.getRow(3).values).map(String)]))
   book.getWorksheet("Modules")!.getCell("I3").value = "Wrong"
   await book.xlsx.writeFile(invalid)
 
@@ -231,19 +231,26 @@ test("New Import preserves workbook content and translates structural errors in 
       }
       await button(destination).click()
       await chooseWorkbook(page, choose, valid)
-      for (const [index, name] of ["Assessment", "Modules", "Multiple Choice", "Essay"].entries()) {
-        await expect(page.getByRole("heading", { name: name + " (" + [1, 3, 2, 1][index] + ")" })).toBeVisible()
+      for (const [name, count] of Object.entries({ Assessment: 1, Modules: 3, "Multiple Choice": 2, Essay: 1 })) {
+        const fields = headers.get(name)!
+        await expect(page.getByRole("heading", { name: `${name} (${count})` })).toBeVisible()
         const table = page.getByRole("table", { name, exact: true })
-        await expect(table.getByRole("columnheader")).toHaveText([row, ...headers[index]])
-        const cells = await table.getByRole("cell").allTextContents()
+        await expect(table.getByRole("columnheader")).toHaveText([row, ...fields])
+        const cell = (sourceRow: number, field: string) => table.getByRole("row")
+          .filter({ has: page.getByRole("rowheader", { name: String(sourceRow), exact: true }) })
+          .getByRole("cell").nth(fields.indexOf(field))
         if (name === "Modules") {
-          expect(cells).toEqual(expect.arrayContaining(["English", "Indonesian", " pJm-零 "]))
+          await expect(cell(4, "Language")).toHaveText("English")
+          await expect(cell(5, "Language")).toHaveText("Indonesian")
+          expect(await cell(8, "Ref").textContent()).toBe(" pJm-零 ")
           await expect(table.getByRole("rowheader")).toHaveText(["4", "5", "8"])
         }
         if (name === "Multiple Choice") {
-          expect(cells[1]).toBe(prompt)
-          expect(cells[11]).toBe("B")
-          expect(cells.slice(32, 36)).toEqual(["10", "3", "0", ""])
+          expect(await cell(4, "Question").textContent()).toBe(prompt)
+          await expect(cell(4, "Answer")).toHaveText("B")
+          for (const [field, score] of Object.entries({ "Score A": "10", "Score B": "3", "Score C": "0", "Score D": "" })) {
+            await expect(cell(5, field)).toHaveText(score)
+          }
         }
       }
       await chooseWorkbook(page, choose, invalid)
