@@ -25,6 +25,14 @@ export type Problem =
 export type Preview = { ok: true, modulesOnly: boolean, sheets: Sheet[], warnings: Finding[] }
   | { ok: false, errors: Problem[], warnings?: Finding[] }
 
+// ExcelJS also converts clock times and durations to Dates anchored at the workbook epoch.
+function hasCalendarDate(value: Date, format: string, date1904: boolean) {
+  const pattern = format.replace(/"[^"]*"|\\./g, "")
+  if (/[hs]/i.test(pattern) && !/[dy]/i.test(pattern)) return false
+  const earliest = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 31)
+  return value.getTime() >= earliest && value.getUTCFullYear() <= 9999
+}
+
 function readSheet(sheet: ExcelJS.Worksheet, headers: string[], errors: Problem[]): Sheet {
   const name = sheet.name
   const rows: Row[] = []
@@ -49,8 +57,15 @@ function readSheet(sheet: ExcelJS.Worksheet, headers: string[], errors: Problem[
           return
         }
         const value = literal.safeParse(cell.value)
-        if (value.success) values[column - 1] = value.data
-        else errors.push({ code: "value", ...location })
+        if (!value.success) {
+          errors.push({ code: "value", ...location })
+          return
+        }
+        if (name === "Assessment" && headers[column - 1] === "Deadline" && value.data instanceof Date
+          && !hasCalendarDate(value.data, cell.numFmt, sheet.workbook.properties.date1904)) {
+          errors.push({ code: "validation", sheet: name, row: number, field: "Deadline", fix: "date" })
+        }
+        values[column - 1] = value.data
       }
     })
     if (!first) return

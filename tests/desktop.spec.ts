@@ -204,18 +204,25 @@ async function chooseWorkbook(page: Page, button: string, path: string) {
   await (await chooser).setFiles(path)
 }
 
-test("New Import preserves workbook content and translates structural errors in both languages", async ({}, testInfo) => {
+test("New Import preserves workbook content and translates validation feedback in both languages", async ({}, testInfo) => {
   const book = new ExcelJS.Workbook()
   await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
   const valid = testInfo.outputPath("synthetic.xlsx")
   const invalid = testInfo.outputPath("invalid.xlsx")
   const prompt = "  Jika α ≤ 2…\n    return '✓'"
-  book.getWorksheet("Multiple Choice")!.getCell("B4").value = prompt
+  const choice = book.getWorksheet("Multiple Choice")!
+  choice.getCell("B4").value = prompt
+  choice.getCell("D4").value = "return x"
+  choice.getCell("E4").value = "    return x"
   book.getWorksheet("Modules")!.getRow(8).values = [" pJm-零 ", "Library", "Company"]
   await book.xlsx.writeFile(valid)
   const headers = new Map(book.worksheets.map(sheet => [sheet.name, Object.values(sheet.getRow(3).values).map(String)]))
   book.getWorksheet("Modules")!.getCell("I3").value = "Wrong"
-  const choice = book.getWorksheet("Multiple Choice")!
+  const deadline = book.getWorksheet("Assessment")!.getCell("B4")
+  deadline.value = 0.5
+  deadline.numFmt = "hh:mm"
+  const modules = book.getWorksheet("Modules")!
+  modules.getCell("B5").value = modules.getCell("B4").value
   choice.getCell("B5").value = prompt
   choice.getCell("L4").value = "D"
   choice.getCell("O5").value = null
@@ -250,6 +257,8 @@ test("New Import preserves workbook content and translates structural errors in 
           await expect(table.getByRole("rowheader")).toHaveText(["4", "5", "8"])
         }
         if (name === "Multiple Choice") {
+          expect(await cell(4, "B").textContent()).toBe("    return x")
+          await expect(page.getByRole("status")).toContainText(row === "Row" ? "difference in indentation" : "perbedaan indentasi")
           expect(await cell(4, "Question").textContent()).toBe(prompt)
           await expect(cell(4, "Answer")).toHaveText("B")
           for (const [field, score] of Object.entries({ "Score A": "10", "Score B": "3", "Score C": "0", "Score D": "" })) {
@@ -262,6 +271,10 @@ test("New Import preserves workbook content and translates structural errors in 
       await expect(page.getByRole("alert")).toContainText(fix + " “Language”")
       const english = row === "Row"
       const alert = page.getByRole("alert")
+      await expect(alert).toContainText(`Assessment · ${row} 4 · Deadline`)
+      await expect(alert).toContainText(english ? "Enter a valid Excel date" : "Masukkan tanggal Excel yang valid")
+      await expect(alert).toContainText(`Modules · ${row} 5 · Name`)
+      await expect(alert).toContainText(english ? "Enter a different name" : "Gunakan nama yang berbeda")
       await expect(alert).toContainText(`Multiple Choice · ${row} 4 · Answer`)
       await expect(alert).toContainText(english ? "Enter one letter" : "Masukkan satu huruf")
       await expect(alert).toContainText(`Multiple Choice · ${row} 5 · Score C`)

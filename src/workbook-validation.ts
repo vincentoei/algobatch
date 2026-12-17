@@ -6,6 +6,10 @@ export const fixes = {
   score: { en: "Enter a number of zero or more.", id: "Masukkan angka nol atau lebih." },
   positive: { en: "Give at least one filled option a positive score.", id: "Beri nilai positif pada setidaknya satu opsi yang terisi." },
   gap: { en: "Fill options from A without gaps. Include at least A and B.", id: "Isi opsi mulai dari A tanpa jeda. Isi setidaknya A dan B." },
+  indentation: {
+    en: "Check that the difference in indentation between these options is intentional.",
+    id: "Pastikan perbedaan indentasi antaropsi ini disengaja.",
+  },
   distinct: { en: "Use a different option here.", id: "Gunakan opsi yang berbeda." },
   mode: { en: "Choose Single or Weighted.", id: "Pilih Single atau Weighted." },
   answer: { en: "Enter one letter (A–H) for a filled option.", id: "Masukkan satu huruf (A–H) untuk opsi yang terisi." },
@@ -15,6 +19,10 @@ export const fixes = {
   minutes: { en: "Enter a whole number of minutes above zero.", id: "Masukkan jumlah menit berupa bilangan bulat positif." },
   range: { en: "Enter a number from 0 to 100.", id: "Masukkan angka dari 0 hingga 100." },
   toggle: { en: "Choose Yes or No, or leave blank.", id: "Pilih Yes atau No, atau kosongkan." },
+  duplicateName: {
+    en: "Enter a different name for each new module with this name.",
+    id: "Gunakan nama yang berbeda untuk setiap modul baru dengan nama ini.",
+  },
   unique: { en: "Use a unique Ref and update its questions.", id: "Gunakan Ref unik dan perbarui Ref pada soal terkait." },
   source: { en: "Choose New, Company or Algobash.", id: "Pilih New, Company, atau Algobash." },
   type: { en: "Choose Multiple Choice or Essay.", id: "Pilih Multiple Choice atau Essay." },
@@ -66,6 +74,27 @@ function entries(sheets: Sheet[], name: string, errors: Finding[]) {
   })
 }
 
+function newModuleName(fields: Record<string, Value>) {
+  if (text(fields.Source) !== "New") return ""
+  const name = text(fields.Name)
+  if (name) return name
+  const role = text(fields.Role)
+  const paket = text(fields.Paket)
+  const level = text(fields.Level)
+  return role && paket && level ? `${role} - Paket ${paket} - ${level}` : ""
+}
+
+function groupModules<T>(modules: T[], keyFor: (module: T) => string) {
+  const groups = new Map<string, T[]>()
+  for (const module of modules) {
+    const key = keyFor(module)
+    const matches = groups.get(key) ?? []
+    matches.push(module)
+    groups.set(key, matches)
+  }
+  return groups
+}
+
 export function validateWorkbook(sheets: Sheet[]) {
   const errors: Finding[] = []
   for (const { fields, report } of entries(sheets, "Assessment", errors)) {
@@ -79,12 +108,8 @@ export function validateWorkbook(sheets: Sheet[]) {
   }
 
   const modules = entries(sheets, "Modules", errors)
-  const byRef = new Map<string, typeof modules>()
-  for (const module of modules) {
-    const matches = byRef.get(module.ref) ?? []
-    matches.push(module)
-    byRef.set(module.ref, matches)
-  }
+  const byRef = groupModules(modules, module => module.ref)
+  const byName = groupModules(modules, module => newModuleName(module.fields).toLowerCase())
   const choices = entries(sheets, "Multiple Choice", errors)
   const refsWithQuestions = new Set(choices.filter(({ fields }) => text(fields.Question)).map(row => row.ref))
   for (const { fields, ref, report } of modules) {
@@ -99,7 +124,9 @@ export function validateWorkbook(sheets: Sheet[]) {
     }
     const paket = text(fields.Paket)
     const level = text(fields.Level)
-    if (!text(fields.Name) && !(text(fields.Role) && paket && level)) report("Name", "name")
+    const name = newModuleName(fields)
+    if (!name) report("Name", "name")
+    else if (byName.get(name.toLowerCase())!.length > 1) report("Name", "duplicateName")
     if (paket && !/^[a-z]$/i.test(paket)) report("Paket", "paket")
     if (level && !["Beginner", "Intermediate", "Advanced"].includes(level)) report("Level", "level")
     const type = text(fields.Type)
@@ -120,10 +147,11 @@ export function validateWorkbook(sheets: Sheet[]) {
   const warnings: Finding[] = []
   const seen = new Set<string>()
   for (const { fields, number, report } of choices) {
-    checkChoice(fields, report)
+    const warn: Report = (field, fix) => warnings.push({ code: "validation", sheet: "Multiple Choice", row: number, field, fix })
+    checkChoice(fields, report, warn)
     const prompt = text(fields.Question)
     if (prompt && seen.has(prompt)) {
-      warnings.push({ code: "validation", sheet: "Multiple Choice", row: number, field: "Question", fix: "repeated" })
+      warn("Question", "repeated")
     }
     seen.add(prompt)
   }
@@ -132,14 +160,20 @@ export function validateWorkbook(sheets: Sheet[]) {
 
 const letters = [..."ABCDEFGH"]
 
-function checkChoice(fields: Record<string, Value>, report: Report) {
+function checkChoice(fields: Record<string, Value>, report: Report, warn: Report) {
   if (!text(fields.Question)) report("Question", "required")
-  const options = letters.map(letter => text(fields[letter]))
+  const options = letters.map(letter => String(fields[letter] ?? "").trimEnd())
   const last = Math.max(1, options.findLastIndex(Boolean))
   const seen = new Set<string>()
+  const unindented = new Set<string>()
   options.forEach((option, i) => {
-    if (!option && i <= last) report(letters[i], "gap")
-    if (option && seen.has(option)) report(letters[i], "distinct")
+    if (!option) {
+      if (i <= last) report(letters[i], "gap")
+      return
+    }
+    if (seen.has(option)) report(letters[i], "distinct")
+    else if (unindented.has(option.trimStart())) warn(letters[i], "indentation")
+    unindented.add(option.trimStart())
     seen.add(option)
   })
 

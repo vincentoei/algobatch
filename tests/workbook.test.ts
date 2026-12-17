@@ -125,7 +125,7 @@ function addModule(book: ExcelJS.Workbook) {
 test("locates missing prompts, option gaps, duplicates and invalid Single keys", async () => {
   const preview = await fixture(book => {
     const sheet = addModule(book)
-    sheet.getRow(4).values = [" mc ", " ", "Single", "", "x", "", " x ", "", "", "", "", "C", 0]
+    sheet.getRow(4).values = [" mc ", " ", "Single", "", "x", "", "x ", "", "", "", "", "C", 0]
     sheet.getRow(6).values = ["MC", "Pick one", "Single", "x", "", "", "", "", "", "", "", "AB"]
     sheet.getRow(7).values = ["MC", "Missing answer", "Single", "x", "y"]
     sheet.getRow(8).values = ["MC", "Bad mode", "Other", "x", "y"]
@@ -210,4 +210,42 @@ test("locates invalid pasted Module dropdown values even with an explicit name",
     ["Paket", "Level", "Randomize Questions", "Randomize Options"].map(field =>
       expect.objectContaining({ sheet: "Modules", row: 4, field })),
   ) })
+})
+
+test.each([false, true])("a time without a date is not a Deadline (date1904=%s)", async date1904 => {
+  const preview = await fixture(book => {
+    book.properties.date1904 = date1904
+    const sheet = book.getWorksheet("Assessment")!
+    sheet.getRow(4).values = ["Pilot", 0.5]
+    sheet.getCell("B4").numFmt = "hh:mm"
+  })
+  expect(preview).toMatchObject({ ok: false, errors: [
+    { sheet: "Assessment", row: 4, field: "Deadline", fix: "date" },
+  ] })
+})
+
+test("locates duplicate new Module names, including generated names, without conflating library identities", async () => {
+  const preview = await fixture(book => {
+    const modules = book.getWorksheet("Modules")!
+    const questions = book.getWorksheet("Multiple Choice")!
+    for (const [i, name] of ["Practice", " practice ", "", "BA - Paket A - Intermediate"].entries()) {
+      modules.getRow(4 + i).values = ["M" + i, name, "New", "Multiple Choice", "BA", "A", "Intermediate", 15, "English"]
+      questions.getRow(4 + i).values = ["M" + i, "Pick " + i, "Single", "a", "b", "", "", "", "", "", "", "A"]
+    }
+    modules.getRow(8).values = ["A", "Practice", "Company"]
+    modules.getRow(9).values = ["B", "Practice", "Algobash"]
+  })
+  expect(preview).toMatchObject({ ok: false, errors: [4, 5, 6, 7].map(row =>
+    ({ sheet: "Modules", row, field: "Name", fix: "duplicateName" })),
+  })
+})
+
+test("code options can differ by leading indentation and retain the original whitespace", async () => {
+  const preview = await fixture(book => {
+    addModule(book).getRow(4).values = ["MC", "Which line belongs inside the loop?", "Single",
+      "return x", "    return x", "", "", "", "", "", "", "B"]
+  })
+  if (!preview.ok) throw new Error(JSON.stringify(preview.errors))
+  expect(preview.warnings).toMatchObject([{ row: 4, field: "B", fix: "indentation" }])
+  expect(preview.sheets[2].rows[0].values.slice(3, 5)).toEqual(["return x", "    return x"])
 })
