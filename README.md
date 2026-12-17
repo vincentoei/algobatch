@@ -1,0 +1,31 @@
+# Algobatch desktop
+
+The Dashboard opens in English. Open New Import, Module Library, Run History,
+Presets or Settings and use Back to return. Actions marked unavailable are
+placeholders. This version works offline and needs no Algobash account.
+
+## Open a build
+
+Use the artifact for your operating system. These development builds are unsigned.
+Only use builds from a trusted source that your device policy permits.
+
+- **Windows** — Run the setup EXE, then open Algobatch from Start.
+- **macOS** — Open the DMG, drag Algobatch into Applications and open it there.
+- **Linux** — Allow the AppImage to run as a program in file properties and open it.
+  The host needs AppImage support (FUSE) and support for Chromium sandboxing.
+
+## Build and test
+
+Use Node.js 24 and npm. Run `npm ci` once, then `npm start` for a local build
+and launch. The first build needs internet access to download build tools.
+
+- `npm run typecheck` checks the main process, renderer and Playwright tests.
+- `npm test` builds the unpacked native package and drives its executable with
+  Playwright in a fresh profile. On headless Linux use `xvfb-run -a npm test`.
+- `npm run package` creates the native distribution in `release/`. The Desktop
+  workflow builds on all three operating systems and tests each unpacked app.
+  Installer interaction and OS signing checks remain separate manual checks.
+
+To retest a locally installed build, set `ALGOBATCH_EXECUTABLE` to the absolute
+path to the installed executable and run `npx playwright test`. The test expects
+a packaged app and uses no live tenant or recruiter data.
