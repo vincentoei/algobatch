@@ -49,5 +49,17 @@
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
     "vite": "^8.4.4"
+  },
+  "overrides": {
+    "tar@7": "^8.1.9",
+    "app-builder-lib": {
+      "semver": "^7.8.6"
+    },
+    "@electron/asar": "^4.3.4",
+    "minimatch@9": "^11.0.13",
+    "minimatch@10": "^11.0.13",
+    "rimraf": {
+      "glob": "^14.0.9"
+    }
   }
 }
