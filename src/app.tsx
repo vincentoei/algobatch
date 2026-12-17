@@ -10,11 +10,18 @@ import "./app.css"
 const icons = { import: FileSpreadsheet, library: Library, history: History, presets: SlidersHorizontal, settings: Settings }
 type Destination = keyof typeof icons
 
+// These are literal Excel sheet, column and cell values in both interfaces.
+const modulesSheet = <code lang="en">Modules</code>
+const languageColumn = <code lang="en">Language</code>
+const english = <code lang="en">English</code>
+const indonesian = <code lang="en">Indonesian</code>
+
 const messages = {
   en: {
     dashboard: "Dashboard", back: "Back", language: "Display language",
     saveError: "Could not save the display language. Try again.",
     unavailable: "Unavailable in this version",
+    moduleLanguageHelp: <>On the {modulesSheet} sheet, enter {english} or {indonesian} in the {languageColumn} column for each new module.</>,
     import: { name: "New Import", action: "Choose workbook", description: "Start with an Assessment Workbook in Excel." },
     library: { name: "Module Library", action: "Search modules", description: "Find existing modules to reuse." },
     history: { name: "Run History", action: "Open run", description: "Review past runs and their results." },
@@ -25,6 +32,7 @@ const messages = {
     dashboard: "Dasbor", back: "Kembali", language: "Bahasa tampilan",
     saveError: "Bahasa tampilan gagal disimpan. Coba lagi.",
     unavailable: "Belum tersedia dalam versi ini",
+    moduleLanguageHelp: <>Di lembar {modulesSheet}, isi kolom {languageColumn} dengan {english} atau {indonesian} untuk setiap modul baru.</>,
     import: { name: "Impor Baru", action: "Pilih buku kerja", description: "Mulai dengan buku kerja asesmen di Excel." },
     library: { name: "Pustaka Modul", action: "Cari modul", description: "Temukan modul yang sudah ada untuk digunakan kembali." },
     history: { name: "Riwayat Proses", action: "Buka proses", description: "Tinjau proses sebelumnya dan hasilnya." },
@@ -70,6 +78,7 @@ function App({ initialLanguage }: { initialLanguage: Language }) {
           <section className="rounded-2xl border border-slate-200 bg-white p-8">
             <CurrentIcon className="mb-4 text-teal-800" size={32} />
             <p className="mb-6">{t[current].description}</p>
+            {current === "import" && <p className="mb-6 text-slate-700">{t.moduleLanguageHelp}</p>}
             {current === "settings" ? (
               <label className="flex flex-col items-start gap-2 font-medium">
                 {t.language}

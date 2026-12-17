@@ -35,13 +35,15 @@ test("Settings switches the desktop and import instructions in both directions",
     await button("Kembali").click()
     await expect(page.getByRole("heading", { name: "Dasbor" })).toBeVisible()
     await button("Impor Baru").click()
+    await expect(page.getByText("Di lembar Modules, isi kolom Language dengan English atau Indonesian untuk setiap modul baru.")).toBeVisible()
     await expect(button("Pilih buku kerja")).toBeDisabled()
     await expect(page.getByText("Belum tersedia dalam versi ini")).toBeVisible()
     await button("Kembali").click()
     await button("Pengaturan").click()
     await page.getByLabel("Bahasa tampilan").selectOption("en")
     await button("Back").click()
-    await expect(button("New Import")).toBeVisible()
+    await button("New Import").click()
+    await expect(page.getByText("On the Modules sheet, enter English or Indonesian in the Language column for each new module.")).toBeVisible()
   })
 })
 
@@ -86,9 +88,11 @@ test("packaged Dashboard navigates offline and marks unavailable actions", async
   expect(urls.filter(url => /^(https?|wss?):/i.test(url))).toEqual([])
 })
 
-test("Bahasa Indonesia survives a desktop restart", async ({}, testInfo) => {
+test("each language survives restart without changing the browser locale", async ({}, testInfo) => {
   const profile = testInfo.outputPath("profile")
+  let locale: string
   await withDesktop(profile, async page => {
+    locale = await page.evaluate(() => navigator.language)
     await page.getByRole("button", { name: "Settings" }).click()
     await page.getByLabel("Display language").selectOption("id")
     await expect(page.getByRole("heading", { name: "Pengaturan" })).toBeVisible()
@@ -96,6 +100,14 @@ test("Bahasa Indonesia survives a desktop restart", async ({}, testInfo) => {
   await withDesktop(profile, async page => {
     await page.getByRole("button", { name: "Pengaturan" }).click()
     await expect(page.getByLabel("Bahasa tampilan")).toHaveValue("id")
+    expect(await page.evaluate(() => navigator.language)).toBe(locale)
+    await page.getByLabel("Bahasa tampilan").selectOption("en")
+    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible()
+  })
+  await withDesktop(profile, async page => {
+    await page.getByRole("button", { name: "Settings" }).click()
+    await expect(page.getByLabel("Display language")).toHaveValue("en")
+    expect(await page.evaluate(() => navigator.language)).toBe(locale)
   })
 })
 
