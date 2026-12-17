@@ -1,4 +1,5 @@
-import { app, BrowserWindow, ipcMain, Menu, session } from "electron"
+import { app, BrowserWindow, dialog, ipcMain, Menu, session } from "electron"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import type { Language } from "./preload.cjs"
@@ -56,6 +57,20 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(process.platform === "darwin"
     ? Menu.buildFromTemplate([{ role: "appMenu" }])
     : null)
+  ipcMain.handle("workbook:save-copy", async (event, bytes: unknown) => {
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    if (!owner || event.senderFrame !== event.sender.mainFrame || !(bytes instanceof ArrayBuffer)) {
+      throw new Error("Invalid workbook request")
+    }
+    const { canceled, filePath } = await dialog.showSaveDialog(owner, {
+      defaultPath: "algobatch-copy.xlsx", filters: [{ name: "Excel", extensions: ["xlsx"] }],
+    })
+    if (canceled) return false
+    if (!/\.xlsx$/i.test(filePath)) throw new Error("Invalid workbook extension")
+    // Exclusive creation also protects originals reached through aliases or symlinks.
+    await writeFile(filePath, new Uint8Array(bytes), { flag: "wx" })
+    return true
+  })
   registerPreferences()
   openDashboard()
   app.on("activate", () => {

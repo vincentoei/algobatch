@@ -92,27 +92,106 @@ async function isStandardWorkbook(bytes: ArrayBuffer) {
 }
 
 export async function readWorkbook(name: string, bytes: ArrayBuffer): Promise<Preview> {
-  if (!/\.xlsx$/i.test(name)) return { ok: false, errors: [{ code: "format" }] }
+  return (await openWorkbook(name, bytes)).preview
+}
+
+export async function openWorkbook(name: string, bytes: ArrayBuffer) {
+  if (!/\.xlsx$/i.test(name)) return new WorkbookDraft(undefined, "format")
   const book = new ExcelJS.Workbook()
   try {
-    if (!await isStandardWorkbook(bytes)) return { ok: false, errors: [{ code: "format" }] }
+    if (!await isStandardWorkbook(bytes)) return new WorkbookDraft(undefined, "format")
     // Template dropdowns span over a million rows. Only the cell values matter here.
     await book.xlsx.load(bytes, { ignoreNodes: ["dataValidations"] })
   } catch {
-    return { ok: false, errors: [{ code: "unreadable" }] }
+    return new WorkbookDraft(undefined, "unreadable")
   }
-  const errors: Problem[] = []
-  const sheets: Sheet[] = []
-  for (const sheet of book.worksheets) {
-    if (!Object.hasOwn(columns, sheet.name)) errors.push({ code: "extra", sheet: sheet.name })
+  return new WorkbookDraft(book)
+}
+
+export class WorkbookDraft {
+  preview: Preview
+  sheets: Sheet[] = []
+
+  constructor(private book?: ExcelJS.Workbook, failure: "format" | "unreadable" = "unreadable") {
+    this.preview = book ? this.check(book) : { ok: false, errors: [{ code: failure }] }
   }
-  for (const [name, headers] of Object.entries(columns)) {
-    const sheet = book.getWorksheet(name)
-    if (!sheet) errors.push({ code: "missing", sheet: name })
-    else sheets.push(readSheet(sheet, headers, errors))
+
+  get minutes() {
+    const modules = this.sheets.find(sheet => sheet.name === "Modules")!
+    let total = 0
+    for (const row of modules.rows) {
+      const minutes = Number(row.values[modules.headers.indexOf("Minutes")])
+      if (String(row.values[modules.headers.indexOf("Source")]).trim() !== "New"
+        || !Number.isSafeInteger(minutes) || minutes <= 0) return null
+      total += minutes
+    }
+    return total
   }
-  const { errors: findings, warnings } = validateWorkbook(sheets)
-  errors.push(...findings)
-  if (errors.length) return { ok: false, errors, ...(warnings.length ? { warnings } : {}) }
-  return { ok: true, warnings, modulesOnly: !sheets.find(sheet => sheet.name === "Assessment")?.rows.length, sheets }
+
+  text(sheet: string, address: string) {
+    const cell = this.book!.getWorksheet(sheet)!.getCell(address)
+    return cell.formula ? "=" + cell.formula : cell.text
+  }
+
+  edit(sheet: string, address: string, value: string) {
+    const book = this.book!
+    const target = book.getWorksheet(sheet)!
+    if (target.getCell(address).isMerged) target.unMergeCells(address)
+    target.getCell(address).value = value || null
+    this.preview = this.check(book)
+  }
+
+  restoreSheet(name: string, from?: string) {
+    const book = this.book!
+    if (from) {
+      const sheet = book.getWorksheet(from)!
+      // ExcelJS checks case-insensitive uniqueness against the renamed sheet itself.
+      if (from.toLowerCase() === name.toLowerCase()) sheet.name = crypto.randomUUID().slice(0, 30)
+      sheet.name = name
+    } else {
+      book.addWorksheet(name).getRow(3).values = columns[name as keyof typeof columns]
+    }
+    this.preview = this.check(book)
+  }
+
+  excludeSheet(name: string) {
+    const book = this.book!
+    book.removeWorksheet(name)
+    this.preview = this.check(book)
+  }
+
+  async exportCopy(): Promise<ArrayBuffer> {
+    if (!this.preview.ok) throw new Error("Workbook has blocking errors")
+    // Build a values-only file so formula metadata, links and embedded content cannot follow edits.
+    const copy = new ExcelJS.Workbook()
+    for (const source of this.book!.worksheets) {
+      const sheet = copy.addWorksheet(source.name)
+      source.eachRow((row, number) => row.eachCell(cell => {
+        if (cell.master !== cell) return
+        const value = cell.value
+        sheet.getCell(cell.address).value = value instanceof Date
+          ? value.toISOString().slice(0, number >= 4 && source.name === "Assessment" && Number(cell.col) === 2 ? 10 : undefined)
+          : cell.text
+      }))
+    }
+    return new Uint8Array(await copy.xlsx.writeBuffer()).buffer
+  }
+
+  private check(book: ExcelJS.Workbook): Preview {
+    const errors: Problem[] = []
+    const sheets: Sheet[] = []
+    for (const sheet of book.worksheets) {
+      if (!Object.hasOwn(columns, sheet.name)) errors.push({ code: "extra", sheet: sheet.name })
+    }
+    for (const [name, headers] of Object.entries(columns)) {
+      const sheet = book.getWorksheet(name)
+      if (!sheet) errors.push({ code: "missing", sheet: name })
+      else sheets.push(readSheet(sheet, headers, errors))
+    }
+    this.sheets = sheets
+    const { errors: findings, warnings } = validateWorkbook(sheets)
+    errors.push(...findings)
+    if (errors.length) return { ok: false, errors, ...(warnings.length ? { warnings } : {}) }
+    return { ok: true, warnings, modulesOnly: !sheets.find(sheet => sheet.name === "Assessment")?.rows.length, sheets }
+  }
 }

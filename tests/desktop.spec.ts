@@ -280,7 +280,81 @@ test("New Import preserves workbook content and translates validation feedback i
       await expect(alert).toContainText(`Multiple Choice · ${row} 5 · Score C`)
       await expect(alert).toContainText(english ? "Enter a number of zero or more" : "Masukkan angka nol atau lebih")
       await expect(page.getByRole("status")).toContainText(english ? "Review this repeated question" : "Tinjau soal yang berulang")
-      await expect(page.getByRole("table")).toHaveCount(0)
+      await expect(page.getByRole("table")).toHaveCount(4)
     }
   })
+})
+
+test("inline corrections survive language changes and Back, and only a new file can be saved", async ({}, info) => {
+  const source = info.outputPath("source.xlsx")
+  const copy = info.outputPath("corrected.xlsx")
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
+  const choice = book.getWorksheet("Multiple Choice")!
+  choice.getCell("B4").value = "  α\n    return β"
+  choice.getCell("L4").value = "Z"
+  choice.getCell("O5").value = null
+  await book.xlsx.writeFile(source)
+  const original = await readFile(source)
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    const field = page.getByRole("textbox")
+    await button("New Import").click()
+    await chooseWorkbook(page, "Choose workbook", source)
+    await expect(button("Continue")).toBeDisabled()
+    await page.getByRole("alert").getByText("Multiple Choice · Row 4 · Answer").click()
+    await expect(field).toBeFocused()
+    await field.fill("A")
+    await button("Apply correction").click()
+    await expect(button("Continue")).toBeDisabled()
+    await expect(page.getByRole("alert")).toHaveText(/Multiple Choice · Row 5 · Score C.*Enter a number/)
+    await button("Back").click()
+    await button("Settings").click()
+    await page.getByLabel("Display language").selectOption("id")
+    await button("Kembali").click()
+    await button("Impor Baru").click()
+    await expect(page.getByText("Pilih masalah atau sel untuk mengedit nilainya.")).toBeVisible()
+    await expect(page.getByRole("alert")).toHaveText(/Multiple Choice · Baris 5 · Score C.*Masukkan angka/)
+    await expect(button("Multiple Choice · Baris 4 · Answer")).toHaveText("A")
+    await page.getByRole("alert").getByText("Multiple Choice · Baris 5 · Score C").click()
+    await field.fill("0")
+    await button("Terapkan koreksi").click()
+    await button("Lanjutkan").click()
+    await button("Setujui buku kerja").click()
+    await button("Kembali ke validasi").click()
+    await button("Multiple Choice · Baris 4 · Answer").click()
+    await expect(field).toHaveValue("A")
+    await field.fill("B")
+    await button("Terapkan koreksi").click()
+    await button("Lanjutkan").click()
+    await expect(button("Setujui buku kerja")).toBeEnabled()
+    for (const path of [source, copy]) {
+      await desktop.evaluate(({ dialog }, filePath) => {
+        dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+      }, path)
+      await button("Ekspor salinan").click()
+      if (path === source) await expect(page.getByRole("alert")).toContainText("nama berkas baru")
+      else await expect(page.getByText("Salinan tersimpan.")).toBeVisible()
+    }
+    await button("Kembali ke validasi").click()
+    await chooseWorkbook(page, "Pilih buku kerja", copy)
+    await expect(button("Lanjutkan")).toBeEnabled()
+    await expect(button("Multiple Choice · Baris 4 · Answer")).toHaveText("B")
+    await expect(button("Multiple Choice · Baris 5 · Score C")).toHaveText("0")
+  })
+  expect((await readFile(source)).equals(original)).toBe(true)
+  const saved = new ExcelJS.Workbook()
+  await saved.xlsx.readFile(copy)
+  expect(saved.worksheets.map(sheet => sheet.name)).toEqual(book.worksheets.map(sheet => sheet.name))
+  choice.getCell("L4").value = "B"
+  choice.getCell("O5").value = "0"
+  for (const sheet of book.worksheets) {
+    const result = saved.getWorksheet(sheet.name)!
+    expect(result.getRow(3).values).toEqual(sheet.getRow(3).values)
+    sheet.eachRow((row, number) => {
+      if (number >= 4) row.eachCell(cell => {
+        if (!(cell.value instanceof Date)) expect(result.getCell(cell.address).value).toBe(cell.text)
+      })
+    })
+  }
 })

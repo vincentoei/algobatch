@@ -75,14 +75,17 @@ function App({ initialLanguage }: { initialLanguage: Language }) {
           </Button>
         )}
         <h1 className="mb-7 text-3xl font-semibold tracking-tight">{current ? t[current].name : t.dashboard}</h1>
-        {current && CurrentIcon ? (
+        <section hidden={current !== "import"} className="rounded-2xl border border-slate-200 bg-white p-8">
+          <FileSpreadsheet className="mb-4 text-teal-800" size={32} />
+          <p className="mb-6">{t.import.description}</p>
+          <p className="mb-6 text-slate-700">{t.moduleLanguageHelp}</p>
+          <WorkbookImport language={language} action={t.import.action} />
+        </section>
+        {current === "import" ? null : current && CurrentIcon ? (
           <section className="rounded-2xl border border-slate-200 bg-white p-8">
             <CurrentIcon className="mb-4 text-teal-800" size={32} />
             <p className="mb-6">{t[current].description}</p>
-            {current === "import" && <p className="mb-6 text-slate-700">{t.moduleLanguageHelp}</p>}
-            {current === "import" ? (
-              <WorkbookImport language={language} action={t.import.action} />
-            ) : current === "settings" ? (
+            {current === "settings" ? (
               <label className="flex flex-col items-start gap-2 font-medium">
                 {t.language}
                 <select className="rounded-lg border border-slate-400 px-3 py-2 focus:outline-teal-700"
