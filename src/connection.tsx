@@ -11,6 +11,7 @@ const copy = {
     challenge: "Enter your verification code in Algobash.",
     paused: "Session expired. Sign in again in Algobash to resume.",
     blocked: "Stopped. Check the recruiter page, email and organization. Use English or Bahasa Indonesia and close any tutorial.",
+    cleanup: "Could not sign out completely. Retry sign-out to remove local session data.",
     failed: "Could not check Algobash. Sign out and reconnect.",
   },
   id: {
@@ -20,6 +21,7 @@ const copy = {
     challenge: "Masukkan kode verifikasi Anda di Algobash.",
     paused: "Sesi berakhir. Masuk kembali di Algobash untuk melanjutkan.",
     blocked: "Dihentikan. Periksa halaman perekrut, email, dan organisasi. Gunakan bahasa Inggris atau Bahasa Indonesia dan tutup tutorial.",
+    cleanup: "Gagal keluar sepenuhnya. Coba keluar lagi untuk menghapus data sesi lokal.",
     failed: "Algobash tidak dapat diperiksa. Keluar lalu hubungkan kembali.",
   },
 }

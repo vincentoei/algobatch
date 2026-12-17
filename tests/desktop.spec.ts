@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs"
 import { DatabaseSync } from "node:sqlite"
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rmdir, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
 const executable = {
@@ -695,27 +695,29 @@ async function dashboardFixture(desktop: ElectronApplication) {
       if (!options?.executablePath?.startsWith(process.resourcesPath)) throw Error("Expected bundled Chromium")
       const browser = await launch({ ...options, args: ["--host-resolver-rules=MAP * ~NOTFOUND"] })
       browser.on("context", context => {
-        void context.route("**/*", route => route.fulfill({
-          contentType: "text/html",
-          body: `<html lang="en"><body>
-            <input type="password"><button onclick="document.body.innerHTML = '<input autocomplete=one-time-code><button onclick=dashboard()>Verify</button>'">Log in</button>
-            <script>
-            function dashboard() {
-              document.body.innerHTML = '<header><span aria-label="Account">ada@example.test</span><span aria-label="Organization">Example Labs</span></header>' +
-                '<nav><a href="/modules">Modul</a><a href="/assessments">Assessments</a></nav>' +
-                '<button onclick="english()">English</button><button onclick="indonesian()">ID</button>' +
-                '<button onclick="location.reload()">Expire</button>'
-            }
-            function english() {
-              document.querySelector("nav a").innerText = "Modules"
-              document.querySelector("nav a:last-child").innerText = "Assessments"
-            }
-            function indonesian() {
-              document.querySelector("nav a").innerText = "Modul"
-              document.querySelector("nav a:last-child").innerText = "Asesmen"
-            }
-            </script></body></html>`,
-        }))
+        void context.route("**/*", route => route.request().url().endsWith("/login")
+          ? route.fulfill({ status: 302, headers: { location: "/participants" } })
+          : route.fulfill({
+            contentType: "text/html",
+            body: `<html lang="en"><body>
+              <input type="password"><button onclick="document.body.innerHTML = '<input autocomplete=one-time-code><button onclick=dashboard()>Verify</button>'">Log in</button>
+              <script>
+              function dashboard() {
+                document.body.innerHTML = '<header><span aria-label="Account">ada@example.test</span><span aria-label="Organization">Example Labs</span></header>' +
+                  '<nav><a href="/modules">Modul</a><a href="/assessments">Assessments</a></nav>' +
+                  '<button onclick="english()">English</button><button onclick="indonesian()">ID</button>' +
+                  '<button onclick="location.reload()">Expire</button>'
+              }
+              function english() {
+                document.querySelector("nav a").innerText = "Modules"
+                document.querySelector("nav a:last-child").innerText = "Assessments"
+              }
+              function indonesian() {
+                document.querySelector("nav a").innerText = "Modul"
+                document.querySelector("nav a:last-child").innerText = "Asesmen"
+              }
+              </script></body></html>`,
+          }))
         context.on("page", page => Object.assign(globalThis, { recruiterPage: page }))
       })
       return browser
@@ -752,6 +754,12 @@ test("recruiter completes login and 2FA in bundled Chromium before mixed control
     await expect(page.getByText(/verification code/)).toBeVisible()
     await recruiterClick(desktop, "Verify")
     await expect(page.getByText(/Verified.*Example Labs.*ada@example.test.*Bahasa Indonesia.*English/)).toBeVisible()
+    // An unexpected directory makes removal fail even when tests run as root.
+    const file = info.outputPath("profile", "recruiter.bin")
+    await mkdir(file)
+    await page.getByRole("button", { name: "Sign out" }).click()
+    await expect(page.getByRole("status")).toContainText("Could not sign out")
+    await rmdir(file)
     await page.getByRole("button", { name: "Sign out" }).click()
     await expect(page.getByLabel("Recruiter email")).toBeVisible()
   })
@@ -763,19 +771,23 @@ test("changing desktop language preserves dashboard controls through expiry and 
     await connectFixture(page, desktop)
     await recruiterClick(desktop, "Log in")
     await recruiterClick(desktop, "Verify")
-    await recruiterClick(desktop, "ID")
+    await recruiterClick(desktop, "English")
     const status = page.getByRole("status")
-    await expect(status).toHaveText("Verified · Example Labs · ada@example.test · Bahasa Indonesia")
+    await expect(status).toHaveText("Verified · Example Labs · ada@example.test · English")
     await page.getByRole("button", { name: "Settings" }).click()
     await page.getByLabel("Display language").selectOption("id")
     await page.getByRole("button", { name: "Kembali" }).click()
-    await expect(status).toHaveText("Terverifikasi · Example Labs · ada@example.test · Bahasa Indonesia")
+    await expect(status).toHaveText("Terverifikasi · Example Labs · ada@example.test · English")
     await desktop.evaluate(async () => {
       const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
-      await recruiterPage.getByText("Asesmen", { exact: true }).waitFor({ timeout: 2000 })
+      await recruiterPage.getByText("Assessments", { exact: true }).waitFor({ timeout: 2000 })
     })
-    await recruiterClick(desktop, "English")
-    await expect(status).toHaveText("Terverifikasi · Example Labs · ada@example.test · English")
+    await recruiterClick(desktop, "ID")
+    await expect(status).toHaveText("Terverifikasi · Example Labs · ada@example.test · Bahasa Indonesia")
+    await changeDashboard(desktop, 'history.replaceState({}, "", "/login")')
+    await expect(status).toContainText("Sesi berakhir")
+    await changeDashboard(desktop, 'history.replaceState({}, "", "/")')
+    await expect(status).toContainText("Terverifikasi")
     await recruiterClick(desktop, "Expire")
     await expect(status).toContainText("Sesi berakhir")
     await recruiterClick(desktop, "Log in")
@@ -822,6 +834,19 @@ test("wrong identity, unsupported controls, tutorials and excluded workflows sto
       await recruiterPage.goto("https://candidate.example.test/").catch(() => {})
     })
     await expect(status).toContainText("Stopped")
+    await page.getByRole("button", { name: "Sign out" }).click()
+  })
+})
+
+test("Chromium rejects a recruiter redirect before requesting the participant destination", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await connectFixture(page, desktop)
+    const failure = await desktop.evaluate(async () => {
+      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+      return recruiterPage.goto("https://team2.algobash.com/login").then(() => "", error => String(error))
+    })
+    expect(failure).toContain("ERR_BLOCKED_BY_CLIENT")
+    await expect(page.getByRole("status")).toContainText("Stopped")
     await page.getByRole("button", { name: "Sign out" }).click()
   })
 })
