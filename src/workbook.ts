@@ -13,6 +13,14 @@ const columns = {
   Essay: ["Ref", "Question", "Format", "AI Scoring", "AI Guidance"],
 }
 
+// These are workbook contents, independent of the recruiter's display language.
+const instructions = {
+  Assessment: "One assessment per file. Leave this sheet blank to create modules only. Use YYYY-MM-DD for dates.",
+  Modules: "Start here. Give each module a unique Ref. Use the same Ref on question sheets. Row order sets assessment order.",
+  "Multiple Choice": "Single — enter the letter in Answer. Weighted — leave Answer blank and enter one score per option, including zero.",
+  Essay: "One row per new Essay module. For Hints, enter one hint per line. For Custom Prompt, enter the full prompt.",
+}
+
 const literal = z.union([z.string(), z.number(), z.boolean(), z.date(), z.null()])
 type Row = { number: number, values: z.infer<typeof literal>[] }
 export type Sheet = { name: string, headers: string[], rows: Row[] }
@@ -30,7 +38,7 @@ function hasCalendarDate(value: Date, format: string, date1904: boolean) {
   const pattern = format.replace(/"[^"]*"|\\./g, "")
   if (/[hs]/i.test(pattern) && !/[dy]/i.test(pattern)) return false
   const earliest = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 31)
-  return value.getTime() >= earliest && value.getUTCFullYear() <= 9999 && value.getTime() % 86_400_000 === 0
+  return value.getTime() >= earliest && value.getUTCFullYear() <= 9999
 }
 
 function readSheet(sheet: ExcelJS.Worksheet, headers: string[], errors: Problem[]): Sheet {
@@ -61,11 +69,7 @@ function readSheet(sheet: ExcelJS.Worksheet, headers: string[], errors: Problem[
           errors.push({ code: "value", ...location })
           return
         }
-        if (name === "Assessment" && headers[column - 1] === "Deadline" && value.data instanceof Date
-          && !hasCalendarDate(value.data, cell.numFmt, sheet.workbook.properties.date1904)) {
-          errors.push({ code: "validation", sheet: name, row: number, field: "Deadline", fix: "date" })
-        }
-        values[column - 1] = value.data
+        values[column - 1] = value.data instanceof Date ? literalText(cell) : value.data
       }
     })
     if (!first) return
@@ -119,9 +123,10 @@ function literalText(cell: ExcelJS.Cell) {
   const value = cell.value
   if (value instanceof Date) {
     const iso = value.toISOString()
-    return cell.worksheet.name === "Assessment" && Number(cell.col) === 2 && Number(cell.row) >= 4
-      && hasCalendarDate(value, cell.numFmt, cell.worksheet.workbook.properties.date1904)
-      ? iso.slice(0, 10) : iso
+    if (cell.worksheet.name !== "Assessment" || Number(cell.col) !== 2 || Number(cell.row) < 4) return iso
+    if (!hasCalendarDate(value, cell.numFmt, cell.worksheet.workbook.properties.date1904)) return iso.slice(11, -1)
+    // Excel stores wall-clock values with no timezone. Keep the time if present.
+    return iso.endsWith("T00:00:00.000Z") ? iso.slice(0, 10) : iso.slice(0, -1)
   }
   if (typeof value === "number" && Number(cell.row) >= 4) {
     const sheet = cell.worksheet.name
@@ -175,7 +180,12 @@ export class WorkbookDraft {
       if (from.toLowerCase() === name.toLowerCase()) sheet.name = crypto.randomUUID().slice(0, 30)
       sheet.name = name
     } else {
-      book.addWorksheet(name).getRow(3).values = columns[name as keyof typeof columns]
+      const key = name as keyof typeof columns
+      const sheet = book.addWorksheet(name)
+      const number = Object.keys(columns).indexOf(key) + 1
+      sheet.getCell("A1").value = `ALGOBATCH    /    0${number}    ${name}    •    v1`
+      sheet.getCell("A2").value = instructions[key]
+      sheet.getRow(3).values = columns[key]
     }
     this.preview = this.check(book)
   }

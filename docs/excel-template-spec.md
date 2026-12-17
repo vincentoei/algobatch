@@ -20,7 +20,7 @@ At most one populated row. A blank sheet selects module-only import by default. 
 | Field | Rule |
 | --- | --- |
 | Title | Required before assembly |
-| Deadline | Optional Excel date or YYYY-MM-DD. A time alone is invalid. Check calendar validity and confirm the actual cutoff and timezone before approval. |
+| Deadline | Optional Excel date or YYYY-MM-DD. Corrected copies preserve Excel dates with times as local ISO text (for example, 2028-02-29T12:30:00.000). A time alone is invalid. Check calendar validity and confirm the actual cutoff and timezone before approval. |
 | Webcam, Screen | Optional Yes or No. Blank means unresolved, never silently disable a control. Review actual settings in the app. |
 | Expected Minutes | Optional positive integer for local comparison with module totals |
 | Passing Score | Optional 0–100. Report only unless discovery confirms a supported mapping and the recruiter approves it. |

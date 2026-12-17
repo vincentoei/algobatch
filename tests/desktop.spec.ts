@@ -361,3 +361,20 @@ test("inline corrections survive language changes and Back, and only a new file 
     })
   }
 })
+
+test("repairing a missing sheet preserves the exact source name including trailing spaces", async ({}, info) => {
+  const source = info.outputPath("spaces.xlsx")
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Modules")!.name = "Modules "
+  await book.xlsx.writeFile(source)
+  await withDesktop(info.outputPath("profile"), async page => {
+    await page.getByRole("button", { name: "New Import" }).click()
+    await chooseWorkbook(page, "Choose workbook", source)
+    await page.getByRole("listitem").filter({ hasText: "Restore this sheet" }).getByRole("button").click()
+    await page.getByRole("combobox").selectOption({ index: 1 })
+    await page.getByRole("button", { name: "Apply correction" }).click()
+    await expect(page.getByRole("button", { name: "Continue" })).toBeEnabled()
+    await expect(page.getByRole("table", { name: "Modules" }).getByRole("rowheader")).toHaveText(["4", "5"])
+  })
+})

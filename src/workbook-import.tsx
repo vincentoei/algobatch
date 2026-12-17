@@ -191,7 +191,7 @@ export function WorkbookImport({ language, action }: { language: Language, actio
               {repair.code === "missing" ? (
                 <>
                   {extra.filter(name => !matches(repair.sheet) || matches(repair.sheet) === name)
-                    .map(name => <option key={name}>{name}</option>)}
+                    .map(name => <option key={name} value={name}>{name}</option>)}
                   {!matches(repair.sheet) && <option value=":blank">{t.blank}</option>}
                 </>
               ) : (

@@ -341,13 +341,46 @@ test("a shared formula remains editable after its master is replaced", async () 
   expect(draft.preview.ok).toBe(true)
 })
 
-test("export requires an explicit calendar date before discarding a deadline time", async () => {
+test("an Excel deadline with a time round-trips as local text without inventing a timezone", async () => {
   const book = new ExcelJS.Workbook()
   await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
   book.getWorksheet("Assessment")!.getCell("B4").value = new Date("2028-02-29T12:30:00Z")
   const draft = await openWorkbook("input.xlsx", await book.xlsx.writeBuffer())
-  await expect(draft.exportCopy()).rejects.toThrow()
-  expect(draft.text("Assessment", "B4")).toContain("12:30")
-  draft.edit("Assessment", "B4", "2028-02-29")
-  expect(draft.preview.ok).toBe(true)
+  expect(draft.text("Assessment", "B4")).toBe("2028-02-29T12:30:00.000")
+  const preview = await readWorkbook("copy.xlsx", await draft.exportCopy())
+  if (!preview.ok) throw new Error(JSON.stringify(preview.errors))
+  expect(preview.sheets[0].rows[0].values[1]).toBe("2028-02-29T12:30:00.000")
+})
+
+test("date options are compared as exported text before approval and after correction", async () => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
+  const sheet = book.getWorksheet("Multiple Choice")!
+  sheet.getCell("D4").value = new Date("2028-02-29")
+  sheet.getCell("D4").style = { numFmt: "yyyy-mm-dd" }
+  sheet.getCell("E4").value = "2028-02-29T00:00:00.000Z"
+  const draft = await openWorkbook("dates.xlsx", await book.xlsx.writeBuffer())
+  expect(draft.preview).toMatchObject({ ok: false, errors: [{ field: "B", fix: "distinct" }] })
+  draft.edit("Multiple Choice", "E4", "March")
+  const preview = await readWorkbook("corrected.xlsx", await draft.exportCopy())
+  if (!preview.ok) throw new Error(JSON.stringify(preview.errors))
+  expect(preview.sheets[2].rows[0].values.slice(3, 5)).toEqual(["2028-02-29T00:00:00.000Z", "March"])
+})
+
+test("blank replacement sheets restore the template identifier, instructions and headers", async () => {
+  const template = new ExcelJS.Workbook()
+  await template.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  const book = new ExcelJS.Workbook()
+  book.addWorksheet("Other")
+  const draft = await openWorkbook("empty.xlsx", await book.xlsx.writeBuffer())
+  for (const sheet of template.worksheets) draft.restoreSheet(sheet.name)
+  draft.excludeSheet("Other")
+  const copy = new ExcelJS.Workbook()
+  await copy.xlsx.load(await draft.exportCopy())
+  for (const sheet of template.worksheets) {
+    const restored = copy.getWorksheet(sheet.name)!
+    expect(restored.getCell("A1").value).toBe(sheet.getCell("A1").value)
+    expect(restored.getCell("A2").value).toBe(sheet.getCell("A2").value)
+    expect(restored.getRow(3).values).toEqual(sheet.getRow(3).values)
+  }
 })
