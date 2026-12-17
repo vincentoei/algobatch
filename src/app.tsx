@@ -4,33 +4,63 @@ import {
   ArrowLeft, ArrowRight, FileSpreadsheet, History, Layers, Library, Settings, SlidersHorizontal,
 } from "lucide-react"
 import { Button } from "./components/ui/button"
+import type { Language } from "./preload.cjs"
 import "./app.css"
 
-const destinations = [
-  {
-    name: "New Import", icon: FileSpreadsheet, action: "Choose workbook",
-    description: "Start with an Assessment Workbook in Excel.",
-  },
-  {
-    name: "Module Library", icon: Library, action: "Search modules",
-    description: "Find existing modules to reuse.",
-  },
-  {
-    name: "Run History", icon: History, action: "Open run",
-    description: "Review past runs and their results.",
-  },
-  {
-    name: "Presets", icon: SlidersHorizontal, action: "Create preset",
-    description: "Save frequently used module settings.",
-  },
-  {
-    name: "Settings", icon: Settings, action: "Change language",
-    description: "Choose your display language.",
-  },
-]
+const icons = { import: FileSpreadsheet, library: Library, history: History, presets: SlidersHorizontal, settings: Settings }
+type Destination = keyof typeof icons
 
-function App() {
-  const [current, setCurrent] = useState<typeof destinations[number]>()
+// These are literal Excel sheet, column and cell values in both interfaces.
+const modulesSheet = <code lang="en">Modules</code>
+const languageColumn = <code lang="en">Language</code>
+const english = <code lang="en">English</code>
+const indonesian = <code lang="en">Indonesian</code>
+
+const messages = {
+  en: {
+    dashboard: "Dashboard", back: "Back", language: "Display language",
+    saveError: "Could not save the display language. Try again.",
+    unavailable: "Unavailable in this version",
+    moduleLanguageHelp: <>On the {modulesSheet} sheet, enter {english} or {indonesian} in the {languageColumn} column for each new module.</>,
+    import: { name: "New Import", action: "Choose workbook", description: "Start with an Assessment Workbook in Excel." },
+    library: { name: "Module Library", action: "Search modules", description: "Find existing modules to reuse." },
+    history: { name: "Run History", action: "Open run", description: "Review past runs and their results." },
+    presets: { name: "Presets", action: "Create preset", description: "Save frequently used module settings." },
+    settings: { name: "Settings", description: "Choose your display language." },
+  },
+  id: {
+    dashboard: "Dasbor", back: "Kembali", language: "Bahasa tampilan",
+    saveError: "Bahasa tampilan gagal disimpan. Coba lagi.",
+    unavailable: "Belum tersedia dalam versi ini",
+    moduleLanguageHelp: <>Di lembar {modulesSheet}, isi kolom {languageColumn} dengan {english} atau {indonesian} untuk setiap modul baru.</>,
+    import: { name: "Impor Baru", action: "Pilih buku kerja", description: "Mulai dengan buku kerja asesmen di Excel." },
+    library: { name: "Pustaka Modul", action: "Cari modul", description: "Temukan modul yang sudah ada untuk digunakan kembali." },
+    history: { name: "Riwayat Proses", action: "Buka proses", description: "Tinjau proses sebelumnya dan hasilnya." },
+    presets: { name: "Prasetel", action: "Buat prasetel", description: "Simpan pengaturan modul yang sering digunakan." },
+    settings: { name: "Pengaturan", description: "Pilih bahasa tampilan Anda." },
+  },
+}
+
+function App({ initialLanguage }: { initialLanguage: Language }) {
+  const [language, setLanguage] = useState(initialLanguage)
+  const [saving, setSaving] = useState(false)
+  const [saveFailed, setSaveFailed] = useState(false)
+  const [current, setCurrent] = useState<Destination>()
+  const t = messages[language]
+  const CurrentIcon = current && icons[current]
+  async function changeLanguage(next: Language) {
+    setSaving(true)
+    try {
+      await window.preferences.saveLanguage(next)
+      document.documentElement.lang = next
+      setLanguage(next)
+      setSaveFailed(false)
+    } catch {
+      setSaveFailed(true)
+    } finally {
+      setSaving(false)
+    }
+  }
   return (
     <>
       <header className="flex items-center gap-2.5 border-b border-slate-200 bg-white px-8 py-5 text-xl font-bold tracking-tight">
@@ -39,24 +69,40 @@ function App() {
       </header>
       <main className="mx-auto max-w-4xl px-8 py-10">
         {current && (
-          <Button variant="ghost" className="-ml-3 mb-5" onClick={() => setCurrent(undefined)}>
-            <ArrowLeft size={16} /> Back
+          <Button variant="ghost" className="-ml-3 mb-5" disabled={saving} onClick={() => { setSaveFailed(false); setCurrent(undefined) }}>
+            <ArrowLeft size={16} /> {t.back}
           </Button>
         )}
-        <h1 className="mb-7 text-3xl font-semibold tracking-tight">{current?.name ?? "Dashboard"}</h1>
-        {current ? (
+        <h1 className="mb-7 text-3xl font-semibold tracking-tight">{current ? t[current].name : t.dashboard}</h1>
+        {current && CurrentIcon ? (
           <section className="rounded-2xl border border-slate-200 bg-white p-8">
-            <current.icon className="mb-4 text-teal-800" size={32} />
-            <p className="mb-6">{current.description}</p>
-            <Button disabled aria-describedby="availability">{current.action}</Button>
-            <p id="availability" className="mt-3 text-sm text-slate-600">Unavailable in this version</p>
+            <CurrentIcon className="mb-4 text-teal-800" size={32} />
+            <p className="mb-6">{t[current].description}</p>
+            {current === "import" && <p className="mb-6 text-slate-700">{t.moduleLanguageHelp}</p>}
+            {current === "settings" ? (
+              <label className="flex flex-col items-start gap-2 font-medium">
+                {t.language}
+                <select className="rounded-lg border border-slate-400 px-3 py-2 focus:outline-teal-700"
+                  disabled={saving} value={language} onChange={event => changeLanguage(event.target.value as Language)}>
+                  <option lang="en" value="en">English</option>
+                  <option lang="id" value="id">Bahasa Indonesia</option>
+                </select>
+              </label>
+            ) : (
+              <>
+                <Button disabled aria-describedby="availability">{t[current].action}</Button>
+                <p id="availability" className="mt-3 text-sm text-slate-600">{t.unavailable}</p>
+              </>
+            )}
+            {saveFailed && <p role="alert" className="mt-3 text-red-800">{t.saveError}</p>}
           </section>
         ) : (
           <nav className="grid gap-4 min-[760px]:grid-cols-2">
-            {destinations.map(destination => {
-              const { name, description, icon: Icon } = destination
+            {(Object.keys(icons) as Destination[]).map(destination => {
+              const { name, description } = t[destination]
+              const Icon = icons[destination]
               return (
-                <Button key={name} variant="tile" aria-label={name} onClick={() => setCurrent(destination)}
+                <Button key={destination} variant="tile" aria-label={name} onClick={() => setCurrent(destination)}
                   className="group first:col-span-full first:border-teal-800 first:bg-teal-800 first:py-8 first:text-white first:hover:bg-teal-900">
                   <Icon className="size-11 shrink-0 rounded-xl bg-teal-50 p-2.5 text-teal-800" />
                   <span>
@@ -74,4 +120,7 @@ function App() {
   )
 }
 
-createRoot(document.getElementById("root")!).render(<App />)
+window.preferences.readLanguage().catch(() => "en" as const).then(language => {
+  document.documentElement.lang = language
+  createRoot(document.getElementById("root")!).render(<App initialLanguage={language} />)
+})
