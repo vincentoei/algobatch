@@ -20,6 +20,20 @@ with an Algobatch note. Changing Role, Paket or Level in Algobatch starts a
 fresh name without the previous version suffix. Typed names and names without
 the note stay fixed. Choose **Use generated name** to resume automatic naming.
 
+## Reuse Module settings
+
+In Presets, save a named preset on this device. Each Level has an editable
+difficulty mapping. Modules without a Level use the fallback difficulty.
+Check availability in Algobash before relying on these offline choices.
+
+In New Import, apply a preset to fill blank settings on new Modules.
+Applying another preset updates preset values in the open workbook.
+Imported values and individual corrections take precedence. Randomization
+applies only to Multiple Choice. Existing Modules, Webcam and Screen stay
+unchanged. Review the values before approving. Use **Export copy** and reopen
+that copy to keep the effective values after restarting. The original file
+stays unchanged.
+
 ## Open a build
 
 Use the artifact for your operating system. These development builds are unsigned.

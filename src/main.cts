@@ -1,3 +1,4 @@
+import { parsePreset } from "./preset.cjs"
 import { app, BrowserWindow, dialog, ipcMain, Menu, session } from "electron"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -11,6 +12,7 @@ function withDatabase<T>(operation: (db: DatabaseSync) => T) {
     db.exec(`CREATE TABLE IF NOT EXISTS roles (
       id INTEGER PRIMARY KEY, name TEXT NOT NULL, abbreviation TEXT NOT NULL, normalized TEXT UNIQUE NOT NULL
     )`)
+    db.exec("CREATE TABLE IF NOT EXISTS presets (name TEXT PRIMARY KEY, settings TEXT NOT NULL)")
     return operation(db)
   } finally {
     db.close()
@@ -29,6 +31,23 @@ function registerPreferences() {
     withDatabase(db => {
       db.prepare(`INSERT INTO preferences (key, value) VALUES ('displayLanguage', ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(language)
+    })
+  })
+}
+
+function registerPresets() {
+  ipcMain.handle("presets:list", event => {
+    if (event.senderFrame !== event.sender.mainFrame) throw new Error("Invalid preset request")
+    return withDatabase(db => db.prepare("SELECT settings FROM presets ORDER BY name COLLATE NOCASE").all()
+      .map(row => parsePreset(JSON.parse(String(row.settings)))))
+  })
+  ipcMain.handle("presets:save", (event, data: unknown, updating: boolean) => {
+    if (event.senderFrame !== event.sender.mainFrame) throw new Error("Invalid preset request")
+    const preset = parsePreset(data)
+    return withDatabase(db => {
+      const sql = updating ? "UPDATE presets SET settings = ? WHERE name = ?"
+        : "INSERT OR IGNORE INTO presets (settings, name) VALUES (?, ?)"
+      return db.prepare(sql).run(JSON.stringify(preset), preset.name).changes === 1
     })
   })
 }
@@ -97,6 +116,7 @@ app.whenReady().then(() => {
   })
   registerPreferences()
   registerRoles()
+  registerPresets()
   openDashboard()
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) openDashboard()

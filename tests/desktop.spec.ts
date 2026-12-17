@@ -71,7 +71,6 @@ test("packaged Dashboard navigates offline and marks unavailable actions", async
     for (const [destination, action] of [
       ["Module Library", "Search modules"],
       ["Run History", "Open run"],
-      ["Presets", "Create preset"],
     ]) {
       await page.getByRole("button", { name: destination, exact: true }).click()
       await expect(page.getByRole("heading", { name: destination })).toBeVisible()
@@ -458,4 +457,103 @@ test("naming controls use directory casing, distinguish variants and suggest rev
     await expect(button("Gunakan versi berikutnya")).toContainText("PjM - Paket D - Intermediate v2")
     await expect(button("Modules · Baris 4 · Ref")).toHaveText("BA1")
   })
+})
+
+async function savePreset(page: Page) {
+  await page.getByRole("button", { name: "Presets" }).click()
+  await expect(page.getByLabel("Preset name")).toBeVisible()
+  await page.getByLabel("Preset name").fill("Screening")
+  await page.getByLabel("Module language").selectOption("Indonesian")
+  await page.getByLabel("Minutes").fill("12")
+  await page.getByLabel("Category").fill("General")
+  await page.getByLabel("Instructions").fill("Read first")
+  await page.getByLabel("Randomize questions").selectOption("No")
+  await page.getByLabel("Randomize options").selectOption("Yes")
+  await expect(page.getByLabel("Beginner")).toHaveValue("Easy")
+  await expect(page.getByLabel("Intermediate")).toHaveValue("Medium")
+  await expect(page.getByLabel("Advanced")).toHaveValue("Complex")
+  await page.getByLabel("Intermediate").selectOption("Complex")
+  await page.getByRole("button", { name: "Save preset" }).click()
+  await expect(page.getByLabel("Saved presets")).toHaveValue("Screening")
+}
+
+test("reopens all preset settings after restart", async ({}, info) => {
+  const profile = info.outputPath("profile")
+  await withDesktop(profile, savePreset)
+  await withDesktop(profile, async page => {
+    await page.getByRole("button", { name: "Presets" }).click()
+    await page.getByLabel("Saved presets").selectOption("Screening")
+    await expect(page.getByLabel("Module language")).toHaveValue("Indonesian")
+    await expect(page.getByLabel("Minutes")).toHaveValue("12")
+    await expect(page.getByLabel("Category")).toHaveValue("General")
+    await expect(page.getByLabel("Instructions")).toHaveValue("Read first")
+    await expect(page.getByLabel("Randomize questions")).toHaveValue("No")
+    await expect(page.getByLabel("Randomize options")).toHaveValue("Yes")
+    await expect(page.getByLabel("Intermediate")).toHaveValue("Complex")
+  })
+})
+
+test("preset and effective Module languages survive both display switches and restarts", async ({}, info) => {
+  const profile = info.outputPath("profile")
+  const source = info.outputPath("source.xlsx")
+  const copy = info.outputPath("reviewed.xlsx")
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
+  for (const address of ["I4", "I5", "J4", "H4", "H5"]) book.getWorksheet("Modules")!.getCell(address).value = null
+  book.getWorksheet("Assessment")!.getCell("C4").value = "Yes"
+  book.getWorksheet("Assessment")!.getCell("D4").value = "No"
+  await book.xlsx.writeFile(source)
+
+  for (const step of ["initial", "id", "en"]) {
+    await withDesktop(profile, async (page, desktop) => {
+      const id = step === "id"
+      const button = (name: string) => page.getByRole("button", { name, exact: true })
+      const back = button(id ? "Kembali" : "Back")
+      const cell = (row: number) => page.getByRole("table", { name: "Modules" })
+        .getByRole("button", { name: `Modules · ${id ? "Baris" : "Row"} ${row} · Language` })
+      if (step === "initial") await savePreset(page)
+      else {
+        await button(id ? "Prasetel" : "Presets").click()
+        await page.getByLabel(id ? "Prasetel tersimpan" : "Saved presets").selectOption("Screening")
+      }
+      await expect(page.getByLabel(id ? "Bahasa modul" : "Module language")).toHaveValue("Indonesian")
+      await back.click()
+      await button(id ? "Impor Baru" : "New Import").click()
+      await chooseWorkbook(page, id ? "Pilih buku kerja" : "Choose workbook", step === "initial" ? source : copy)
+      if (step === "initial") {
+        await expect(button("Apply preset")).toBeVisible()
+        await page.getByLabel("Choose preset").selectOption("Screening")
+        await button("Apply preset").click()
+        await expect(cell(5)).toHaveText("Indonesian")
+        await cell(5).click()
+        await page.getByRole("textbox").fill("English")
+        await button("Apply correction").click()
+        await button("Apply preset").click()
+      }
+      await button(id ? "Lanjutkan" : "Continue").click()
+      await expect(cell(4)).toHaveText("Indonesian")
+      await expect(cell(5)).toHaveText("English")
+      await expect(page.getByText(id ? "Menit · 24" : "Minutes · 24", { exact: false })).toBeVisible()
+      await expect(page.getByText(/Webcam · Yes.*Screen · No/)).toBeVisible()
+      await expect(button(id ? "Setujui buku kerja" : "Approve workbook")).toBeEnabled()
+      if (step === "initial") {
+        await expect(button("Modules · Row 4 · Difficulty")).toHaveText("Complex")
+        await desktop.evaluate(({ dialog }, filePath) => {
+          dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+        }, copy)
+        await button("Export copy").click()
+        await expect(page.getByText("Copy saved.")).toBeVisible()
+      }
+      if (step !== "en") {
+        await back.click()
+        await button(id ? "Pengaturan" : "Settings").click()
+        await page.getByLabel(id ? "Bahasa tampilan" : "Display language").selectOption(id ? "en" : "id")
+        await expect(page.locator("html")).toHaveAttribute("lang", id ? "en" : "id")
+        await button(id ? "Back" : "Kembali").click()
+        await button(id ? "New Import" : "Impor Baru").click()
+        await expect(button(`Modules · ${id ? "Row" : "Baris"} 4 · Language`)).toHaveText("Indonesian")
+        await expect(button(`Modules · ${id ? "Row" : "Baris"} 5 · Language`)).toHaveText("English")
+      }
+    })
+  }
 })

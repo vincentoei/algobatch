@@ -1,3 +1,4 @@
+import type { Preset } from "./preset.cjs"
 import { moduleNameKey, parseMinutes, validateWorkbook, type Finding } from "./workbook-validation"
 import JSZip from "jszip"
 import { SaxesParser } from "saxes"
@@ -188,6 +189,38 @@ export class WorkbookDraft {
       && this.book!.getWorksheet("Modules")!.getCell("B" + row).note === revisionNote
   }
 
+  private presetCells = new WeakSet<ExcelJS.Cell>()
+  private overrides = new WeakSet<ExcelJS.Cell>()
+
+  applyPreset(preset: Preset) {
+    const sheet = this.book?.getWorksheet("Modules")
+    if (!sheet || (!this.preview.ok && this.preview.errors.some(error =>
+      error.code === "header" && error.sheet === "Modules"))) return
+    for (const [row, module] of this.naming) {
+      if (!module.isNew) continue
+      const cell = (field: string) => sheet.getCell(row, columns.Modules.indexOf(field) + 1)
+      const fill = (field: string, value: string | number) => {
+        const target = cell(field)
+        if (target.isMerged || this.overrides.has(target)) return
+        if (!this.presetCells.has(target) && target.value !== null && target.value !== "") return
+        target.value = value || null
+        this.presetCells.add(target)
+      }
+      const level = cell("Level").text.trim()
+      fill("Difficulty", level === "Beginner" || level === "Intermediate" || level === "Advanced"
+        ? preset[level] : preset.difficulty)
+      fill("Minutes", preset.minutes)
+      fill("Language", preset.language)
+      fill("Category", preset.category)
+      fill("Instructions", preset.instructions)
+      if (cell("Type").text.trim() === "Multiple Choice") {
+        fill("Randomize Questions", preset.questions)
+        fill("Randomize Options", preset.options)
+      }
+    }
+    this.preview = this.check(this.book!)
+  }
+
   get minutes() {
     const modules = this.sheets.find(sheet => sheet.name === "Modules")
     if (!modules) return null
@@ -217,6 +250,7 @@ export class WorkbookDraft {
       name.value = null
       name.note = ""
     }
+    if (this.presetCells.has(cell)) this.overrides.add(cell)
     if (cell.isMerged) target.unMergeCells(address)
     if (cell.note === revisionNote && cell.value !== value) cell.note = ""
     cell.value = value || null

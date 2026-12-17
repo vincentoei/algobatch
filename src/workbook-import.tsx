@@ -1,6 +1,7 @@
+import { PresetPicker } from "./presets"
 import { RolePicker } from "./roles"
 import { fixes } from "./workbook-validation"
-import { useRef, useState } from "react"
+import { useReducer, useRef, useState } from "react"
 import template from "../docs/algobatch-template.xlsx?url&inline"
 import sample from "../docs/algobatch-sample.xlsx?url&inline"
 import { Button } from "./components/ui/button"
@@ -61,6 +62,7 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
   const picker = useRef<HTMLInputElement>(null)
   const [loading, setLoading] = useState(false)
   const [draft, setDraft] = useState<WorkbookDraft>()
+  const [, refreshDraft] = useReducer(n => n + 1, 0)
   const [failed, setFailed] = useState(false)
   const [review, setReview] = useState(false)
   const [approved, setApproved] = useState(false)
@@ -85,6 +87,9 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
   const matches = (name: string) => extra.find(sheet => sheet.toLowerCase() === name.toLowerCase())
   const sheets = draft?.sheets ?? []
   const modules = sheets.find(sheet => sheet.name === "Modules")
+  const assessment = sheets.find(sheet => sheet.name === "Assessment")?.rows[0]
+  const canApply = modules?.rows.some(row => draft?.moduleNaming(row.number)?.isNew)
+    && !errors.some(error => error.code === "header" && error.sheet === "Modules")
   const questions = sheets.filter(sheet => ["Multiple Choice", "Essay"].includes(sheet.name))
     .reduce((sum, sheet) => sum + sheet.rows.length, 0)
 
@@ -179,7 +184,19 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
       {failed && <p role="alert">{t.unreadable}</p>}
       {modules && draft && (
         <div className="mt-6 space-y-3">
+          {active && !review && canApply && (
+            <PresetPicker language={language} disabled={!!editing || !!repair || save === "saving"} apply={preset => {
+              draft.applyPreset(preset)
+              refreshDraft()
+              finishEdit()
+            }} />
+          )}
           <p>{review ? t.review : t.help}</p>
+          {assessment && (
+            <p className="font-medium">
+              {language === "en" ? "Proctoring" : "Pengawasan"} · Webcam · {String(assessment.values[2] ?? "—")}　Screen · {String(assessment.values[3] ?? "—")}
+            </p>
+          )}
           <p className="font-medium">{t.questions} · {questions}　{t.minutes} · {draft.minutes ?? t.unknown}</p>
           <div className="flex flex-wrap items-center gap-3">
             {review ? (

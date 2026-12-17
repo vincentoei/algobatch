@@ -441,3 +441,54 @@ test("a new Paket starts fresh after a suggested revision, even after export, wi
   expect(copy.text("Multiple Choice", "A4")).toBe("BA1")
   expect(copy.preview.ok).toBe(true)
 })
+
+test("presets fill new Modules, respecting overrides, Assessment choices and Existing Modules", async () => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
+  const modules = book.getWorksheet("Modules")!
+  for (const row of [4, 5]) {
+    for (const column of "HIJKMN") modules.getCell(column + row).value = null
+  }
+  modules.getCell("K4").value = "Custom"
+  modules.getRow(6).values = ["old", "Shared", "Company", "Multiple Choice"]
+  modules.getRow(7).values = ["other", "Library", "Algobash", "Essay"]
+  book.getWorksheet("Assessment")!.getCell("C4").value = "No"
+  const draft = await openWorkbook("sample.xlsx", await book.xlsx.writeBuffer())
+  const preset = {
+    name: "Screening", language: "Indonesian", minutes: 12, category: "General", instructions: "Read first",
+    difficulty: "Easy", Beginner: "Easy", Intermediate: "Complex", Advanced: "Medium",
+    questions: "No", options: "Yes",
+  } as const
+  draft.applyPreset(preset)
+  expect(draft.preview.ok).toBe(true)
+  expect(draft.text("Modules", "I5")).toBe("Indonesian")
+  draft.edit("Modules", "I5", "English")
+  draft.applyPreset(preset)
+  const copy = await openWorkbook("copy.xlsx", await draft.exportCopy())
+  const settings = (row: number) => [..."HIJKMNP"].map(column => copy.text("Modules", column + row))
+  expect(settings(4)).toEqual(["12", "Indonesian", "Complex", "Custom", "No", "Yes", "Read first"])
+  expect(settings(5)).toEqual(["12", "English", "Medium", "General", "", "", "Read first"])
+  for (const row of [6, 7]) expect(settings(row)).toEqual(Array(7).fill(""))
+  expect(copy.text("Assessment", "C4")).toBe("No")
+  expect(copy.text("Assessment", "D4")).toBe("")
+})
+
+test("a preset respects cleared optional settings and uses the fallback only without a Level", async () => {
+  const draft = await openWorkbook("sample.xlsx", new Uint8Array(await readFile("docs/algobatch-sample.xlsx")).buffer)
+  draft.edit("Modules", "G4", "Beginner")
+  draft.edit("Modules", "G5", "")
+  draft.edit("Modules", "J4", "")
+  draft.edit("Modules", "J5", "")
+  const preset = {
+    name: "Default", language: "English", minutes: 30, category: "General", instructions: "Read first",
+    difficulty: "Medium", Beginner: "Complex", Intermediate: "Medium", Advanced: "Easy",
+    questions: "No", options: "Yes",
+  } as const
+  draft.applyPreset(preset)
+  expect(draft.text("Modules", "J4")).toBe("Complex")
+  expect(draft.text("Modules", "J5")).toBe("Medium")
+  draft.edit("Modules", "P4", "")
+  draft.applyPreset({ ...preset, instructions: "Updated" })
+  expect(draft.text("Modules", "P4")).toBe("")
+  expect(draft.text("Modules", "P5")).toBe("Updated")
+})
