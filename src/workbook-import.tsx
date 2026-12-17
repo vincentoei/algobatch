@@ -1,3 +1,4 @@
+import { RolePicker } from "./roles"
 import { fixes } from "./workbook-validation"
 import { useRef, useState } from "react"
 import template from "../docs/algobatch-template.xlsx?url&inline"
@@ -8,6 +9,8 @@ import type { WorkbookDraft, Problem } from "./workbook"
 
 const messages = {
   en: {
+    generate: "Use generated name", version: "Use next version",
+    naming: "Leave Name blank to follow Role, Paket and Level. Change Paket for a different question set. For corrections, keep the same Paket and use a new version.",
     add: "Add row", blank: "Create blank sheet", exclude: "Exclude sheet and its data from the copy",
     rename: "Use this sheet", repair: "Repair sheet",
     help: "Select an issue or cell to edit its value.", apply: "Apply correction", cancel: "Cancel",
@@ -28,6 +31,8 @@ const messages = {
     modulesOnly: "Modules only", empty: "No data. Add modules from row 4 before starting a run.",
   },
   id: {
+    generate: "Gunakan nama otomatis", version: "Gunakan versi berikutnya",
+    naming: "Kosongkan Name agar mengikuti Role, Paket, dan Level. Ubah Paket untuk kumpulan soal yang berbeda. Untuk koreksi, pertahankan Paket dan gunakan versi baru.",
     add: "Tambah baris", blank: "Buat lembar kosong", exclude: "Keluarkan lembar beserta datanya dari salinan",
     rename: "Gunakan lembar ini", repair: "Perbaiki lembar",
     help: "Pilih masalah atau sel untuk mengedit nilainya.", apply: "Terapkan koreksi", cancel: "Batal",
@@ -49,7 +54,7 @@ const messages = {
   },
 }
 
-export function WorkbookImport({ language, action }: { language: Language, action: string }) {
+export function WorkbookImport({ active, language, action }: { active: boolean, language: Language, action: string }) {
   const t = messages[language]
   const picker = useRef<HTMLInputElement>(null)
   const [loading, setLoading] = useState(false)
@@ -60,6 +65,10 @@ export function WorkbookImport({ language, action }: { language: Language, actio
   const [save, setSave] = useState<"saving" | "saved" | "failed">()
   const [editing, setEditing] = useState<{ sheet: string, address: string, row?: number, field?: string }>()
   const [repair, setRepair] = useState<{ sheet: string, code: "missing" | "extra" }>()
+  const editor = useRef<HTMLTextAreaElement>(null)
+  const moduleRow = editing?.sheet === "Modules" ? editing.row : undefined
+  const generated = moduleRow === undefined ? undefined : draft?.generatedName(moduleRow)
+  const version = moduleRow && editing?.field === "Name" ? draft?.nextVersion(moduleRow) : undefined
   const preview = draft?.preview
   const errors = preview && !preview.ok ? preview.errors : []
   const missing = errors.flatMap(error => error.code === "missing" ? [error.sheet] : [])
@@ -215,9 +224,23 @@ export function WorkbookImport({ language, action }: { language: Language, actio
         }}>
           <label className="font-medium">
             {editing.row ? label(editing.sheet, editing.row, editing.field!) : `${editing.sheet} · ${editing.address}`}
-            <textarea name="value" autoFocus className="my-3 block w-full rounded border bg-white p-2"
+            <textarea ref={editor} placeholder={editing.field === "Name" ? generated : undefined} name="value" autoFocus className="my-3 block w-full rounded border bg-white p-2"
               defaultValue={draft.text(editing.sheet, editing.address)} />
           </label>
+          {active && generated !== undefined && editing.field === "Role" && (
+            <RolePicker language={language} choose={value => { editor.current!.value = value }} />
+          )}
+          {generated !== undefined && ["Name", "Role", "Level", "Paket"].includes(editing.field ?? "") && (
+            <p className="mb-3 text-sm">{t.naming}</p>
+          )}
+          {editing.field === "Name" && (
+            <div className="mb-3 flex flex-wrap gap-3 text-sm text-teal-900">
+              {generated && <button type="button" aria-label={t.generate} className="underline"
+                onClick={() => { editor.current!.value = "" }}>{t.generate} · {generated}</button>}
+              {version && <button type="button" aria-label={t.version} className="underline"
+                onClick={() => { editor.current!.value = version }}>{t.version} · {version}</button>}
+            </div>
+          )}
           <Button>{t.apply}</Button>
           <Button type="button" variant="ghost" onClick={() => setEditing(undefined)}>{t.cancel}</Button>
         </form>
@@ -264,7 +287,9 @@ export function WorkbookImport({ language, action }: { language: Language, actio
                             <button disabled={review} aria-label={label(name, number, headers[index])}
                               onClick={() => select(name, number, headers[index])}
                               className="min-h-6 w-max min-w-8 max-w-96 rounded text-left whitespace-pre-wrap wrap-anywhere enabled:hover:bg-teal-100">
-                              {value instanceof Date ? value.toISOString() : String(value ?? "")}
+                              {name === "Modules" && headers[index] === "Name" && draft
+                                ? draft.moduleName(number)
+                                : value instanceof Date ? value.toISOString() : String(value ?? "")}
                             </button>
                           </td>
                         ))}

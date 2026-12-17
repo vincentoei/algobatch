@@ -80,8 +80,10 @@ function entries(sheets: Sheet[], name: string, errors: Finding[]) {
 
 function newModuleName(fields: Record<string, Value>) {
   if (text(fields.Source) !== "New") return ""
-  const name = text(fields.Name)
-  if (name) return name
+  return text(fields.Name) || generatedName(fields)
+}
+
+export function generatedName(fields: Record<string, Value>) {
   const role = text(fields.Role)
   const paket = text(fields.Paket)
   const level = text(fields.Level)
