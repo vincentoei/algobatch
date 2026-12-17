@@ -4,10 +4,16 @@ import template from "../docs/algobatch-template.xlsx?url&inline"
 import sample from "../docs/algobatch-sample.xlsx?url&inline"
 import { Button } from "./components/ui/button"
 import type { Language } from "./preload.cjs"
-import type { Preview, Problem } from "./workbook"
+import type { WorkbookDraft, Problem } from "./workbook"
 
 const messages = {
   en: {
+    add: "Add row", blank: "Create blank sheet", exclude: "Exclude sheet and its data from the copy",
+    rename: "Use this sheet", repair: "Repair sheet",
+    help: "Select an issue or cell to edit its value.", apply: "Apply correction", cancel: "Cancel",
+    next: "Continue", back: "Back to validation", approve: "Approve workbook", approved: "Workbook approved",
+    download: "Export copy", saved: "Copy saved.", failed: "Could not save. Choose a new .xlsx filename.",
+    minutes: "Minutes", questions: "Questions", unknown: "Incomplete", review: "Review this workbook offline. Approval only applies to these values and makes no changes in Algobash.",
     row: "Row", title: "Workbook preview", assessment: "Assessment and modules",
     format: "Save your workbook as an Excel .xlsx file and choose it again.",
     unreadable: "Cannot read the file. Open it in Excel and save a new .xlsx copy.",
@@ -22,6 +28,12 @@ const messages = {
     modulesOnly: "Modules only", empty: "No data. Add modules from row 4 before starting a run.",
   },
   id: {
+    add: "Tambah baris", blank: "Buat lembar kosong", exclude: "Keluarkan lembar beserta datanya dari salinan",
+    rename: "Gunakan lembar ini", repair: "Perbaiki lembar",
+    help: "Pilih masalah atau sel untuk mengedit nilainya.", apply: "Terapkan koreksi", cancel: "Batal",
+    next: "Lanjutkan", back: "Kembali ke validasi", approve: "Setujui buku kerja", approved: "Buku kerja disetujui",
+    download: "Ekspor salinan", saved: "Salinan tersimpan.", failed: "Gagal menyimpan. Pilih nama berkas baru dengan ekstensi .xlsx.",
+    minutes: "Menit", questions: "Soal", unknown: "Belum lengkap", review: "Tinjau buku kerja secara luring. Persetujuan hanya berlaku untuk nilai ini dan tidak mengubah apa pun di Algobash.",
     row: "Baris", title: "Pratinjau buku kerja", assessment: "Asesmen dan modul",
     format: "Simpan buku kerja sebagai berkas Excel .xlsx lalu pilih kembali.",
     unreadable: "Berkas tidak dapat dibaca. Buka di Excel dan simpan salinan baru dalam format .xlsx.",
@@ -41,19 +53,75 @@ export function WorkbookImport({ language, action }: { language: Language, actio
   const t = messages[language]
   const picker = useRef<HTMLInputElement>(null)
   const [loading, setLoading] = useState(false)
-  const [preview, setPreview] = useState<Preview>()
+  const [draft, setDraft] = useState<WorkbookDraft>()
+  const [failed, setFailed] = useState(false)
+  const [review, setReview] = useState(false)
+  const [approved, setApproved] = useState(false)
+  const [save, setSave] = useState<"saving" | "saved" | "failed">()
+  const [editing, setEditing] = useState<{ sheet: string, address: string, row?: number, field?: string }>()
+  const [repair, setRepair] = useState<{ sheet: string, code: "missing" | "extra" }>()
+  const preview = draft?.preview
+  const errors = preview && !preview.ok ? preview.errors : []
+  const missing = errors.flatMap(error => error.code === "missing" ? [error.sheet] : [])
+  const extra = errors.flatMap(error => error.code === "extra" ? [error.sheet] : [])
+  const matches = (name: string) => extra.find(sheet => sheet.toLowerCase() === name.toLowerCase())
+  const sheets = draft?.sheets ?? []
+  const modules = sheets.find(sheet => sheet.name === "Modules")
+  const questions = sheets.filter(sheet => ["Multiple Choice", "Essay"].includes(sheet.name))
+    .reduce((sum, sheet) => sum + sheet.rows.length, 0)
+
+  function label(sheet: string, row: number, field: string) {
+    return `${sheet} · ${t.row} ${row} · ${field}`
+  }
+
+  function finishEdit() {
+    setEditing(undefined)
+    setRepair(undefined)
+    setApproved(false)
+    setSave(undefined)
+  }
+
+  function select(sheet: string, row: number, field: string) {
+    setRepair(undefined)
+    const column = sheets.find(item => item.name === sheet)!.headers.indexOf(field)
+    setEditing({ sheet, row, field, address: String.fromCharCode(65 + column) + row })
+  }
+
+  async function download() {
+    setSave("saving")
+    try {
+      const saved = await window.workbook.saveCopy(await draft!.exportCopy())
+      setSave(saved ? "saved" : undefined)
+    } catch {
+      setSave("failed")
+    }
+  }
 
   function describe(problem: Problem, index: number) {
     if (problem.code === "validation") {
       return (
         <li key={index}>
-          <strong>{problem.sheet} · {t.row} {problem.row} · {problem.field}</strong> — {fixes[problem.fix][language]}
+          <button className="font-semibold underline" onClick={() => select(problem.sheet, problem.row, problem.field)}>
+            {label(problem.sheet, problem.row, problem.field)}
+          </button> — {fixes[problem.fix][language]}
         </li>
       )
     }
     return (
       <li key={index}>
-        {"sheet" in problem && <strong>{problem.sheet}{"cell" in problem && ` · ${problem.cell}`} — </strong>}
+        {"cell" in problem ? (
+          <button className="font-semibold underline" onClick={() => {
+            setRepair(undefined)
+            setEditing({ sheet: problem.sheet, address: problem.cell })
+          }}>
+            {problem.sheet} · {problem.cell}
+          </button>
+        ) : "sheet" in problem ? (
+          <button className="font-semibold underline" onClick={() => {
+            setEditing(undefined)
+            setRepair(problem)
+          }}>{problem.sheet}</button>
+        ) : <button className="underline" onClick={() => picker.current?.click()}>{action}</button>} —
         {problem.code === "header" ? `${t.header} “${problem.expected}”.`
           : problem.code === "assessment" ? t.assessmentError : t[problem.code]}
       </li>
@@ -61,13 +129,15 @@ export function WorkbookImport({ language, action }: { language: Language, actio
   }
 
   async function open(file: File) {
-    setPreview(undefined)
+    setDraft(undefined)
+    setFailed(false)
+    finishEdit()
     setLoading(true)
     try {
-      const { readWorkbook } = await import("./workbook")
-      setPreview(await readWorkbook(file.name, await file.arrayBuffer()))
+      const { openWorkbook } = await import("./workbook")
+      setDraft(await openWorkbook(file.name, await file.arrayBuffer()))
     } catch {
-      setPreview({ ok: false, errors: [{ code: "unreadable" }] })
+      setFailed(true)
     } finally {
       setLoading(false)
     }
@@ -75,7 +145,7 @@ export function WorkbookImport({ language, action }: { language: Language, actio
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-5 text-sm">
+      <div hidden={review} className="flex flex-wrap items-center gap-5 text-sm">
         <input hidden ref={picker} type="file" accept=".xlsx" onChange={event => {
           const file = event.target.files?.[0]
           event.target.value = ""
@@ -85,24 +155,98 @@ export function WorkbookImport({ language, action }: { language: Language, actio
         <a className="text-teal-800 underline" download="algobatch-template.xlsx" href={template}>{t.template}</a>
         <a className="text-teal-800 underline" download="algobatch-sample.xlsx" href={sample}>{t.sample}</a>
       </div>
+      {failed && <p role="alert">{t.unreadable}</p>}
+      {modules && draft && (
+        <div className="mt-6 space-y-3">
+          <p>{review ? t.review : t.help}</p>
+          <p className="font-medium">{t.questions} · {questions}　{t.minutes} · {draft.minutes ?? t.unknown}</p>
+          <div className="flex flex-wrap items-center gap-3">
+            {review ? (
+              <>
+                <Button variant="ghost" onClick={() => setReview(false)}>{t.back}</Button>
+                <Button disabled={approved} onClick={() => setApproved(true)}>{approved ? t.approved : t.approve}</Button>
+              </>
+            ) : (
+              <Button disabled={!preview?.ok || !modules.rows.length || !!editing} onClick={() => setReview(true)}>{t.next}</Button>
+            )}
+            <Button disabled={!preview?.ok || !!editing || save === "saving"} onClick={download}>{t.download}</Button>
+            {save === "saved" && <span role="status">{t.saved}</span>}
+            {save === "failed" && <span role="alert">{t.failed}</span>}
+          </div>
+        </div>
+      )}
+      {repair && draft && (
+        <form key={repair.sheet} className="mt-5 rounded-lg bg-teal-50 p-4" onSubmit={event => {
+          event.preventDefault()
+          const choice = String(new FormData(event.currentTarget).get("sheet"))
+          if (repair.code === "missing") draft.restoreSheet(repair.sheet, choice === ":blank" ? undefined : choice)
+          else if (choice !== ":exclude") draft.restoreSheet(choice, repair.sheet)
+          else draft.excludeSheet(repair.sheet)
+          finishEdit()
+        }}>
+          <label className="block font-medium">
+            {t.repair} · {repair.sheet}
+            <select autoFocus name="sheet" required defaultValue="" className="my-3 block max-w-full rounded border bg-white p-2">
+              <option value="" disabled>—</option>
+              {repair.code === "missing" ? (
+                <>
+                  {extra.filter(name => !matches(repair.sheet) || matches(repair.sheet) === name)
+                    .map(name => <option key={name} value={name}>{name}</option>)}
+                  {!matches(repair.sheet) && <option value=":blank">{t.blank}</option>}
+                </>
+              ) : (
+                <>
+                  {missing.filter(name => !matches(name) || matches(name) === repair.sheet)
+                    .map(name => <option key={name} value={name}>{t.rename} · {name}</option>)}
+                  <option value=":exclude">{t.exclude}</option>
+                </>
+              )}
+            </select>
+          </label>
+          <Button>{t.apply}</Button>
+          <Button type="button" variant="ghost" onClick={() => setRepair(undefined)}>{t.cancel}</Button>
+        </form>
+      )}
+      {editing && draft && (
+        <form key={editing.sheet + editing.address} className="mt-5 rounded-lg bg-teal-50 p-4" onSubmit={event => {
+          event.preventDefault()
+          draft.edit(editing.sheet, editing.address, String(new FormData(event.currentTarget).get("value")))
+          finishEdit()
+        }}>
+          <label className="font-medium">
+            {editing.row ? label(editing.sheet, editing.row, editing.field!) : `${editing.sheet} · ${editing.address}`}
+            <textarea name="value" autoFocus className="my-3 block w-full rounded border bg-white p-2"
+              defaultValue={draft.text(editing.sheet, editing.address)} />
+          </label>
+          <Button>{t.apply}</Button>
+          <Button type="button" variant="ghost" onClick={() => setEditing(undefined)}>{t.cancel}</Button>
+        </form>
+      )}
       {preview && !preview.ok && (
         <ul role="alert" className="mt-6 space-y-2 rounded-lg bg-red-50 p-4 text-red-900">
           {preview.errors.map(describe)}
         </ul>
       )}
-      {!!preview?.warnings?.length && (
+      {!review && !!preview?.warnings?.length && (
         <div role="status" className="mt-6 rounded-lg bg-amber-50 p-4 text-amber-900">
           <ul className="space-y-2">{preview.warnings.map(describe)}</ul>
         </div>
       )}
-      {preview?.ok && (
+      {!!sheets.length && (
         <section className="mt-8 border-t border-slate-200 pt-6">
           <h2 className="text-xl font-semibold">{t.title}</h2>
-          <p className="text-teal-800">{preview.modulesOnly ? t.modulesOnly : t.assessment}</p>
-          {preview.sheets.every(sheet => !sheet.rows.length) && <p className="mt-2">{t.empty}</p>}
-          {preview.sheets.map(({ name, headers, rows }) => (
+          {preview?.ok && <p className="text-teal-800">{preview.modulesOnly ? t.modulesOnly : t.assessment}</p>}
+          {sheets.every(sheet => !sheet.rows.length) && <p className="mt-2">{t.empty}</p>}
+          {sheets.map(({ name, headers, rows }) => (
             <div className="mt-6" key={name}>
-              <h3 className="mb-2 font-semibold">{name} ({rows.length})</h3>
+              <div className="mb-2 flex items-center justify-between">
+                <h3 className="font-semibold">{name} ({rows.length})</h3>
+                {!review && (name !== "Assessment" || !rows.length) && (
+                  <Button variant="ghost" onClick={() => select(name, (rows.at(-1)?.number ?? 3) + 1, headers[0])}>
+                    {t.add}
+                  </Button>
+                )}
+              </div>
               <div className="max-h-96 overflow-auto rounded-lg border border-slate-200">
                 <table aria-label={name} className="w-full text-left text-sm">
                   <thead className="sticky top-0 bg-slate-100">
@@ -117,9 +261,11 @@ export function WorkbookImport({ language, action }: { language: Language, actio
                         <th scope="row" className="sticky left-0 bg-slate-50 p-3">{number}</th>
                         {values.map((value, index) => (
                           <td key={headers[index]} className="p-3">
-                            <div className="w-max max-w-96 whitespace-pre-wrap wrap-anywhere">
+                            <button disabled={review} aria-label={label(name, number, headers[index])}
+                              onClick={() => select(name, number, headers[index])}
+                              className="min-h-6 w-max min-w-8 max-w-96 rounded text-left whitespace-pre-wrap wrap-anywhere enabled:hover:bg-teal-100">
                               {value instanceof Date ? value.toISOString() : String(value ?? "")}
-                            </div>
+                            </button>
                           </td>
                         ))}
                       </tr>

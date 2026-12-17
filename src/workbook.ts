@@ -1,4 +1,4 @@
-import { validateWorkbook, type Finding } from "./workbook-validation"
+import { parseMinutes, validateWorkbook, type Finding } from "./workbook-validation"
 import JSZip from "jszip"
 import { SaxesParser } from "saxes"
 import ExcelJS from "exceljs"
@@ -11,6 +11,14 @@ const columns = {
   "Multiple Choice": ["Ref", "Question", "Scoring", "A", "B", "C", "D", "E", "F", "G", "H", "Answer",
     "Score A", "Score B", "Score C", "Score D", "Score E", "Score F", "Score G", "Score H"],
   Essay: ["Ref", "Question", "Format", "AI Scoring", "AI Guidance"],
+}
+
+// These are workbook contents, independent of the recruiter's display language.
+const instructions = {
+  Assessment: "One assessment per file. Leave this sheet blank to create modules only. Use YYYY-MM-DD for dates.",
+  Modules: "Start here. Give each module a unique Ref. Use the same Ref on question sheets. Row order sets assessment order.",
+  "Multiple Choice": "Single — enter the letter in Answer. Weighted — leave Answer blank and enter one score per option, including zero.",
+  Essay: "One row per new Essay module. For Hints, enter one hint per line. For Custom Prompt, enter the full prompt.",
 }
 
 const literal = z.union([z.string(), z.number(), z.boolean(), z.date(), z.null()])
@@ -61,11 +69,7 @@ function readSheet(sheet: ExcelJS.Worksheet, headers: string[], errors: Problem[
           errors.push({ code: "value", ...location })
           return
         }
-        if (name === "Assessment" && headers[column - 1] === "Deadline" && value.data instanceof Date
-          && !hasCalendarDate(value.data, cell.numFmt, sheet.workbook.properties.date1904)) {
-          errors.push({ code: "validation", sheet: name, row: number, field: "Deadline", fix: "date" })
-        }
-        values[column - 1] = value.data
+        values[column - 1] = value.data instanceof Date ? literalText(cell) : value.data
       }
     })
     if (!first) return
@@ -92,27 +96,135 @@ async function isStandardWorkbook(bytes: ArrayBuffer) {
 }
 
 export async function readWorkbook(name: string, bytes: ArrayBuffer): Promise<Preview> {
-  if (!/\.xlsx$/i.test(name)) return { ok: false, errors: [{ code: "format" }] }
+  return (await openWorkbook(name, bytes)).preview
+}
+
+export async function openWorkbook(name: string, bytes: ArrayBuffer) {
+  if (!/\.xlsx$/i.test(name)) return new WorkbookDraft(undefined, "format")
   const book = new ExcelJS.Workbook()
   try {
-    if (!await isStandardWorkbook(bytes)) return { ok: false, errors: [{ code: "format" }] }
+    if (!await isStandardWorkbook(bytes)) return new WorkbookDraft(undefined, "format")
     // Template dropdowns span over a million rows. Only the cell values matter here.
     await book.xlsx.load(bytes, { ignoreNodes: ["dataValidations"] })
+    // Resolve shared formulas while their masters still exist. Both remain blocking issues.
+    book.eachSheet(sheet => sheet.eachRow(row => row.eachCell(cell => {
+      if (cell.formulaType === ExcelJS.FormulaType.Shared) cell.value = { formula: cell.formula }
+    })))
   } catch {
-    return { ok: false, errors: [{ code: "unreadable" }] }
+    return new WorkbookDraft(undefined, "unreadable")
   }
-  const errors: Problem[] = []
-  const sheets: Sheet[] = []
-  for (const sheet of book.worksheets) {
-    if (!Object.hasOwn(columns, sheet.name)) errors.push({ code: "extra", sheet: sheet.name })
+  return new WorkbookDraft(book)
+}
+
+// The validator accepts plain decimals. String(number) may emit exponent notation.
+const decimal = new Intl.NumberFormat("en-US", { useGrouping: false, maximumSignificantDigits: 21 })
+
+function literalText(cell: ExcelJS.Cell) {
+  const value = cell.value
+  if (value instanceof Date) {
+    const iso = value.toISOString()
+    if (cell.worksheet.name !== "Assessment" || Number(cell.col) !== 2 || Number(cell.row) < 4) return iso
+    if (!hasCalendarDate(value, cell.numFmt, cell.worksheet.workbook.properties.date1904)) return iso.slice(11, -1)
+    // Excel stores wall-clock values with no timezone. Keep the time if present.
+    return iso.endsWith("T00:00:00.000Z") ? iso.slice(0, 10) : iso.slice(0, -1)
   }
-  for (const [name, headers] of Object.entries(columns)) {
-    const sheet = book.getWorksheet(name)
-    if (!sheet) errors.push({ code: "missing", sheet: name })
-    else sheets.push(readSheet(sheet, headers, errors))
+  if (typeof value === "number" && Number(cell.row) >= 4) {
+    const sheet = cell.worksheet.name
+    const column = Number(cell.col)
+    if ((sheet === "Multiple Choice" && column >= 13) || (sheet === "Assessment" && column === 6)) {
+      return decimal.format(value)
+    }
   }
-  const { errors: findings, warnings } = validateWorkbook(sheets)
-  errors.push(...findings)
-  if (errors.length) return { ok: false, errors, ...(warnings.length ? { warnings } : {}) }
-  return { ok: true, warnings, modulesOnly: !sheets.find(sheet => sheet.name === "Assessment")?.rows.length, sheets }
+  return cell.text
+}
+
+export class WorkbookDraft {
+  preview: Preview
+  sheets: Sheet[] = []
+
+  constructor(private book?: ExcelJS.Workbook, failure: "format" | "unreadable" = "unreadable") {
+    this.preview = book ? this.check(book) : { ok: false, errors: [{ code: failure }] }
+  }
+
+  get minutes() {
+    const modules = this.sheets.find(sheet => sheet.name === "Modules")
+    if (!modules) return null
+    let total = 0
+    for (const row of modules.rows) {
+      const minutes = parseMinutes(row.values[modules.headers.indexOf("Minutes")])
+      if (String(row.values[modules.headers.indexOf("Source")]).trim() !== "New"
+        || minutes === null) return null
+      total += minutes
+    }
+    return total
+  }
+
+  text(sheet: string, address: string) {
+    const cell = this.book!.getWorksheet(sheet)!.getCell(address)
+    return cell.formula ? "=" + cell.formula : literalText(cell)
+  }
+
+  edit(sheet: string, address: string, value: string) {
+    const book = this.book!
+    const target = book.getWorksheet(sheet)!
+    if (target.getCell(address).isMerged) target.unMergeCells(address)
+    target.getCell(address).value = value || null
+    this.preview = this.check(book)
+  }
+
+  restoreSheet(name: string, from?: string) {
+    const book = this.book!
+    if (from) {
+      const sheet = book.getWorksheet(from)!
+      // ExcelJS checks case-insensitive uniqueness against the renamed sheet itself.
+      if (from.toLowerCase() === name.toLowerCase()) sheet.name = crypto.randomUUID().slice(0, 30)
+      sheet.name = name
+    } else {
+      const key = name as keyof typeof columns
+      const sheet = book.addWorksheet(name)
+      const number = Object.keys(columns).indexOf(key) + 1
+      sheet.getCell("A1").value = `ALGOBATCH    /    0${number}    ${name}    •    v1`
+      sheet.getCell("A2").value = instructions[key]
+      sheet.getRow(3).values = columns[key]
+    }
+    this.preview = this.check(book)
+  }
+
+  excludeSheet(name: string) {
+    const book = this.book!
+    book.removeWorksheet(name)
+    this.preview = this.check(book)
+  }
+
+  async exportCopy(): Promise<ArrayBuffer> {
+    if (!this.preview.ok) throw new Error("Workbook has blocking errors")
+    // Build a values-only file so formula metadata, links and embedded content cannot follow edits.
+    const copy = new ExcelJS.Workbook()
+    for (const source of this.book!.worksheets) {
+      const sheet = copy.addWorksheet(source.name)
+      source.eachRow(row => row.eachCell(cell => {
+        if (cell.master !== cell) return
+        sheet.getCell(cell.address).value = literalText(cell)
+      }))
+    }
+    return new Uint8Array(await copy.xlsx.writeBuffer()).buffer
+  }
+
+  private check(book: ExcelJS.Workbook): Preview {
+    const errors: Problem[] = []
+    const sheets: Sheet[] = []
+    for (const sheet of book.worksheets) {
+      if (!Object.hasOwn(columns, sheet.name)) errors.push({ code: "extra", sheet: sheet.name })
+    }
+    for (const [name, headers] of Object.entries(columns)) {
+      const sheet = book.getWorksheet(name)
+      if (!sheet) errors.push({ code: "missing", sheet: name })
+      else sheets.push(readSheet(sheet, headers, errors))
+    }
+    this.sheets = sheets
+    const { errors: findings, warnings } = validateWorkbook(sheets)
+    errors.push(...findings)
+    if (errors.length) return { ok: false, errors, ...(warnings.length ? { warnings } : {}) }
+    return { ok: true, warnings, modulesOnly: !sheets.find(sheet => sheet.name === "Assessment")?.rows.length, sheets }
+  }
 }

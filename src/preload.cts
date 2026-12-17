@@ -7,8 +7,15 @@ const preferences = {
   saveLanguage: (language: Language): Promise<void> => ipcRenderer.invoke("language:save", language),
 }
 
+const workbook = {
+  saveCopy: (bytes: ArrayBuffer): Promise<boolean> => ipcRenderer.invoke("workbook:save-copy", bytes),
+}
+
+contextBridge.exposeInMainWorld("workbook", workbook)
+
 declare global {
   interface Window {
+    workbook: typeof workbook
     preferences: typeof preferences
   }
 }

@@ -2,7 +2,7 @@ import JSZip from "jszip"
 import ExcelJS from "exceljs"
 import { readFile } from "node:fs/promises"
 import { expect, test } from "vitest"
-import { readWorkbook } from "../src/workbook"
+import { openWorkbook, readWorkbook } from "../src/workbook"
 
 test("the worked example keeps source rows, ordered references and both kinds of Answer Key", async () => {
   const sample = await readFile("docs/algobatch-sample.xlsx")
@@ -248,4 +248,139 @@ test("code options can differ by leading indentation and retain the original whi
   if (!preview.ok) throw new Error(JSON.stringify(preview.errors))
   expect(preview.warnings).toMatchObject([{ row: 4, field: "B", fix: "indentation" }])
   expect(preview.sheets[2].rows[0].values.slice(3, 5)).toEqual(["return x", "    return x"])
+})
+
+test("correcting a module rechecks dependent questions and the duration total", async () => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
+  const modules = book.getWorksheet("Modules")!
+  modules.getCell("A4").value = "wrong"
+  modules.getCell("H4").value = 0
+  modules.getCell("H5").value = 15
+  const draft = await openWorkbook("draft.xlsx", await book.xlsx.writeBuffer())
+  if (!draft) throw new Error("Missing draft")
+  expect(draft.preview).toMatchObject({ ok: false, errors: expect.arrayContaining([
+    expect.objectContaining({ sheet: "Multiple Choice", row: 5, fix: "reference" }),
+  ]) })
+  draft.edit("Modules", "A4", "BA1")
+  expect(draft.preview).toMatchObject({ ok: false, errors: [{ field: "Minutes" }] })
+  expect(draft.minutes).toBeNull()
+  draft.edit("Modules", "H4", "0x10")
+  expect(draft.minutes).toBeNull()
+  draft.edit("Modules", "H4", "20")
+  expect(draft.preview.ok).toBe(true)
+  expect(draft.minutes).toBe(35)
+})
+
+test("a corrected copy uses literal cells and retains row gaps, whitespace, dates and zero scores", async () => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Assessment")!.getCell("B4").value = new Date("2028-02-29")
+  book.getWorksheet("Modules")!.getRow(9).values = [" Lib ", "Library", "Company"]
+  const choices = book.getWorksheet("Multiple Choice")!
+  choices.getCell("B4").value = { formula: "1+2" }
+  choices.getCell("B5").value = "  α\n    β"
+  const draft = await openWorkbook("input.xlsx", await book.xlsx.writeBuffer())
+  await expect(draft.exportCopy()).rejects.toThrow()
+  draft.edit("Multiple Choice", "B4", "=1+2")
+  const bytes = await draft.exportCopy()
+  const copy = new ExcelJS.Workbook()
+  await copy.xlsx.load(bytes)
+  expect(copy.getWorksheet("Multiple Choice")!.getCell("B4").type).toBe(ExcelJS.ValueType.String)
+  expect(copy.getWorksheet("Multiple Choice")!.getCell("O5").value).toBe("0")
+  const preview = await readWorkbook("copy.xlsx", bytes)
+  if (!preview.ok) throw new Error(JSON.stringify(preview.errors))
+  const [assessment, modules, questions] = preview.sheets
+  expect(assessment.rows[0].values[1]).toBe("2028-02-29")
+  expect(modules.rows.map(row => [row.number, row.values[0]])).toEqual([[4, "BA1"], [5, "PM1"], [9, " Lib "]])
+  expect(questions.rows.map(row => row.values[1])).toEqual(["=1+2", "  α\n    β"])
+  expect(questions.rows[1].values.slice(12, 16)).toEqual(["10", "3", "0", null])
+})
+
+test("repairing sheet names, merged cells and missing questions keeps other cells intact", async () => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Essay")!.name = "Essays"
+  addModule(book)
+  const modules = book.getWorksheet("Modules")!
+  modules.mergeCells("O4:P4")
+  modules.getCell("O4").value = "Keep this"
+  const draft = await openWorkbook("input.xlsx", await book.xlsx.writeBuffer())
+  draft.restoreSheet("Essay", "Essays")
+  draft.edit("Modules", "O4", "Keep this")
+  expect(draft.preview).toMatchObject({ ok: false, errors: [{ fix: "questions" }] })
+  draft.edit("Multiple Choice", "A4", "MC")
+  expect(draft.preview).toMatchObject({ ok: false, errors: expect.arrayContaining([
+    expect.objectContaining({ row: 4, field: "Question" }),
+  ]) })
+  expect(draft.text("Modules", "O4")).toBe("Keep this")
+  expect(draft.text("Modules", "P4")).toBe("")
+})
+
+test("small positive numeric scores remain valid decimal text in the copy", async () => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  const sheet = addModule(book)
+  sheet.getRow(4).values = ["MC", "Pick", "Weighted", "A", "B"]
+  sheet.getCell("M4").value = 0.0000001
+  sheet.getCell("N4").value = 0
+  const draft = await openWorkbook("input.xlsx", await book.xlsx.writeBuffer())
+  const preview = await readWorkbook("copy.xlsx", await draft.exportCopy())
+  if (!preview.ok) throw new Error(JSON.stringify(preview.errors))
+  expect(preview.sheets[2].rows[0].values.slice(12, 14)).toEqual(["0.0000001", "0"])
+})
+
+test("a shared formula remains editable after its master is replaced", async () => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Multiple Choice")!.fillFormula("B4:B5", "D4", [[1], [2]])
+  const draft = await openWorkbook("input.xlsx", await book.xlsx.writeBuffer())
+  draft.edit("Multiple Choice", "B4", "X")
+  expect(draft.text("Multiple Choice", "B5")).toBe("=D5")
+  draft.edit("Multiple Choice", "B5", "Y")
+  expect(draft.preview.ok).toBe(true)
+})
+
+test("an Excel deadline with a time round-trips as local text without inventing a timezone", async () => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Assessment")!.getCell("B4").value = new Date("2028-02-29T12:30:00Z")
+  const draft = await openWorkbook("input.xlsx", await book.xlsx.writeBuffer())
+  expect(draft.text("Assessment", "B4")).toBe("2028-02-29T12:30:00.000")
+  const preview = await readWorkbook("copy.xlsx", await draft.exportCopy())
+  if (!preview.ok) throw new Error(JSON.stringify(preview.errors))
+  expect(preview.sheets[0].rows[0].values[1]).toBe("2028-02-29T12:30:00.000")
+})
+
+test("date options are compared as exported text before approval and after correction", async () => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
+  const sheet = book.getWorksheet("Multiple Choice")!
+  sheet.getCell("D4").value = new Date("2028-02-29")
+  sheet.getCell("D4").style = { numFmt: "yyyy-mm-dd" }
+  sheet.getCell("E4").value = "2028-02-29T00:00:00.000Z"
+  const draft = await openWorkbook("dates.xlsx", await book.xlsx.writeBuffer())
+  expect(draft.preview).toMatchObject({ ok: false, errors: [{ field: "B", fix: "distinct" }] })
+  draft.edit("Multiple Choice", "E4", "March")
+  const preview = await readWorkbook("corrected.xlsx", await draft.exportCopy())
+  if (!preview.ok) throw new Error(JSON.stringify(preview.errors))
+  expect(preview.sheets[2].rows[0].values.slice(3, 5)).toEqual(["2028-02-29T00:00:00.000Z", "March"])
+})
+
+test("blank replacement sheets restore the template identifier, instructions and headers", async () => {
+  const template = new ExcelJS.Workbook()
+  await template.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  const book = new ExcelJS.Workbook()
+  book.addWorksheet("Other")
+  const draft = await openWorkbook("empty.xlsx", await book.xlsx.writeBuffer())
+  for (const sheet of template.worksheets) draft.restoreSheet(sheet.name)
+  draft.excludeSheet("Other")
+  const copy = new ExcelJS.Workbook()
+  await copy.xlsx.load(await draft.exportCopy())
+  for (const sheet of template.worksheets) {
+    const restored = copy.getWorksheet(sheet.name)!
+    expect(restored.getCell("A1").value).toBe(sheet.getCell("A1").value)
+    expect(restored.getCell("A2").value).toBe(sheet.getCell("A2").value)
+    expect(restored.getRow(3).values).toEqual(sheet.getRow(3).values)
+  }
 })

@@ -15,7 +15,7 @@ export const fixes = {
   answer: { en: "Enter one letter (A–H) for a filled option.", id: "Masukkan satu huruf (A–H) untuk opsi yang terisi." },
   clear: { en: "Leave this field blank.", id: "Kosongkan kolom ini." },
   required: { en: "Enter a value.", id: "Masukkan nilai." },
-  date: { en: "Enter a valid Excel date or YYYY-MM-DD.", id: "Masukkan tanggal Excel yang valid atau gunakan YYYY-MM-DD." },
+  date: { en: "Enter a valid Excel date or use YYYY-MM-DD.", id: "Masukkan tanggal Excel yang valid atau gunakan YYYY-MM-DD." },
   minutes: { en: "Enter a whole number of minutes above zero.", id: "Masukkan jumlah menit berupa bilangan bulat positif." },
   range: { en: "Enter a number from 0 to 100.", id: "Masukkan angka dari 0 hingga 100." },
   toggle: { en: "Choose Yes or No, or leave blank.", id: "Pilih Yes atau No, atau kosongkan." },
@@ -53,9 +53,13 @@ function numeric(value: Value) {
   return /^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(text(value)) ? Number(text(value)) : NaN
 }
 
-function checkMinutes(value: Value, field: string, report: Report) {
+export function parseMinutes(value: Value) {
   const minutes = numeric(value)
-  if (!Number.isSafeInteger(minutes) || minutes <= 0) report(field, "minutes")
+  return Number.isSafeInteger(minutes) && minutes > 0 ? minutes : null
+}
+
+function checkMinutes(value: Value, field: string, report: Report) {
+  if (parseMinutes(value) === null) report(field, "minutes")
 }
 
 function checkToggles(fields: Record<string, Value>, names: string[], report: Report) {
@@ -95,12 +99,14 @@ function groupModules<T>(modules: T[], keyFor: (module: T) => string) {
   return groups
 }
 
+const deadline = z.union([z.iso.date(), z.iso.datetime({ local: true }).refine(value => !value.endsWith("Z"))])
+
 export function validateWorkbook(sheets: Sheet[]) {
   const errors: Finding[] = []
   for (const { fields, report } of entries(sheets, "Assessment", errors)) {
     if (!text(fields.Title)) report("Title", "required")
-    const date = fields.Deadline
-    if (text(date) && !(date instanceof Date) && !z.iso.date().safeParse(text(date)).success) report("Deadline", "date")
+    const date = text(fields.Deadline)
+    if (date && !deadline.safeParse(date).success) report("Deadline", "date")
     checkToggles(fields, ["Webcam", "Screen"], report)
     if (text(fields["Expected Minutes"])) checkMinutes(fields["Expected Minutes"], "Expected Minutes", report)
     const score = numeric(fields["Passing Score"])
