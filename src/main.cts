@@ -7,7 +7,7 @@ function openDashboard() {
     height: 760,
     minWidth: 640,
     minHeight: 500,
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
   })
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
   window.webContents.on("will-navigate", event => event.preventDefault())
@@ -15,6 +15,8 @@ function openDashboard() {
 }
 
 app.whenReady().then(() => {
+  // Disabling spellcheck on the window alone still downloads a dictionary at startup.
+  session.defaultSession.setSpellCheckerLanguages([])
   session.defaultSession.webRequest.onBeforeRequest(
     { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] },
     (_, respond) => respond({ cancel: true }),

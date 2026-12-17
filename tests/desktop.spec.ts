@@ -1,4 +1,5 @@
 import { _electron, expect, test } from "@playwright/test"
+import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
 const executable = {
@@ -8,10 +9,14 @@ const executable = {
 }
 
 test("packaged Dashboard navigates offline and marks unavailable actions", async ({}, testInfo) => {
+  const networkLog = testInfo.outputPath("network.json")
   const desktop = await _electron.launch({
     chromiumSandbox: true,
     executablePath: process.env.ALGOBATCH_EXECUTABLE ?? resolve("release", executable[process.platform as keyof typeof executable]),
-    args: [`--user-data-dir=${testInfo.outputPath("profile")}`],
+    args: [
+      `--user-data-dir=${testInfo.outputPath("profile")}`,
+      `--log-net-log=${networkLog}`,
+    ],
   })
   try {
     expect(await desktop.evaluate(({ app }) => app.isPackaged)).toBe(true)
@@ -47,4 +52,12 @@ test("packaged Dashboard navigates offline and marks unavailable actions", async
   } finally {
     await desktop.close()
   }
+
+  // Chromium starts logging before Playwright can attach to the first window.
+  const { events } = JSON.parse(await readFile(networkLog, "utf8"))
+  const urls: string[] = events.flatMap((event: { params?: { url?: string } }) =>
+    event.params?.url ? [event.params.url] : [],
+  )
+  expect(events.length).toBeGreaterThan(0)
+  expect(urls.filter(url => /^(https?|wss?):/i.test(url))).toEqual([])
 })

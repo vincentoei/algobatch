@@ -23,7 +23,8 @@ and launch. The first build needs internet access to download build tools.
 - `npm test` builds the unpacked native package and drives its executable with
   Playwright in a fresh profile. On headless Linux use `xvfb-run -a npm test`.
 - `npm run package` creates the native distribution in `release/`. The Desktop
-  workflow builds on all three operating systems and tests each unpacked app.
+  workflow builds on all three operating systems and tests the Linux AppImage and
+  the unpacked Windows and macOS applications.
   Installer interaction and OS signing checks remain separate manual checks.
 
 To retest a locally installed build, set `ALGOBATCH_EXECUTABLE` to the absolute
