@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { Button } from "./components/ui/button"
 import type { Language } from "./preload.cjs"
-import type { Preset } from "./preset.cjs"
+import { difficulties, levels, type Preset } from "./preset.js"
 
 const messages = {
   en: {
@@ -43,7 +43,7 @@ export function PresetEditor({ language }: { language: Language }) {
           setStatus(undefined)
         }}>
           <option value="">{t.create}</option>
-          {presets.map(p => <option key={p.name}>{p.name}</option>)}
+          {presets.map(p => <option key={p.name} value={p.name}>{p.name}</option>)}
         </select>
       </label>
       <form key={name} onChange={() => setStatus(undefined)} onSubmit={async event => {
@@ -56,7 +56,8 @@ export function PresetEditor({ language }: { language: Language }) {
         setStatus("saving")
         try {
           if (!await window.presets.save(preset, !!current)) return setStatus("duplicate")
-          setPresets(await window.presets.list())
+          setPresets(previous => [...previous.filter(item => item.name !== preset.name), preset]
+            .sort((a, b) => a.name.localeCompare(b.name)))
           setName(preset.name)
           setStatus("success")
         } catch {
@@ -75,10 +76,10 @@ export function PresetEditor({ language }: { language: Language }) {
           <label>{t.category}<input className={input} name="category" required pattern=".*\S.*" defaultValue={current?.category} /></label>
           <label className="col-span-full">{t.instructions}<textarea className={input} name="instructions" defaultValue={current?.instructions} /></label>
           <p className="col-span-full font-medium">{t.mapping}</p>
-          {(["difficulty", "Beginner", "Intermediate", "Advanced"] as const).map(field => (
+          {(["difficulty", ...levels] as const).map(field => (
             <label key={field}>{field === "difficulty" ? t.difficulty : field}
               <select className={input} name={field} defaultValue={current?.[field] ?? defaults[field]}>
-                {["Easy", "Medium", "Complex"].map(value => <option key={value}>{value}</option>)}
+                {difficulties.map(value => <option key={value}>{value}</option>)}
               </select>
             </label>
           ))}
@@ -118,7 +119,7 @@ export function PresetPicker({ language, disabled, apply }: {
         <label className="min-w-0">{language === "en" ? "Choose preset" : "Pilih prasetel"}
           <select className={input} value={name} onChange={event => setName(event.target.value)}>
             <option value="" disabled>—</option>
-            {presets.map(p => <option key={p.name}>{p.name}</option>)}
+            {presets.map(p => <option key={p.name} value={p.name}>{p.name}</option>)}
           </select>
         </label>
         <Button disabled={disabled || !selected} onClick={() => selected && apply(selected)}>

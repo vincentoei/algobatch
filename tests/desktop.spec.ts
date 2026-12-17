@@ -462,7 +462,7 @@ test("naming controls use directory casing, distinguish variants and suggest rev
 async function savePreset(page: Page) {
   await page.getByRole("button", { name: "Presets" }).click()
   await expect(page.getByLabel("Preset name")).toBeVisible()
-  await page.getByLabel("Preset name").fill("Screening")
+  await page.getByLabel("Preset name").fill("Team  Screening")
   await page.getByLabel("Module language").selectOption("Indonesian")
   await page.getByLabel("Minutes").fill("12")
   await page.getByLabel("Category").fill("General")
@@ -474,7 +474,7 @@ async function savePreset(page: Page) {
   await expect(page.getByLabel("Advanced")).toHaveValue("Complex")
   await page.getByLabel("Intermediate").selectOption("Complex")
   await page.getByRole("button", { name: "Save preset" }).click()
-  await expect(page.getByLabel("Saved presets")).toHaveValue("Screening")
+  await expect(page.getByLabel("Saved presets")).toHaveValue("Team  Screening")
 }
 
 test("reopens all preset settings after restart", async ({}, info) => {
@@ -482,7 +482,7 @@ test("reopens all preset settings after restart", async ({}, info) => {
   await withDesktop(profile, savePreset)
   await withDesktop(profile, async page => {
     await page.getByRole("button", { name: "Presets" }).click()
-    await page.getByLabel("Saved presets").selectOption("Screening")
+    await page.getByLabel("Saved presets").selectOption("Team  Screening")
     await expect(page.getByLabel("Module language")).toHaveValue("Indonesian")
     await expect(page.getByLabel("Minutes")).toHaveValue("12")
     await expect(page.getByLabel("Category")).toHaveValue("General")
@@ -514,7 +514,7 @@ test("preset and effective Module languages survive both display switches and re
       if (step === "initial") await savePreset(page)
       else {
         await button(id ? "Prasetel" : "Presets").click()
-        await page.getByLabel(id ? "Prasetel tersimpan" : "Saved presets").selectOption("Screening")
+        await page.getByLabel(id ? "Prasetel tersimpan" : "Saved presets").selectOption("Team  Screening")
       }
       await expect(page.getByLabel(id ? "Bahasa modul" : "Module language")).toHaveValue("Indonesian")
       await back.click()
@@ -522,7 +522,7 @@ test("preset and effective Module languages survive both display switches and re
       await chooseWorkbook(page, id ? "Pilih buku kerja" : "Choose workbook", step === "initial" ? source : copy)
       if (step === "initial") {
         await expect(button("Apply preset")).toBeVisible()
-        await page.getByLabel("Choose preset").selectOption("Screening")
+        await page.getByLabel("Choose preset").selectOption("Team  Screening")
         await button("Apply preset").click()
         await expect(cell(5)).toHaveText("Indonesian")
         await cell(5).click()
@@ -556,4 +556,24 @@ test("preset and effective Module languages survive both display switches and re
       }
     })
   }
+})
+
+test("preset names preserve internal spaces when selecting and updating", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async page => {
+    await savePreset(page)
+    const saved = page.getByLabel("Saved presets")
+    await saved.selectOption("")
+    await page.getByLabel("Preset name").fill("Team  A")
+    await page.getByLabel("Minutes").fill("15")
+    await page.getByLabel("Category").fill("General")
+    await page.getByRole("button", { name: "Save preset" }).click()
+    await expect(saved).toHaveValue("Team  A")
+    await page.getByLabel("Minutes").fill("20")
+    await page.getByRole("button", { name: "Save preset" }).click()
+    await expect(page.getByText("Preset saved.")).toBeVisible()
+    await saved.selectOption("Team  Screening")
+    await expect(page.getByLabel("Minutes")).toHaveValue("12")
+    await saved.selectOption("Team  A")
+    await expect(page.getByLabel("Minutes")).toHaveValue("20")
+  })
 })

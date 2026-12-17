@@ -1,4 +1,4 @@
-import { parsePreset } from "./preset.cjs"
+import { parsePreset } from "./preset.js"
 import { app, BrowserWindow, dialog, ipcMain, Menu, session } from "electron"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -41,8 +41,8 @@ function registerPresets() {
     return withDatabase(db => db.prepare("SELECT settings FROM presets ORDER BY name COLLATE NOCASE").all()
       .map(row => parsePreset(JSON.parse(String(row.settings)))))
   })
-  ipcMain.handle("presets:save", (event, data: unknown, updating: boolean) => {
-    if (event.senderFrame !== event.sender.mainFrame) throw new Error("Invalid preset request")
+  ipcMain.handle("presets:save", (event, data: unknown, updating: unknown) => {
+    if (event.senderFrame !== event.sender.mainFrame || typeof updating !== "boolean") throw new Error("Invalid preset request")
     const preset = parsePreset(data)
     return withDatabase(db => {
       const sql = updating ? "UPDATE presets SET settings = ? WHERE name = ?"

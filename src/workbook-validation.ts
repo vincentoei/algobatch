@@ -1,3 +1,4 @@
+import { isLevel } from "./preset.js"
 import { z } from "zod"
 import type { Sheet } from "./workbook"
 
@@ -142,7 +143,7 @@ export function validateWorkbook(sheets: Sheet[]) {
     if (!name) report("Name", "name")
     else if (byName.get(moduleNameKey(name))!.length > 1) report("Name", "duplicateName")
     if (paket && !/^[a-z]$/i.test(paket)) report("Paket", "paket")
-    if (level && !["Beginner", "Intermediate", "Advanced"].includes(level)) report("Level", "level")
+    if (level && !isLevel(level)) report("Level", "level")
     const type = text(fields.Type)
     if (!["Multiple Choice", "Essay"].includes(type)) report("Type", "type")
     if (type === "Multiple Choice" && ref && !refsWithQuestions.has(ref)) report("Ref", "questions")

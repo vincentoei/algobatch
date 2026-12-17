@@ -88,8 +88,6 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
   const sheets = draft?.sheets ?? []
   const modules = sheets.find(sheet => sheet.name === "Modules")
   const assessment = sheets.find(sheet => sheet.name === "Assessment")?.rows[0]
-  const canApply = modules?.rows.some(row => draft?.moduleNaming(row.number)?.isNew)
-    && !errors.some(error => error.code === "header" && error.sheet === "Modules")
   const questions = sheets.filter(sheet => ["Multiple Choice", "Essay"].includes(sheet.name))
     .reduce((sum, sheet) => sum + sheet.rows.length, 0)
 
@@ -184,7 +182,7 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
       {failed && <p role="alert">{t.unreadable}</p>}
       {modules && draft && (
         <div className="mt-6 space-y-3">
-          {active && !review && canApply && (
+          {active && !review && draft.canApplyPreset && (
             <PresetPicker language={language} disabled={!!editing || !!repair || save === "saving"} apply={preset => {
               draft.applyPreset(preset)
               refreshDraft()

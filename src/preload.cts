@@ -1,4 +1,4 @@
-import type { Preset } from "./preset.cjs"
+import type { Preset } from "./preset.js"
 import { contextBridge, ipcRenderer } from "electron"
 
 export type Language = "en" | "id"

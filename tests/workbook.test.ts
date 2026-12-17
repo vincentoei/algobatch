@@ -474,11 +474,15 @@ test("presets fill new Modules, respecting overrides, Assessment choices and Exi
 })
 
 test("a preset respects cleared optional settings and uses the fallback only without a Level", async () => {
-  const draft = await openWorkbook("sample.xlsx", new Uint8Array(await readFile("docs/algobatch-sample.xlsx")).buffer)
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
+  const modules = book.getWorksheet("Modules")!
+  modules.getCell("J4").value = null
+  modules.getCell("J5").value = null
+  modules.getCell("P4").value = "Imported"
+  const draft = await openWorkbook("sample.xlsx", await book.xlsx.writeBuffer())
   draft.edit("Modules", "G4", "Beginner")
   draft.edit("Modules", "G5", "")
-  draft.edit("Modules", "J4", "")
-  draft.edit("Modules", "J5", "")
   const preset = {
     name: "Default", language: "English", minutes: 30, category: "General", instructions: "Read first",
     difficulty: "Medium", Beginner: "Complex", Intermediate: "Medium", Advanced: "Easy",
@@ -487,6 +491,7 @@ test("a preset respects cleared optional settings and uses the fallback only wit
   draft.applyPreset(preset)
   expect(draft.text("Modules", "J4")).toBe("Complex")
   expect(draft.text("Modules", "J5")).toBe("Medium")
+  expect(draft.text("Modules", "P4")).toBe("Imported")
   draft.edit("Modules", "P4", "")
   draft.applyPreset({ ...preset, instructions: "Updated" })
   expect(draft.text("Modules", "P4")).toBe("")

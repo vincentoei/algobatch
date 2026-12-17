@@ -1,4 +1,4 @@
-import type { Preset } from "./preset.cjs"
+import { isLevel, type Preset } from "./preset.js"
 import { moduleNameKey, parseMinutes, validateWorkbook, type Finding } from "./workbook-validation"
 import JSZip from "jszip"
 import { SaxesParser } from "saxes"
@@ -192,10 +192,14 @@ export class WorkbookDraft {
   private presetCells = new WeakSet<ExcelJS.Cell>()
   private overrides = new WeakSet<ExcelJS.Cell>()
 
+  get canApplyPreset() {
+    return [...this.naming.values()].some(module => module.isNew)
+      && (this.preview.ok || !this.preview.errors.some(error => error.code === "header" && error.sheet === "Modules"))
+  }
+
   applyPreset(preset: Preset) {
     const sheet = this.book?.getWorksheet("Modules")
-    if (!sheet || (!this.preview.ok && this.preview.errors.some(error =>
-      error.code === "header" && error.sheet === "Modules"))) return
+    if (!sheet || !this.canApplyPreset) return
     for (const [row, module] of this.naming) {
       if (!module.isNew) continue
       const cell = (field: string) => sheet.getCell(row, columns.Modules.indexOf(field) + 1)
@@ -207,8 +211,7 @@ export class WorkbookDraft {
         this.presetCells.add(target)
       }
       const level = cell("Level").text.trim()
-      fill("Difficulty", level === "Beginner" || level === "Intermediate" || level === "Advanced"
-        ? preset[level] : preset.difficulty)
+      fill("Difficulty", isLevel(level) ? preset[level] : preset.difficulty)
       fill("Minutes", preset.minutes)
       fill("Language", preset.language)
       fill("Category", preset.category)
@@ -250,7 +253,7 @@ export class WorkbookDraft {
       name.value = null
       name.note = ""
     }
-    if (this.presetCells.has(cell)) this.overrides.add(cell)
+    if (sheet === "Modules") this.overrides.add(cell)
     if (cell.isMerged) target.unMergeCells(address)
     if (cell.note === revisionNote && cell.value !== value) cell.note = ""
     cell.value = value || null
