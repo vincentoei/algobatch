@@ -301,7 +301,9 @@ test("inline corrections survive language changes and Back, and only a new file 
     const field = page.getByRole("textbox")
     await button("New Import").click()
     await chooseWorkbook(page, "Choose workbook", source)
+    await expect(page.getByText("Select an issue or cell to edit its value.")).toBeVisible()
     await expect(button("Continue")).toBeDisabled()
+    await expect(button("Export copy")).toBeDisabled()
     await page.getByRole("alert").getByText("Multiple Choice · Row 4 · Answer").click()
     await expect(field).toBeFocused()
     await field.fill("A")
@@ -321,6 +323,7 @@ test("inline corrections survive language changes and Back, and only a new file 
     await button("Terapkan koreksi").click()
     await button("Lanjutkan").click()
     await button("Setujui buku kerja").click()
+    await expect(button("Buku kerja disetujui")).toBeDisabled()
     await button("Kembali ke validasi").click()
     await button("Multiple Choice · Baris 4 · Answer").click()
     await expect(field).toHaveValue("A")
@@ -353,7 +356,7 @@ test("inline corrections survive language changes and Back, and only a new file 
     expect(result.getRow(3).values).toEqual(sheet.getRow(3).values)
     sheet.eachRow((row, number) => {
       if (number >= 4) row.eachCell(cell => {
-        if (!(cell.value instanceof Date)) expect(result.getCell(cell.address).value).toBe(cell.text)
+        expect(result.getCell(cell.address).value).toBe(cell.text)
       })
     })
   }

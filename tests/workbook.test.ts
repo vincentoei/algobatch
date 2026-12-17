@@ -265,6 +265,8 @@ test("correcting a module rechecks dependent questions and the duration total", 
   draft.edit("Modules", "A4", "BA1")
   expect(draft.preview).toMatchObject({ ok: false, errors: [{ field: "Minutes" }] })
   expect(draft.minutes).toBeNull()
+  draft.edit("Modules", "H4", "0x10")
+  expect(draft.minutes).toBeNull()
   draft.edit("Modules", "H4", "20")
   expect(draft.preview.ok).toBe(true)
   expect(draft.minutes).toBe(35)
@@ -313,4 +315,39 @@ test("repairing sheet names, merged cells and missing questions keeps other cell
   ]) })
   expect(draft.text("Modules", "O4")).toBe("Keep this")
   expect(draft.text("Modules", "P4")).toBe("")
+})
+
+test("small positive numeric scores remain valid decimal text in the copy", async () => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  const sheet = addModule(book)
+  sheet.getRow(4).values = ["MC", "Pick", "Weighted", "A", "B"]
+  sheet.getCell("M4").value = 0.0000001
+  sheet.getCell("N4").value = 0
+  const draft = await openWorkbook("input.xlsx", await book.xlsx.writeBuffer())
+  const preview = await readWorkbook("copy.xlsx", await draft.exportCopy())
+  if (!preview.ok) throw new Error(JSON.stringify(preview.errors))
+  expect(preview.sheets[2].rows[0].values.slice(12, 14)).toEqual(["0.0000001", "0"])
+})
+
+test("a shared formula remains editable after its master is replaced", async () => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Multiple Choice")!.fillFormula("B4:B5", "D4", [[1], [2]])
+  const draft = await openWorkbook("input.xlsx", await book.xlsx.writeBuffer())
+  draft.edit("Multiple Choice", "B4", "X")
+  expect(draft.text("Multiple Choice", "B5")).toBe("=D5")
+  draft.edit("Multiple Choice", "B5", "Y")
+  expect(draft.preview.ok).toBe(true)
+})
+
+test("export requires an explicit calendar date before discarding a deadline time", async () => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Assessment")!.getCell("B4").value = new Date("2028-02-29T12:30:00Z")
+  const draft = await openWorkbook("input.xlsx", await book.xlsx.writeBuffer())
+  await expect(draft.exportCopy()).rejects.toThrow()
+  expect(draft.text("Assessment", "B4")).toContain("12:30")
+  draft.edit("Assessment", "B4", "2028-02-29")
+  expect(draft.preview.ok).toBe(true)
 })

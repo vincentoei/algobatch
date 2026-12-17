@@ -1,4 +1,4 @@
-import { validateWorkbook, type Finding } from "./workbook-validation"
+import { parseMinutes, validateWorkbook, type Finding } from "./workbook-validation"
 import JSZip from "jszip"
 import { SaxesParser } from "saxes"
 import ExcelJS from "exceljs"
@@ -30,7 +30,7 @@ function hasCalendarDate(value: Date, format: string, date1904: boolean) {
   const pattern = format.replace(/"[^"]*"|\\./g, "")
   if (/[hs]/i.test(pattern) && !/[dy]/i.test(pattern)) return false
   const earliest = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 31)
-  return value.getTime() >= earliest && value.getUTCFullYear() <= 9999
+  return value.getTime() >= earliest && value.getUTCFullYear() <= 9999 && value.getTime() % 86_400_000 === 0
 }
 
 function readSheet(sheet: ExcelJS.Worksheet, headers: string[], errors: Problem[]): Sheet {
@@ -102,10 +102,35 @@ export async function openWorkbook(name: string, bytes: ArrayBuffer) {
     if (!await isStandardWorkbook(bytes)) return new WorkbookDraft(undefined, "format")
     // Template dropdowns span over a million rows. Only the cell values matter here.
     await book.xlsx.load(bytes, { ignoreNodes: ["dataValidations"] })
+    // Resolve shared formulas while their masters still exist. Both remain blocking issues.
+    book.eachSheet(sheet => sheet.eachRow(row => row.eachCell(cell => {
+      if (cell.formulaType === ExcelJS.FormulaType.Shared) cell.value = { formula: cell.formula }
+    })))
   } catch {
     return new WorkbookDraft(undefined, "unreadable")
   }
   return new WorkbookDraft(book)
+}
+
+// The validator accepts plain decimals. String(number) may emit exponent notation.
+const decimal = new Intl.NumberFormat("en-US", { useGrouping: false, maximumSignificantDigits: 21 })
+
+function literalText(cell: ExcelJS.Cell) {
+  const value = cell.value
+  if (value instanceof Date) {
+    const iso = value.toISOString()
+    return cell.worksheet.name === "Assessment" && Number(cell.col) === 2 && Number(cell.row) >= 4
+      && hasCalendarDate(value, cell.numFmt, cell.worksheet.workbook.properties.date1904)
+      ? iso.slice(0, 10) : iso
+  }
+  if (typeof value === "number" && Number(cell.row) >= 4) {
+    const sheet = cell.worksheet.name
+    const column = Number(cell.col)
+    if ((sheet === "Multiple Choice" && column >= 13) || (sheet === "Assessment" && column === 6)) {
+      return decimal.format(value)
+    }
+  }
+  return cell.text
 }
 
 export class WorkbookDraft {
@@ -117,12 +142,13 @@ export class WorkbookDraft {
   }
 
   get minutes() {
-    const modules = this.sheets.find(sheet => sheet.name === "Modules")!
+    const modules = this.sheets.find(sheet => sheet.name === "Modules")
+    if (!modules) return null
     let total = 0
     for (const row of modules.rows) {
-      const minutes = Number(row.values[modules.headers.indexOf("Minutes")])
+      const minutes = parseMinutes(row.values[modules.headers.indexOf("Minutes")])
       if (String(row.values[modules.headers.indexOf("Source")]).trim() !== "New"
-        || !Number.isSafeInteger(minutes) || minutes <= 0) return null
+        || minutes === null) return null
       total += minutes
     }
     return total
@@ -130,7 +156,7 @@ export class WorkbookDraft {
 
   text(sheet: string, address: string) {
     const cell = this.book!.getWorksheet(sheet)!.getCell(address)
-    return cell.formula ? "=" + cell.formula : cell.text
+    return cell.formula ? "=" + cell.formula : literalText(cell)
   }
 
   edit(sheet: string, address: string, value: string) {
@@ -166,12 +192,9 @@ export class WorkbookDraft {
     const copy = new ExcelJS.Workbook()
     for (const source of this.book!.worksheets) {
       const sheet = copy.addWorksheet(source.name)
-      source.eachRow((row, number) => row.eachCell(cell => {
+      source.eachRow(row => row.eachCell(cell => {
         if (cell.master !== cell) return
-        const value = cell.value
-        sheet.getCell(cell.address).value = value instanceof Date
-          ? value.toISOString().slice(0, number >= 4 && source.name === "Assessment" && Number(cell.col) === 2 ? 10 : undefined)
-          : cell.text
+        sheet.getCell(cell.address).value = literalText(cell)
       }))
     }
     return new Uint8Array(await copy.xlsx.writeBuffer()).buffer
