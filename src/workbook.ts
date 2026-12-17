@@ -1,4 +1,4 @@
-import { generatedName, parseMinutes, validateWorkbook, type Finding } from "./workbook-validation"
+import { parseMinutes, validateWorkbook, type Finding } from "./workbook-validation"
 import JSZip from "jszip"
 import { SaxesParser } from "saxes"
 import ExcelJS from "exceljs"
@@ -146,22 +146,19 @@ export class WorkbookDraft {
     this.preview = book ? this.check(book) : { ok: false, errors: [{ code: failure }] }
   }
 
-  private suggestions = new Map<number, string>()
+  private naming: ReturnType<typeof validateWorkbook>["naming"] = new Map()
 
-  generatedName(row: number) {
-    return this.suggestions.get(row)
+  moduleNaming(row: number) {
+    return this.naming.get(row)
   }
 
-  moduleName(row: number) {
-    return this.text("Modules", "B" + row).trim() || this.suggestions.get(row) || ""
-  }
-
-  nextVersion(row: number) {
-    if (!this.suggestions.has(row)) return
-    const base = this.moduleName(row).replace(/\s+v\d+$/i, "")
+  nextVersion(row: number, pending?: string) {
+    const module = this.naming.get(row)
+    if (!module?.isNew) return
+    const name = pending === undefined ? module.name : pending.trim() || module.generated
+    const base = name.trim().replace(/\s+v\d+$/i, "")
     if (!base) return
-    const modules = this.sheets.find(sheet => sheet.name === "Modules")!
-    const known = new Set(modules.rows.map(item => this.moduleName(item.number).toLowerCase()))
+    const known = new Set([...this.naming.values()].map(item => item.name.trim().toLowerCase()))
     let version = 2
     while (known.has(base.toLowerCase() + " v" + version)) version++
     return base + " v" + version
@@ -228,11 +225,6 @@ export class WorkbookDraft {
         sheet.getCell(cell.address).value = literalText(cell)
       }))
     }
-    for (const [row, suggestion] of this.suggestions) {
-      if (suggestion && !this.text("Modules", "B" + row).trim()) {
-        copy.getWorksheet("Modules")!.getCell("B" + row).value = suggestion
-      }
-    }
     return new Uint8Array(await copy.xlsx.writeBuffer()).buffer
   }
 
@@ -248,13 +240,8 @@ export class WorkbookDraft {
       else sheets.push(readSheet(sheet, headers, errors))
     }
     this.sheets = sheets
-    this.suggestions.clear()
-    const modules = sheets.find(sheet => sheet.name === "Modules")
-    for (const row of modules?.rows ?? []) {
-      const fields = Object.fromEntries(columns.Modules.map((key, index) => [key, row.values[index]]))
-      if (String(fields.Source).trim() === "New") this.suggestions.set(row.number, generatedName(fields))
-    }
-    const { errors: findings, warnings } = validateWorkbook(sheets)
+    const { errors: findings, warnings, naming } = validateWorkbook(sheets)
+    this.naming = naming
     errors.push(...findings)
     if (errors.length) return { ok: false, errors, ...(warnings.length ? { warnings } : {}) }
     return { ok: true, warnings, modulesOnly: !sheets.find(sheet => sheet.name === "Assessment")?.rows.length, sheets }
