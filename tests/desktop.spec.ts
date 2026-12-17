@@ -765,6 +765,30 @@ test("recruiter completes login and 2FA in bundled Chromium before mixed control
   })
 })
 
+test("recruiter dashboard checks the account menu, organization branding and navigation independently of summary cards", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await connectFixture(page, desktop)
+    await changeDashboard(desktop, `document.body.innerHTML = '
+      <div role="banner">
+        <div role="navigation"><a href="/modules">Modul</a><a href="/assessments">Asesmen</a></div>
+        <button aria-label="Menu akun" aria-expanded="false" onclick="this.setAttribute(&quot;aria-expanded&quot;, &quot;true&quot;); this.nextElementSibling.hidden=false">Profile</button>
+        <a href="/profile" hidden><p>Synthetic recruiter</p><p>ada@example.test</p></a>
+      </div>
+      <div><img alt="Logo"><div><div><h1>Example Labs</h1></div></div></div>
+      <a href="/modules">Summary</a><a href="/assessments">Summary</a>
+    '`.replaceAll("\n", ""))
+    const status = page.getByRole("status")
+    await expect(status).toHaveText("Verified · Example Labs · ada@example.test · Bahasa Indonesia")
+    await changeDashboard(desktop, 'document.querySelector("h1").innerText = "Other"')
+    await expect(status).toContainText("Stopped")
+    await changeDashboard(desktop, 'document.querySelector("h1").innerText = "Example Labs"')
+    await expect(status).toContainText("Verified")
+    await changeDashboard(desktop, 'document.querySelector("[role=banner] a p:last-child").innerText = "other@example.test"')
+    await expect(status).toContainText("Stopped")
+    await page.getByRole("button", { name: "Sign out" }).click()
+  })
+})
+
 test("changing desktop language preserves dashboard controls through expiry and reauthentication", async ({}, info) => {
   const profile = info.outputPath("profile")
   await withDesktop(profile, async (page, desktop) => {

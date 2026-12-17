@@ -11,7 +11,9 @@ placeholders. Workbook preparation works offline without an Algobash account.
 Enter your recruiter email and the exact organization name on the Dashboard.
 Choose **Connect to Algobash** and complete login and any verification challenge
 in the separate Chromium window at https://team2.algobash.com/. Keep it open.
-Algobatch checks the visible account, organization and navigation labels.
+Use the exact workspace heading beside the organization logo. Algobatch
+opens the account menu to check the visible email, workspace and navigation
+labels. If you close that menu, reopen it to resume verification.
 The result shows the dashboard language independently of Settings. If the
 session expires, sign in again with the same identity. Missing or unfamiliar
 controls stop verification. This check grants no permission to make changes.
@@ -20,8 +22,7 @@ controls stop verification. This check grants no permission to make changes.
 On systems with secure OS storage, Algobatch can restore encrypted cookies
 when you reconnect with the same email and organization. Otherwise, sign in
 again. Browser storage other than cookies is temporary. These checks use
-controlled fixtures in tests. Live identity markup still needs confirmation
-with an authorized synthetic account.
+controlled fixtures in tests. No live login is required for the suite.
 
 ## Preview an Assessment Workbook
 
