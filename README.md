@@ -15,7 +15,9 @@ Use the exact workspace heading beside the organization logo. Algobatch
 opens the account menu to check the visible email, workspace and navigation
 labels. If you close that menu, reopen it to resume verification.
 The result shows the dashboard language independently of Settings. If the
-session expires, sign in again with the same identity. Missing or unfamiliar
+session expires, sign in again with the same identity. An expired session
+stays paused even if the old dashboard remains visible. If no login form
+appears, sign out in Algobatch and reconnect. Missing or unfamiliar
 controls stop verification. This check grants no permission to make changes.
 
 **Sign out** closes the isolated browser and removes local session data.

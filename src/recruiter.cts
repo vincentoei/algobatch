@@ -28,6 +28,8 @@ async function inspect(page: Page, identity: Identity, openMenu: boolean): Promi
       const nodes = visible(selector)
       if (nodes.length === 1) return nodes[0].innerText.trim()
     }
+    const expired = visible('h1,h2,h3,[role="heading"],[role="alert"],[role="status"],dialog,[role="dialog"],[role="alertdialog"]')
+      .some(node => /^(?:(?:your )?session (?:has )?expired|sesi (?:anda )?(?:telah |sudah )?(?:berakhir|kedaluwarsa))\b/i.test(node.innerText.trim()))
     const challenge = visible('input[autocomplete="one-time-code"],input[name="otp"]').length > 0
     const login = visible('input[type="password"],input[type="email"]').length > 0
     const overlay = visible('[aria-modal="true"],dialog[open]').length > 0
@@ -38,18 +40,19 @@ async function inspect(page: Page, identity: Identity, openMenu: boolean): Promi
     const accounts = visible('[aria-label="Account"],[aria-label="Akun"],[itemprop="email"],[role="banner"] a[href="/profile"] p')
       .map(node => node.innerText.trim()).filter(value => /^[^@\s]+@[^@\s]+$/.test(value))
     const menu = visible('[role="banner"] button:is([aria-label="Menu akun"],[aria-label="Account menu"])[aria-expanded="false"]')
-    if (allowMenu && !login && !challenge && !overlay && location.pathname === "/" && organization
+    if (allowMenu && !expired && !login && !challenge && !overlay && location.pathname === "/" && organization
       && modules && assessments && accounts.length === 0 && menu.length === 1) {
       menu[0].click()
     }
     return {
-      url: location.href, challenge, login, overlay, organization, modules, assessments,
+      url: location.href, expired, challenge, login, overlay, organization, modules, assessments,
       account: accounts.length === 1 ? accounts[0] : undefined,
     }
   }, openMenu)
   if (!allowed(snapshot.url) || page.url() !== snapshot.url) return { state: "blocked" }
   if (snapshot.challenge) return { state: "challenge" }
-  if (snapshot.login || authentication.test(new URL(snapshot.url).pathname)) return { state: "login" }
+  if (snapshot.login) return { state: "login" }
+  if (snapshot.expired || authentication.test(new URL(snapshot.url).pathname)) return { state: "paused" }
   const moduleLanguage = modules.get(snapshot.modules ?? "")
   const assessmentLanguage = assessments.get(snapshot.assessments ?? "")
   if (snapshot.overlay || snapshot.account !== identity.account || snapshot.organization !== identity.organization
@@ -63,6 +66,7 @@ export class Recruiter {
   private identity?: Identity
   private verified = false
   private paused = false
+  private needsLogin = false
   private openMenu = true
   private denied = false
   private cleanup = false
@@ -87,6 +91,14 @@ export class Recruiter {
       return route.fallback()
     })
     this.page = await context.newPage()
+    const page = this.page
+    page.on("response", response => {
+      if (this.page !== page || response.status() !== 401 || new URL(response.url()).origin !== origin) return
+      if (response.frame() !== page.mainFrame() || !["document", "xhr", "fetch"].includes(response.request().resourceType())) return
+      this.needsLogin = true
+      // A stale header can outlive the authenticated session, even across a restart.
+      try { this.store.clear() } catch { this.cleanup = true }
+    })
     // Playwright routes only see the initial request. Intercept each Chromium
     // document hop too, including redirects, before it reaches the network.
     const protocol = await context.newCDPSession(this.page)
@@ -107,10 +119,19 @@ export class Recruiter {
     if (this.cleanup) return { state: "cleanup" }
     if (!this.identity) return { state: "offline" }
     if (!this.page || this.page.isClosed()) return { state: "failed" }
-    const status = this.denied ? { state: "blocked" as const } : await inspect(this.page, this.identity, this.openMenu)
-    if (status.state === "login" || status.state === "challenge") this.openMenu = true
+    let status: Status = this.denied ? { state: "blocked" } : await inspect(this.page, this.identity, this.openMenu && !this.needsLogin)
+    if (status.state === "login" || status.state === "challenge") {
+      this.openMenu = true
+      this.needsLogin = false
+    } else if (status.state === "paused") {
+      this.needsLogin = true
+    }
+    const cookies = status.state === "verified" && !this.verified && !this.needsLogin
+      ? await this.page.context().cookies(origin) : undefined
+    if (this.denied) status = { state: "blocked" }
+    else if (this.needsLogin) status = { state: "paused" }
     if (status.state === "verified") {
-      if (!this.verified) this.store.save(this.identity, await this.page.context().cookies(origin))
+      if (cookies) this.store.save(this.identity, cookies)
       this.verified = true
       this.openMenu = false
       this.paused = false
@@ -137,7 +158,7 @@ export class Recruiter {
   async close() {
     await this.browser?.close()
     this.browser = this.page = this.identity = undefined
-    this.verified = this.paused = this.denied = false
+    this.verified = this.paused = this.needsLogin = this.denied = false
     this.openMenu = true
   }
 }
