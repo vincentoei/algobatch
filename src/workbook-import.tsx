@@ -1,9 +1,10 @@
+import { fixes } from "./workbook-validation"
 import { useRef, useState } from "react"
 import template from "../docs/algobatch-template.xlsx?url&inline"
 import sample from "../docs/algobatch-sample.xlsx?url&inline"
 import { Button } from "./components/ui/button"
 import type { Language } from "./preload.cjs"
-import type { Preview } from "./workbook"
+import type { Preview, Problem } from "./workbook"
 
 const messages = {
   en: {
@@ -42,6 +43,23 @@ export function WorkbookImport({ language, action }: { language: Language, actio
   const [loading, setLoading] = useState(false)
   const [preview, setPreview] = useState<Preview>()
 
+  function describe(problem: Problem, index: number) {
+    if (problem.code === "validation") {
+      return (
+        <li key={index}>
+          <strong>{problem.sheet} · {t.row} {problem.row} · {problem.field}</strong> — {fixes[problem.fix][language]}
+        </li>
+      )
+    }
+    return (
+      <li key={index}>
+        {"sheet" in problem && <strong>{problem.sheet}{"cell" in problem && ` · ${problem.cell}`} — </strong>}
+        {problem.code === "header" ? `${t.header} “${problem.expected}”.`
+          : problem.code === "assessment" ? t.assessmentError : t[problem.code]}
+      </li>
+    )
+  }
+
   async function open(file: File) {
     setPreview(undefined)
     setLoading(true)
@@ -69,14 +87,13 @@ export function WorkbookImport({ language, action }: { language: Language, actio
       </div>
       {preview && !preview.ok && (
         <ul role="alert" className="mt-6 space-y-2 rounded-lg bg-red-50 p-4 text-red-900">
-          {preview.errors.map((problem, index) => (
-            <li key={index}>
-              {"sheet" in problem && <strong>{problem.sheet}{"cell" in problem && ` · ${problem.cell}`} — </strong>}
-              {problem.code === "header" ? `${t.header} “${problem.expected}”.`
-                : problem.code === "assessment" ? t.assessmentError : t[problem.code]}
-            </li>
-          ))}
+          {preview.errors.map(describe)}
         </ul>
+      )}
+      {!!preview?.warnings?.length && (
+        <div role="status" className="mt-6 rounded-lg bg-amber-50 p-4 text-amber-900">
+          <ul className="space-y-2">{preview.warnings.map(describe)}</ul>
+        </div>
       )}
       {preview?.ok && (
         <section className="mt-8 border-t border-slate-200 pt-6">

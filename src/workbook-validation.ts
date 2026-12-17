@@ -1,0 +1,202 @@
+import { z } from "zod"
+import type { Sheet } from "./workbook"
+
+export const fixes = {
+  repeated: { en: "Review this repeated question and check that it is intentional.", id: "Tinjau soal yang berulang ini dan pastikan pengulangan disengaja." },
+  score: { en: "Enter a number of zero or more.", id: "Masukkan angka nol atau lebih." },
+  positive: { en: "Give at least one filled option a positive score.", id: "Beri nilai positif pada setidaknya satu opsi yang terisi." },
+  gap: { en: "Fill options from A without gaps. Include at least A and B.", id: "Isi opsi mulai dari A tanpa jeda. Isi setidaknya A dan B." },
+  indentation: {
+    en: "Check that the difference in indentation between these options is intentional.",
+    id: "Pastikan perbedaan indentasi antaropsi ini disengaja.",
+  },
+  distinct: { en: "Use a different option here.", id: "Gunakan opsi yang berbeda." },
+  mode: { en: "Choose Single or Weighted.", id: "Pilih Single atau Weighted." },
+  answer: { en: "Enter one letter (A–H) for a filled option.", id: "Masukkan satu huruf (A–H) untuk opsi yang terisi." },
+  clear: { en: "Leave this field blank.", id: "Kosongkan kolom ini." },
+  required: { en: "Enter a value.", id: "Masukkan nilai." },
+  date: { en: "Enter a valid Excel date or YYYY-MM-DD.", id: "Masukkan tanggal Excel yang valid atau gunakan YYYY-MM-DD." },
+  minutes: { en: "Enter a whole number of minutes above zero.", id: "Masukkan jumlah menit berupa bilangan bulat positif." },
+  range: { en: "Enter a number from 0 to 100.", id: "Masukkan angka dari 0 hingga 100." },
+  toggle: { en: "Choose Yes or No, or leave blank.", id: "Pilih Yes atau No, atau kosongkan." },
+  duplicateName: {
+    en: "Enter a different name for each new module with this name.",
+    id: "Gunakan nama yang berbeda untuk setiap modul baru dengan nama ini.",
+  },
+  unique: { en: "Use a unique Ref and update its questions.", id: "Gunakan Ref unik dan perbarui Ref pada soal terkait." },
+  source: { en: "Choose New, Company or Algobash.", id: "Pilih New, Company, atau Algobash." },
+  type: { en: "Choose Multiple Choice or Essay.", id: "Pilih Multiple Choice atau Essay." },
+  language: { en: "Choose English or Indonesian.", id: "Pilih English atau Indonesian." },
+  paket: { en: "Enter one letter for Paket.", id: "Masukkan satu huruf untuk Paket." },
+  level: { en: "Choose Beginner, Intermediate or Advanced.", id: "Pilih Beginner, Intermediate, atau Advanced." },
+  name: { en: "Enter a name or fill in Role, Paket and Level.", id: "Masukkan nama atau lengkapi Role, Paket, dan Level." },
+  reference: {
+    en: "Use the unique Ref of a new module of this question type. Remove questions for reused modules.",
+    id: "Gunakan Ref unik modul baru dengan jenis soal ini. Hapus soal untuk modul yang digunakan kembali.",
+  },
+  questions: {
+    en: "Add a question with this Ref on the Multiple Choice sheet.",
+    id: "Tambahkan soal dengan Ref ini di lembar Multiple Choice.",
+  },
+}
+
+export type Finding = { code: "validation", sheet: string, row: number, field: string, fix: keyof typeof fixes }
+type Value = Sheet["rows"][number]["values"][number]
+type Report = (field: string, fix: Finding["fix"]) => void
+
+function text(value: Value) {
+  return String(value ?? "").trim()
+}
+
+function numeric(value: Value) {
+  if (typeof value === "number") return value
+  return /^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(text(value)) ? Number(text(value)) : NaN
+}
+
+function checkMinutes(value: Value, field: string, report: Report) {
+  const minutes = numeric(value)
+  if (!Number.isSafeInteger(minutes) || minutes <= 0) report(field, "minutes")
+}
+
+function checkToggles(fields: Record<string, Value>, names: string[], report: Report) {
+  for (const field of names) {
+    if (!["", "Yes", "No"].includes(text(fields[field]))) report(field, "toggle")
+  }
+}
+
+function entries(sheets: Sheet[], name: string, errors: Finding[]) {
+  const sheet = sheets.find(sheet => sheet.name === name)
+  if (!sheet) return []
+  return sheet.rows.map(({ number, values }) => {
+    const fields = Object.fromEntries(sheet.headers.map((key, i) => [key, values[i]]))
+    const report: Report = (field, fix) => errors.push({ code: "validation", sheet: name, row: number, field, fix })
+    return { number, fields, ref: text(fields.Ref).toLowerCase(), report }
+  })
+}
+
+function newModuleName(fields: Record<string, Value>) {
+  if (text(fields.Source) !== "New") return ""
+  const name = text(fields.Name)
+  if (name) return name
+  const role = text(fields.Role)
+  const paket = text(fields.Paket)
+  const level = text(fields.Level)
+  return role && paket && level ? `${role} - Paket ${paket} - ${level}` : ""
+}
+
+function groupModules<T>(modules: T[], keyFor: (module: T) => string) {
+  const groups = new Map<string, T[]>()
+  for (const module of modules) {
+    const key = keyFor(module)
+    const matches = groups.get(key) ?? []
+    matches.push(module)
+    groups.set(key, matches)
+  }
+  return groups
+}
+
+export function validateWorkbook(sheets: Sheet[]) {
+  const errors: Finding[] = []
+  for (const { fields, report } of entries(sheets, "Assessment", errors)) {
+    if (!text(fields.Title)) report("Title", "required")
+    const date = fields.Deadline
+    if (text(date) && !(date instanceof Date) && !z.iso.date().safeParse(text(date)).success) report("Deadline", "date")
+    checkToggles(fields, ["Webcam", "Screen"], report)
+    if (text(fields["Expected Minutes"])) checkMinutes(fields["Expected Minutes"], "Expected Minutes", report)
+    const score = numeric(fields["Passing Score"])
+    if (text(fields["Passing Score"]) && !(score >= 0 && score <= 100)) report("Passing Score", "range")
+  }
+
+  const modules = entries(sheets, "Modules", errors)
+  const byRef = groupModules(modules, module => module.ref)
+  const byName = groupModules(modules, module => newModuleName(module.fields).toLowerCase())
+  const choices = entries(sheets, "Multiple Choice", errors)
+  const refsWithQuestions = new Set(choices.filter(({ fields }) => text(fields.Question)).map(row => row.ref))
+  for (const { fields, ref, report } of modules) {
+    if (!ref) report("Ref", "required")
+    else if (byRef.get(ref)!.length > 1) report("Ref", "unique")
+    checkToggles(fields, ["Randomize Questions", "Randomize Options"], report)
+    const source = text(fields.Source)
+    if (source !== "New") {
+      if (!["Company", "Algobash"].includes(source)) report("Source", "source")
+      else if (!text(fields.Name)) report("Name", "required")
+      continue
+    }
+    const paket = text(fields.Paket)
+    const level = text(fields.Level)
+    const name = newModuleName(fields)
+    if (!name) report("Name", "name")
+    else if (byName.get(name.toLowerCase())!.length > 1) report("Name", "duplicateName")
+    if (paket && !/^[a-z]$/i.test(paket)) report("Paket", "paket")
+    if (level && !["Beginner", "Intermediate", "Advanced"].includes(level)) report("Level", "level")
+    const type = text(fields.Type)
+    if (!["Multiple Choice", "Essay"].includes(type)) report("Type", "type")
+    if (type === "Multiple Choice" && ref && !refsWithQuestions.has(ref)) report("Ref", "questions")
+    checkMinutes(fields.Minutes, "Minutes", report)
+    if (!["English", "Indonesian"].includes(text(fields.Language))) report("Language", "language")
+  }
+
+  for (const sheet of ["Multiple Choice", "Essay"]) {
+    const rows = sheet === "Multiple Choice" ? choices : entries(sheets, sheet, errors)
+    for (const { ref, report } of rows) {
+      const matches = byRef.get(ref)
+      if (!ref || matches?.length !== 1 || text(matches[0].fields.Source) !== "New"
+        || text(matches[0].fields.Type) !== sheet) report("Ref", "reference")
+    }
+  }
+  const warnings: Finding[] = []
+  const seen = new Set<string>()
+  for (const { fields, number, report } of choices) {
+    const warn: Report = (field, fix) => warnings.push({ code: "validation", sheet: "Multiple Choice", row: number, field, fix })
+    checkChoice(fields, report, warn)
+    const prompt = text(fields.Question)
+    if (prompt && seen.has(prompt)) {
+      warn("Question", "repeated")
+    }
+    seen.add(prompt)
+  }
+  return { errors, warnings }
+}
+
+const letters = [..."ABCDEFGH"]
+
+function checkChoice(fields: Record<string, Value>, report: Report, warn: Report) {
+  if (!text(fields.Question)) report("Question", "required")
+  const options = letters.map(letter => String(fields[letter] ?? "").trimEnd())
+  const last = Math.max(1, options.findLastIndex(Boolean))
+  const seen = new Set<string>()
+  const unindented = new Set<string>()
+  options.forEach((option, i) => {
+    if (!option) {
+      if (i <= last) report(letters[i], "gap")
+      return
+    }
+    if (seen.has(option)) report(letters[i], "distinct")
+    else if (unindented.has(option.trimStart())) warn(letters[i], "indentation")
+    unindented.add(option.trimStart())
+    seen.add(option)
+  })
+
+  const answer = text(fields.Answer).toUpperCase()
+  const mode = text(fields.Scoring)
+  if (mode === "Single") {
+    if (!options[letters.indexOf(answer)]) report("Answer", "answer")
+    for (const letter of letters) {
+      if (text(fields[`Score ${letter}`])) report(`Score ${letter}`, "clear")
+    }
+  } else if (mode === "Weighted") {
+    if (answer) report("Answer", "clear")
+    let positive = false
+    letters.forEach((letter, i) => {
+      const field = `Score ${letter}`
+      if (!options[i]) {
+        if (text(fields[field])) report(field, "clear")
+        return
+      }
+      const score = numeric(fields[field])
+      if (!Number.isFinite(score) || score < 0) report(field, "score")
+      else if (score > 0) positive = true
+    })
+    if (!positive) report("Scoring", "positive")
+  } else report("Scoring", "mode")
+}

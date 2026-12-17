@@ -1,3 +1,4 @@
+import { validateWorkbook, type Finding } from "./workbook-validation"
 import JSZip from "jszip"
 import { SaxesParser } from "saxes"
 import ExcelJS from "exceljs"
@@ -14,13 +15,23 @@ const columns = {
 
 const literal = z.union([z.string(), z.number(), z.boolean(), z.date(), z.null()])
 type Row = { number: number, values: z.infer<typeof literal>[] }
-type Sheet = { name: string, headers: string[], rows: Row[] }
+export type Sheet = { name: string, headers: string[], rows: Row[] }
 export type Problem =
+  | Finding
   | { code: "format" | "unreadable" }
   | { code: "missing" | "extra", sheet: string }
   | { code: "header", sheet: string, cell: string, expected: string }
   | { code: "formula" | "column" | "assessment" | "value" | "merged", sheet: string, cell: string }
-export type Preview = { ok: true, modulesOnly: boolean, sheets: Sheet[] } | { ok: false, errors: Problem[] }
+export type Preview = { ok: true, modulesOnly: boolean, sheets: Sheet[], warnings: Finding[] }
+  | { ok: false, errors: Problem[], warnings?: Finding[] }
+
+// ExcelJS also converts clock times and durations to Dates anchored at the workbook epoch.
+function hasCalendarDate(value: Date, format: string, date1904: boolean) {
+  const pattern = format.replace(/"[^"]*"|\\./g, "")
+  if (/[hs]/i.test(pattern) && !/[dy]/i.test(pattern)) return false
+  const earliest = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 31)
+  return value.getTime() >= earliest && value.getUTCFullYear() <= 9999
+}
 
 function readSheet(sheet: ExcelJS.Worksheet, headers: string[], errors: Problem[]): Sheet {
   const name = sheet.name
@@ -35,19 +46,26 @@ function readSheet(sheet: ExcelJS.Worksheet, headers: string[], errors: Problem[
     row.eachCell((cell, column) => {
       if (cell.value === null || cell.value === "") return
       const location = { sheet: name, cell: cell.address }
+      if (number >= 4 && column <= headers.length) first ??= cell.address
       if (cell.type === ExcelJS.ValueType.Formula) {
         errors.push({ code: "formula", ...location })
       } else if (number >= 3 && column > headers.length) {
         errors.push({ code: "column", ...location })
       } else if (number >= 4) {
-        first ??= cell.address
         if (cell.isMerged) {
           if (cell.master === cell) errors.push({ code: "merged", ...location })
           return
         }
         const value = literal.safeParse(cell.value)
-        if (value.success) values[column - 1] = value.data
-        else errors.push({ code: "value", ...location })
+        if (!value.success) {
+          errors.push({ code: "value", ...location })
+          return
+        }
+        if (name === "Assessment" && headers[column - 1] === "Deadline" && value.data instanceof Date
+          && !hasCalendarDate(value.data, cell.numFmt, sheet.workbook.properties.date1904)) {
+          errors.push({ code: "validation", sheet: name, row: number, field: "Deadline", fix: "date" })
+        }
+        values[column - 1] = value.data
       }
     })
     if (!first) return
@@ -93,6 +111,8 @@ export async function readWorkbook(name: string, bytes: ArrayBuffer): Promise<Pr
     if (!sheet) errors.push({ code: "missing", sheet: name })
     else sheets.push(readSheet(sheet, headers, errors))
   }
-  if (errors.length) return { ok: false, errors }
-  return { ok: true, modulesOnly: !sheets.find(sheet => sheet.name === "Assessment")?.rows.length, sheets }
+  const { errors: findings, warnings } = validateWorkbook(sheets)
+  errors.push(...findings)
+  if (errors.length) return { ok: false, errors, ...(warnings.length ? { warnings } : {}) }
+  return { ok: true, warnings, modulesOnly: !sheets.find(sheet => sheet.name === "Assessment")?.rows.length, sheets }
 }

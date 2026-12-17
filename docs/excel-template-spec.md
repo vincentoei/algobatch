@@ -20,7 +20,7 @@ At most one populated row. A blank sheet selects module-only import by default. 
 | Field | Rule |
 | --- | --- |
 | Title | Required before assembly |
-| Deadline | Optional Excel date or YYYY-MM-DD. Check calendar validity and confirm the actual cutoff and timezone before approval. |
+| Deadline | Optional Excel date or YYYY-MM-DD. A time alone is invalid. Check calendar validity and confirm the actual cutoff and timezone before approval. |
 | Webcam, Screen | Optional Yes or No. Blank means unresolved, never silently disable a control. Review actual settings in the app. |
 | Expected Minutes | Optional positive integer for local comparison with module totals |
 | Passing Score | Optional 0–100. Report only unless discovery confirms a supported mapping and the recruiter approves it. |
@@ -32,7 +32,7 @@ One row per selection in order. Existing modules require Ref, Name and Source. C
 | Field | Rule |
 | --- | --- |
 | Ref | Unique local reference. Trim outer spaces and compare case-insensitively. |
-| Name | Required for reuse. For new modules supply a name or generate one from Role, Paket and Level. |
+| Name | Required for reuse. For new modules supply a name or generate one from Role, Paket and Level. New module names must be unique within the workbook after trimming outer spaces and ignoring case. Reused modules are identified in the library. |
 | Source | New, Company or Algobash. Company and Algobash mean reuse. |
 | Type | New modules require Multiple Choice or Essay. Discover reused types from the library. |
 | Role, Paket, Level | Role abbreviation with original casing, variant letter and Beginner, Intermediate or Advanced |
@@ -44,7 +44,7 @@ One row per selection in order. Existing modules require Ref, Name and Source. C
 
 ## Multiple Choice
 
-Use one row per question in intended order. Ref must resolve to a new Multiple Choice module. Question is required. Supply contiguous options A through H starting at A, at least two, with no blank gaps or duplicate options. Eight is workbook capacity, subject to the verified remote limit. Each new Multiple Choice module needs at least one question.
+Use one row per question in intended order. Ref must resolve to a new Multiple Choice module. Question is required. Supply contiguous options A through H starting at A, at least two, with no blank gaps or duplicate options. Ignore trailing whitespace when comparing options. Preserve leading indentation and flag options that differ only by indentation for review. Eight is workbook capacity, subject to the verified remote limit. Each new Multiple Choice module needs at least one question.
 
 | Scoring | Answer | Score A through Score H |
 | --- | --- | --- |
