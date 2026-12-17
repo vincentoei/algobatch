@@ -1,3 +1,4 @@
+import { Connection } from "./connection"
 import { PresetEditor } from "./presets"
 import { RoleDirectory } from "./roles"
 import { useState } from "react"
@@ -77,6 +78,7 @@ function App({ initialLanguage }: { initialLanguage: Language }) {
           </Button>
         )}
         <h1 className="mb-7 text-3xl font-semibold tracking-tight">{current ? t[current].name : t.dashboard}</h1>
+        <div hidden={!!current}><Connection language={language} /></div>
         <section hidden={current !== "import"} className="rounded-2xl border border-slate-200 bg-white p-8">
           <FileSpreadsheet className="mb-4 text-teal-800" size={32} />
           <p className="mb-6">{t.import.description}</p>
