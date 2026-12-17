@@ -11,7 +11,8 @@
     "build": "npm run typecheck && vite build && tsc src/main.cts src/preload.cts --ignoreConfig --target es2023 --module nodenext --outDir dist --skipLibCheck",
     "start": "npm run build && electron .",
     "package": "npm run build && electron-builder --publish never",
-    "test": "npm run package -- --dir && playwright test"
+    "test": "npm run test:workbook && npm run package -- --dir && playwright test",
+    "test:workbook": "vitest run tests/workbook.test.ts"
   },
   "build": {
     "appId": "com.algobatch.desktop",
@@ -42,13 +43,18 @@
     "class-variance-authority": "^0.7.1",
     "electron": "^42.11.18",
     "electron-builder": "^26.18.0",
+    "exceljs": "^4.4.0",
+    "jszip": "^3.10.2",
     "lucide-react": "^1.93.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "saxes": "^5.0.1",
     "tailwind-merge": "^3.7.3",
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
-    "vite": "^8.4.4"
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
   },
   "overrides": {
     "tar@7": "^8.1.9",
@@ -60,6 +66,13 @@
     "minimatch@10": "^11.0.13",
     "rimraf": {
       "glob": "^14.0.9"
+    },
+    "exceljs": {
+      "unzipper": "^0.12.5",
+      "uuid": "^11.1.1",
+      "archiver-utils": {
+        "glob": "^14.0.9"
+      }
     }
   }
 }

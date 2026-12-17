@@ -1,5 +1,6 @@
+import ExcelJS from "exceljs"
 import { DatabaseSync } from "node:sqlite"
-import { _electron, expect, test, type Page } from "@playwright/test"
+import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test"
 import { mkdir, readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
@@ -11,7 +12,7 @@ const executable = {
 
 const executablePath = process.env.ALGOBATCH_EXECUTABLE ?? resolve("release", executable[process.platform as keyof typeof executable])
 
-async function withDesktop(profile: string, check: (page: Page) => Promise<void>, ...args: string[]) {
+async function withDesktop(profile: string, check: (page: Page, desktop: ElectronApplication) => Promise<void>, ...args: string[]) {
   const desktop = await _electron.launch({
     chromiumSandbox: true,
     executablePath,
@@ -19,7 +20,7 @@ async function withDesktop(profile: string, check: (page: Page) => Promise<void>
   })
   try {
     expect(await desktop.evaluate(({ app }) => app.isPackaged)).toBe(true)
-    await check(await desktop.firstWindow())
+    await check(await desktop.firstWindow(), desktop)
   } finally {
     await desktop.close()
   }
@@ -36,8 +37,7 @@ test("Settings switches the desktop and import instructions in both directions",
     await expect(page.getByRole("heading", { name: "Dasbor" })).toBeVisible()
     await button("Impor Baru").click()
     await expect(page.getByText("Di lembar Modules, isi kolom Language dengan English atau Indonesian untuk setiap modul baru.")).toBeVisible()
-    await expect(button("Pilih buku kerja")).toBeDisabled()
-    await expect(page.getByText("Belum tersedia dalam versi ini")).toBeVisible()
+    await expect(button("Pilih buku kerja")).toBeEnabled()
     await button("Kembali").click()
     await button("Pengaturan").click()
     await page.getByLabel("Bahasa tampilan").selectOption("en")
@@ -64,8 +64,11 @@ test("packaged Dashboard navigates offline and marks unavailable actions", async
       }
     })
     expect(blocked).toBe(true)
+    await page.getByRole("button", { name: "New Import" }).click()
+    await chooseWorkbook(page, "Choose workbook", resolve("docs/algobatch-sample.xlsx"))
+    await expect(page.getByRole("heading", { name: "Multiple Choice (2)" })).toBeVisible()
+    await page.getByRole("button", { name: "Back" }).click()
     for (const [destination, action] of [
-      ["New Import", "Choose workbook"],
       ["Module Library", "Search modules"],
       ["Run History", "Open run"],
       ["Presets", "Create preset"],
@@ -171,4 +174,89 @@ test("an invalid display preference falls back to English and switching preserve
   } finally {
     db.close()
   }
+})
+
+test("New Import downloads the supplied files and previews the blank template offline", async ({}, testInfo) => {
+  await withDesktop(testInfo.outputPath("profile"), async (page, desktop) => {
+    await page.getByRole("button", { name: "New Import" }).click()
+    for (const [label, filename] of [
+      ["Blank template", "algobatch-template.xlsx"],
+      ["Worked example", "algobatch-sample.xlsx"],
+    ]) {
+      const path = testInfo.outputPath(filename)
+      await desktop.evaluate(({ session }, path) => {
+        session.defaultSession.once("will-download", (_, item) => item.setSavePath(path))
+      }, path)
+      await page.getByRole("link", { name: label }).click()
+      const original = await readFile(resolve("docs", filename))
+      await expect.poll(async () => (await readFile(path).catch(() => Buffer.alloc(0))).equals(original)).toBe(true)
+    }
+    await chooseWorkbook(page, "Choose workbook", testInfo.outputPath("algobatch-template.xlsx"))
+    await expect(page.getByText("Modules only")).toBeVisible()
+    await expect(page.getByText("No data. Add modules from row 4 before starting a run.")).toBeVisible()
+    await expect(page.getByRole("button", { name: "Start run" })).toHaveCount(0)
+  })
+})
+
+async function chooseWorkbook(page: Page, button: string, path: string) {
+  const chooser = page.waitForEvent("filechooser")
+  await page.getByRole("button", { name: button }).click()
+  await (await chooser).setFiles(path)
+}
+
+test("New Import preserves workbook content and translates structural errors in both languages", async ({}, testInfo) => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
+  const valid = testInfo.outputPath("synthetic.xlsx")
+  const invalid = testInfo.outputPath("invalid.xlsx")
+  const prompt = "  Jika α ≤ 2…\n    return '✓'"
+  book.getWorksheet("Multiple Choice")!.getCell("B4").value = prompt
+  book.getWorksheet("Modules")!.getCell("A8").value = " pJm-零 "
+  await book.xlsx.writeFile(valid)
+  const headers = new Map(book.worksheets.map(sheet => [sheet.name, Object.values(sheet.getRow(3).values).map(String)]))
+  book.getWorksheet("Modules")!.getCell("I3").value = "Wrong"
+  await book.xlsx.writeFile(invalid)
+
+  await withDesktop(testInfo.outputPath("profile"), async page => {
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    for (const [destination, choose, row, fix] of [
+      ["New Import", "Choose workbook", "Row", "Restore the header"],
+      ["Impor Baru", "Pilih buku kerja", "Baris", "Kembalikan judul kolom"],
+    ]) {
+      if (destination === "Impor Baru") {
+        await button("Back").click()
+        await button("Settings").click()
+        await page.getByLabel("Display language").selectOption("id")
+        await button("Kembali").click()
+      }
+      await button(destination).click()
+      await chooseWorkbook(page, choose, valid)
+      for (const [name, count] of Object.entries({ Assessment: 1, Modules: 3, "Multiple Choice": 2, Essay: 1 })) {
+        const fields = headers.get(name)!
+        await expect(page.getByRole("heading", { name: `${name} (${count})` })).toBeVisible()
+        const table = page.getByRole("table", { name, exact: true })
+        await expect(table.getByRole("columnheader")).toHaveText([row, ...fields])
+        const cell = (sourceRow: number, field: string) => table.getByRole("row")
+          .filter({ has: page.getByRole("rowheader", { name: String(sourceRow), exact: true }) })
+          .getByRole("cell").nth(fields.indexOf(field))
+        if (name === "Modules") {
+          await expect(cell(4, "Language")).toHaveText("English")
+          await expect(cell(5, "Language")).toHaveText("Indonesian")
+          expect(await cell(8, "Ref").textContent()).toBe(" pJm-零 ")
+          await expect(table.getByRole("rowheader")).toHaveText(["4", "5", "8"])
+        }
+        if (name === "Multiple Choice") {
+          expect(await cell(4, "Question").textContent()).toBe(prompt)
+          await expect(cell(4, "Answer")).toHaveText("B")
+          for (const [field, score] of Object.entries({ "Score A": "10", "Score B": "3", "Score C": "0", "Score D": "" })) {
+            await expect(cell(5, field)).toHaveText(score)
+          }
+        }
+      }
+      await chooseWorkbook(page, choose, invalid)
+      await expect(page.getByRole("alert")).toContainText("Modules · I3")
+      await expect(page.getByRole("alert")).toContainText(fix + " “Language”")
+      await expect(page.getByRole("table")).toHaveCount(0)
+    }
+  })
 })
