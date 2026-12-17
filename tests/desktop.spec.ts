@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs"
 import { DatabaseSync } from "node:sqlite"
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test"
-import { mkdir, readFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
 const executable = {
@@ -575,5 +575,113 @@ test("preset names preserve internal spaces when selecting and updating", async 
     await expect(page.getByLabel("Minutes")).toHaveValue("12")
     await saved.selectOption("Team  A")
     await expect(page.getByLabel("Minutes")).toHaveValue("20")
+  })
+})
+
+test("resume confirmed changes from the original workbook without export or stale approval", async ({}, info) => {
+  const profile = info.outputPath("profile")
+  const source = info.outputPath("same-name.xlsx")
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
+  for (const address of ["I4", "I5", "J4"]) book.getWorksheet("Modules")!.getCell(address).value = null
+  await book.xlsx.writeFile(source)
+  const original = await readFile(source)
+  await withDesktop(profile, async page => {
+    await savePreset(page)
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click()
+    await click("Back")
+    await click("New Import")
+    await chooseWorkbook(page, "Choose workbook", source)
+    await page.getByLabel("Choose preset").selectOption("Team  Screening")
+    await click("Apply preset")
+    await click("Modules · Row 5 · Language")
+    await page.getByRole("textbox").fill("English")
+    await click("Apply correction")
+    await click("Continue")
+    await click("Approve workbook")
+    await expect(page.getByText(/Changes saved on this device/)).toBeVisible()
+    await click("Back")
+    await click("Settings")
+    await page.getByLabel("Display language").selectOption("id")
+    await expect(page.locator("html")).toHaveAttribute("lang", "id")
+  })
+  expect(await readFile(source)).toEqual(original)
+  await writeFile(info.outputPath("original.xlsx"), original)
+  await withDesktop(profile, async page => {
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    await button("Impor Baru").click()
+    await chooseWorkbook(page, "Pilih buku kerja", source)
+    await button("Pulihkan perubahan").click()
+    await expect(button("Modules · Baris 4 · Language")).toHaveText("Indonesian")
+    await expect(button("Modules · Baris 5 · Language")).toHaveText("English")
+    await button("Lanjutkan").click()
+    await expect(button("Setujui buku kerja")).toBeEnabled()
+    await button("Kembali ke validasi").click()
+    await button("Modules · Baris 4 · Level").click()
+    await page.getByRole("textbox").fill("Beginner")
+    await button("Terapkan koreksi").click()
+    await expect(button("Modules · Baris 4 · Difficulty")).toHaveText("Easy")
+    await expect(page.getByText(/Perubahan tersimpan di perangkat ini/)).toBeVisible()
+    await button("Kembali").click()
+    await button("Pengaturan").click()
+    await page.getByLabel("Bahasa tampilan").selectOption("en")
+    await expect(page.locator("html")).toHaveAttribute("lang", "en")
+  })
+  await withDesktop(profile, async page => {
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    await button("New Import").click()
+    book.getWorksheet("Modules")!.getCell("I4").value = "English"
+    await book.xlsx.writeFile(source)
+    await chooseWorkbook(page, "Choose workbook", source)
+    await expect(page.getByRole("table", { name: "Modules" })).toBeVisible()
+    await expect(button("Resume changes")).toHaveCount(0)
+    await chooseWorkbook(page, "Choose workbook", resolve(info.outputDir, "original.xlsx"))
+    await button("Resume changes").click()
+    await expect(button("Modules · Row 4 · Difficulty")).toHaveText("Easy")
+    await expect(button("Modules · Row 5 · Language")).toHaveText("English")
+    await button("Delete recovery data").click()
+    await button("Confirm deletion").click()
+    await expect(page.getByText(/Recovery data deleted/)).toBeVisible()
+    await expect(button("Delete recovery data")).toHaveCount(0)
+    await chooseWorkbook(page, "Choose workbook", info.outputPath("original.xlsx"))
+    await expect(page.getByRole("table", { name: "Modules" }).getByRole("button", { name: "Modules · Row 4 · Language" })).toHaveText("")
+  })
+})
+
+test("failed autosave keeps edits visible and the next save recovers them until day seven", async ({}, info) => {
+  const profile = info.outputPath("profile")
+  const source = resolve("docs/algobatch-sample.xlsx")
+  await withDesktop(profile, async (page, desktop) => {
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    await button("New Import").click()
+    await chooseWorkbook(page, "Choose workbook", source)
+    await button("Modules · Row 4 · Instructions").click()
+    await page.getByRole("textbox").fill("Recovery check")
+    const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"))
+    try {
+      db.exec("BEGIN IMMEDIATE")
+      await button("Apply correction").click()
+      await expect(page.getByRole("alert")).toContainText("Export a copy before closing")
+      await expect(button("Modules · Row 4 · Instructions")).toHaveText("Recovery check")
+    } finally {
+      db.close()
+    }
+    await button("Modules · Row 5 · Instructions").click()
+    await page.getByRole("textbox").fill("Second edit")
+    await button("Apply correction").click()
+    await expect(page.getByText(/Changes saved on this device/)).toBeVisible()
+    const advance = (days: number) => desktop.evaluate((_, days) => {
+      const time = Date.now() + days * 86400000
+      Date.now = () => time
+    }, days)
+    await advance(6)
+    await chooseWorkbook(page, "Choose workbook", source)
+    await button("Resume changes").click()
+    await expect(button("Modules · Row 4 · Instructions")).toHaveText("Recovery check")
+    await expect(button("Modules · Row 5 · Instructions")).toHaveText("Second edit")
+    await advance(1)
+    await chooseWorkbook(page, "Choose workbook", source)
+    await expect(button("Modules · Row 4 · Instructions")).toHaveText("")
+    await expect(button("Resume changes")).toHaveCount(0)
   })
 })

@@ -497,3 +497,25 @@ test("a preset respects cleared optional settings and uses the fallback only wit
   expect(draft.text("Modules", "P4")).toBe("")
   expect(draft.text("Modules", "P5")).toBe("Updated")
 })
+
+test("Level changes remap only preset-derived Difficulty, including the fallback", async () => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Modules")!.getCell("J4").value = null
+  const draft = await openWorkbook("levels.xlsx", await book.xlsx.writeBuffer())
+  draft.applyPreset({
+    name: "Mapping", language: "English", minutes: 15, category: "General", instructions: "",
+    difficulty: "Medium", Beginner: "Medium", Intermediate: "Easy", Advanced: "Complex",
+    questions: "", options: "",
+  })
+  expect(draft.text("Modules", "J4")).toBe("Easy")
+  draft.edit("Modules", "G4", "Advanced")
+  expect(draft.text("Modules", "J4")).toBe("Complex")
+  draft.edit("Modules", "G4", "")
+  expect(draft.text("Modules", "J4")).toBe("Medium")
+  draft.edit("Modules", "J4", "Easy")
+  draft.edit("Modules", "G4", "Advanced")
+  expect(draft.text("Modules", "J4")).toBe("Easy")
+  draft.edit("Modules", "G5", "Intermediate")
+  expect(draft.text("Modules", "J5")).toBe("Complex")
+})

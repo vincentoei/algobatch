@@ -26,6 +26,9 @@ const preferences = {
 }
 
 const workbook = {
+  readChanges: (key: string): Promise<string | null> => ipcRenderer.invoke("workbook:changes", key),
+  saveChanges: (key: string, changes: string): Promise<void> => ipcRenderer.invoke("workbook:changes", key, changes),
+  deleteChanges: (key: string): Promise<void> => ipcRenderer.invoke("workbook:changes", key, null),
   saveCopy: (bytes: ArrayBuffer): Promise<boolean> => ipcRenderer.invoke("workbook:save-copy", bytes),
 }
 

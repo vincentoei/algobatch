@@ -127,8 +127,8 @@ export function PresetPicker({ language, disabled, apply }: {
         </Button>
       </div>
       <p className="mt-2 text-sm">{language === "en"
-        ? "Fills blanks and updates preset values on new modules. Select a cell to override it. Export a copy to keep your changes."
-        : "Mengisi sel kosong dan memperbarui nilai prasetel pada modul baru. Pilih sel untuk mengubahnya. Ekspor salinan untuk menyimpan perubahan."}</p>
+        ? "Fills blanks and updates preset values on new modules. Difficulty follows Level until you override it."
+        : "Mengisi sel kosong dan memperbarui nilai prasetel pada modul baru. Kesulitan mengikuti Level hingga Anda mengubahnya secara manual."}</p>
     </div>
   )
 }
