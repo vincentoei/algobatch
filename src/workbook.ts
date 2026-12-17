@@ -1,4 +1,4 @@
-import { parseMinutes, validateWorkbook, type Finding } from "./workbook-validation"
+import { moduleNameKey, parseMinutes, validateWorkbook, type Finding } from "./workbook-validation"
 import JSZip from "jszip"
 import { SaxesParser } from "saxes"
 import ExcelJS from "exceljs"
@@ -138,6 +138,13 @@ function literalText(cell: ExcelJS.Cell) {
   return cell.text
 }
 
+// Only revisions chosen in Algobatch follow naming fields. A typed name can look identical.
+const revisionNote = "Algobatch · Automatic version / Versi otomatis"
+
+function revisionBase(name: string) {
+  return name.trim().replace(/\s+v\d+$/i, "")
+}
+
 export class WorkbookDraft {
   preview: Preview
   sheets: Sheet[] = []
@@ -156,12 +163,29 @@ export class WorkbookDraft {
     const module = this.naming.get(row)
     if (!module?.isNew) return
     const name = pending === undefined ? module.name : pending.trim() || module.generated
-    const base = name.trim().replace(/\s+v\d+$/i, "")
+    const base = revisionBase(name)
     if (!base) return
-    const known = new Set([...this.naming.values()].map(item => item.name.trim().toLowerCase()))
+    const known = new Set([...this.naming.values()].map(item => moduleNameKey(item.name)))
     let version = 2
-    while (known.has(base.toLowerCase() + " v" + version)) version++
+    while (known.has(moduleNameKey(base + " v" + version))) version++
     return base + " v" + version
+  }
+
+  applyVersion(row: number, pending: string) {
+    const version = this.nextVersion(row, pending)
+    if (!version) return
+    this.edit("Modules", "B" + row, version)
+    const generated = this.naming.get(row)?.generated
+    if (generated && revisionBase(version) === generated) {
+      this.book!.getWorksheet("Modules")!.getCell("B" + row).note = revisionNote
+    }
+  }
+
+  isAutomaticRevision(row: number) {
+    const module = this.naming.get(row)
+    return !!module?.generated && module.name !== module.generated
+      && revisionBase(module.name) === module.generated
+      && this.book!.getWorksheet("Modules")!.getCell("B" + row).note === revisionNote
   }
 
   get minutes() {
@@ -185,8 +209,17 @@ export class WorkbookDraft {
   edit(sheet: string, address: string, value: string) {
     const book = this.book!
     const target = book.getWorksheet(sheet)!
-    if (target.getCell(address).isMerged) target.unMergeCells(address)
-    target.getCell(address).value = value || null
+    const cell = target.getCell(address)
+    const row = Number(cell.row)
+    if (sheet === "Modules" && row >= 4 && ["Role", "Paket", "Level"].includes(columns.Modules[Number(cell.col) - 1])
+      && this.text(sheet, address).trim() !== value.trim() && this.isAutomaticRevision(row)) {
+      const name = target.getCell("B" + row)
+      name.value = null
+      name.note = ""
+    }
+    if (cell.isMerged) target.unMergeCells(address)
+    if (cell.note === revisionNote && cell.value !== value) cell.note = ""
+    cell.value = value || null
     this.preview = this.check(book)
   }
 
@@ -224,6 +257,10 @@ export class WorkbookDraft {
         if (cell.master !== cell) return
         sheet.getCell(cell.address).value = literalText(cell)
       }))
+    }
+    // Recreate only our fixed marker, never copy user-supplied annotations.
+    for (const row of this.naming.keys()) {
+      if (this.isAutomaticRevision(row)) copy.getWorksheet("Modules")!.getCell("B" + row).note = revisionNote
     }
     return new Uint8Array(await copy.xlsx.writeBuffer()).buffer
   }

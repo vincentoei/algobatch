@@ -78,6 +78,10 @@ function entries(sheets: Sheet[], name: string, errors: Finding[]) {
   })
 }
 
+export function moduleNameKey(name: string) {
+  return name.trim().toLowerCase()
+}
+
 function moduleNaming(fields: Record<string, Value>) {
   const isNew = text(fields.Source) === "New"
   const role = text(fields.Role)
@@ -118,7 +122,7 @@ export function validateWorkbook(sheets: Sheet[]) {
   const naming = new Map(modules.map(({ number, fields }) => [number, moduleNaming(fields)]))
   const byName = groupModules(modules, ({ number }) => {
     const { isNew, name } = naming.get(number)!
-    return isNew ? name.trim().toLowerCase() : ""
+    return isNew ? moduleNameKey(name) : ""
   })
   const choices = entries(sheets, "Multiple Choice", errors)
   const refsWithQuestions = new Set(choices.filter(({ fields }) => text(fields.Question)).map(row => row.ref))
@@ -136,7 +140,7 @@ export function validateWorkbook(sheets: Sheet[]) {
     const paket = text(fields.Paket)
     const level = text(fields.Level)
     if (!name) report("Name", "name")
-    else if (byName.get(name.trim().toLowerCase())!.length > 1) report("Name", "duplicateName")
+    else if (byName.get(moduleNameKey(name))!.length > 1) report("Name", "duplicateName")
     if (paket && !/^[a-z]$/i.test(paket)) report("Paket", "paket")
     if (level && !["Beginner", "Intermediate", "Advanced"].includes(level)) report("Level", "level")
     const type = text(fields.Type)

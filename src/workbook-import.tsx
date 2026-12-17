@@ -9,6 +9,7 @@ import type { WorkbookDraft, Problem } from "./workbook"
 
 const messages = {
   en: {
+    automatic: "Generated · blank in Excel", revision: "Automatic version",
     generate: "Use generated name", version: "Use next version",
     naming: "Leave Name blank to follow Role, Paket and Level. Change Paket for a different question set. For corrections, keep the same Paket and use a new version.",
     add: "Add row", blank: "Create blank sheet", exclude: "Exclude sheet and its data from the copy",
@@ -31,6 +32,7 @@ const messages = {
     modulesOnly: "Modules only", empty: "No data. Add modules from row 4 before starting a run.",
   },
   id: {
+    automatic: "Otomatis · kosong di Excel", revision: "Versi otomatis",
     generate: "Gunakan nama otomatis", version: "Gunakan versi berikutnya",
     naming: "Kosongkan Name agar mengikuti Role, Paket, dan Level. Ubah Paket untuk kumpulan soal yang berbeda. Untuk koreksi, pertahankan Paket dan gunakan versi baru.",
     add: "Tambah baris", blank: "Buat lembar kosong", exclude: "Keluarkan lembar beserta datanya dari salinan",
@@ -65,7 +67,13 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
   const [save, setSave] = useState<"saving" | "saved" | "failed">()
   const [editing, setEditing] = useState<{ sheet: string, address: string, row?: number, field?: string }>()
   const [repair, setRepair] = useState<{ sheet: string, code: "missing" | "extra" }>()
-  const [value, setValue] = useState("")
+  const [value, setEditorValue] = useState("")
+  const [versionBase, setVersionBase] = useState<string>()
+  function setValue(next: string) {
+    setVersionBase(undefined)
+    setEditorValue(next)
+  }
+
   const moduleRow = editing?.sheet === "Modules" ? editing.row : undefined
   const naming = moduleRow === undefined ? undefined : draft?.moduleNaming(moduleRow)
   const generated = naming?.generated
@@ -223,7 +231,11 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
       {editing && draft && (
         <form key={editing.sheet + editing.address} className="mt-5 rounded-lg bg-teal-50 p-4" onSubmit={event => {
           event.preventDefault()
-          draft.edit(editing.sheet, editing.address, value)
+          if (moduleRow && editing.field === "Name" && versionBase !== undefined) {
+            draft.applyVersion(moduleRow, versionBase)
+          } else {
+            draft.edit(editing.sheet, editing.address, value)
+          }
           finishEdit()
         }}>
           <label className="font-medium">
@@ -241,7 +253,10 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
               {generated && <button type="button" aria-label={t.generate} className="underline"
                 onClick={() => setValue("")}>{t.generate} · {generated}</button>}
               {version && <button type="button" aria-label={t.version} className="underline"
-                onClick={() => setValue(version)}>{t.version} · {version}</button>}
+                onClick={() => {
+                  setVersionBase(value)
+                  setEditorValue(version)
+                }}>{t.version} · {version}</button>}
             </div>
           )}
           <Button>{t.apply}</Button>
@@ -294,6 +309,11 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
                                 ? draft.moduleNaming(number)?.name
                                 : value instanceof Date ? value.toISOString() : String(value ?? "")}
                             </button>
+                            {name === "Modules" && headers[index] === "Name" && draft?.moduleNaming(number)?.generated && (
+                              <span className="block text-xs text-teal-800">
+                                {!String(value ?? "").trim() ? t.automatic : draft.isAutomaticRevision(number) ? t.revision : null}
+                              </span>
+                            )}
                           </td>
                         ))}
                       </tr>

@@ -418,3 +418,26 @@ test("a revision retains Paket and fills the first free version among known work
   expect(draft.text("Modules", "B6")).toBe(" ba - Paket A - Intermediate V2 ")
   expect(draft.text("Modules", "F4")).toBe("A")
 })
+
+test("a new Paket starts fresh after a suggested revision, even after export, without changing custom names", async () => {
+  const draft = await openWorkbook("sample.xlsx", new Uint8Array(await readFile("docs/algobatch-sample.xlsx")).buffer)
+  draft.edit("Modules", "B4", "")
+  draft.edit("Modules", "B5", "PjM - Paket B - Advanced v2")
+  for (const version of [2, 4]) {
+    const row = 5 + version
+    draft.edit("Modules", "A" + row, "old" + version)
+    draft.edit("Modules", "B" + row, " ba - Paket A - Intermediate V" + version + " ")
+    draft.edit("Modules", "C" + row, "Company")
+  }
+  draft.applyVersion(4, "")
+  expect(draft.moduleNaming(4)?.name).toBe("BA - Paket A - Intermediate v3")
+  const copy = await openWorkbook("copy.xlsx", await draft.exportCopy())
+  expect(copy.moduleNaming(4)?.name).toBe("BA - Paket A - Intermediate v3")
+  copy.edit("Modules", "F4", "B")
+  copy.edit("Modules", "F5", "C")
+  expect(copy.moduleNaming(4)?.name).toBe("BA - Paket B - Intermediate")
+  expect(copy.nextVersion(4)).toBe("BA - Paket B - Intermediate v2")
+  expect(copy.moduleNaming(5)?.name).toBe("PjM - Paket B - Advanced v2")
+  expect(copy.text("Multiple Choice", "A4")).toBe("BA1")
+  expect(copy.preview.ok).toBe(true)
+})

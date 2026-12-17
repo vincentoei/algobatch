@@ -11,8 +11,14 @@ placeholders. This version works offline and needs no Algobash account.
 Open New Import to download the blank template or worked example. Keep the
 four sheet names and row 3 headers, then paste values starting in row 4.
 Leave Assessment blank for Modules only. Choose the saved .xlsx file to see
-row counts and original cell values. Correct structural errors in Excel and
-choose the file again. Preview runs locally and does not start a Run.
+row counts and cell values. Preview runs locally and does not start a Run.
+
+For a new Module, leave Name blank to generate it from Role, Paket and Level.
+The preview labels generated names. The Excel copy keeps those cells blank.
+Choosing **Use next version** on a generated name writes the revision to Excel
+with an Algobatch note. Changing Role, Paket or Level in Algobatch starts a
+fresh name without the previous version suffix. Typed names and names without
+the note stay fixed. Choose **Use generated name** to resume automatic naming.
 
 ## Open a build
 
