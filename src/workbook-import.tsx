@@ -1,14 +1,26 @@
+import { PresetPicker } from "./presets"
 import { RolePicker } from "./roles"
 import { fixes } from "./workbook-validation"
-import { useRef, useState } from "react"
+import { useReducer, useRef, useState } from "react"
 import template from "../docs/algobatch-template.xlsx?url&inline"
 import sample from "../docs/algobatch-sample.xlsx?url&inline"
 import { Button } from "./components/ui/button"
 import type { Language } from "./preload.cjs"
-import type { WorkbookDraft, Problem } from "./workbook"
+import type { WorkbookChange, WorkbookDraft, Problem } from "./workbook"
 
 const messages = {
   en: {
+    retention: "Confirmed edits are saved locally for 7 days. Reopen the unchanged original to resume.",
+    paused: "Recovery data deleted. Autosave is off until you reopen the workbook. Export a copy to keep your edits.",
+    resume: "Resume changes", found: "This workbook has saved changes on this device. Review them again before approval.",
+    savingDraft: "Saving changes on this device…",
+    savedDraft: "Changes saved on this device for 7 days. Reopen the unchanged original to resume.",
+    deleteDraft: "Delete recovery data", confirm: "Confirm deletion",
+    deleteHelp: "Delete the saved changes for this workbook? Export a copy first to keep your work.",
+    saveError: "Local recovery failed. Your edits are still open. Export a copy before closing.",
+    readError: "Could not load saved changes. Reopen the original to retry or export a copy of any new edits.",
+    deleteError: "Could not delete recovery data. Try again.",
+    availability: "Offline preview. Check difficulty and randomization availability in Algobash before using these settings.",
     automatic: "Generated · blank in Excel", revision: "Automatic version",
     generate: "Use generated name", version: "Use next version",
     naming: "Leave Name blank to follow Role, Paket and Level. Change Paket for a different question set. For corrections, keep the same Paket and use a new version.",
@@ -32,6 +44,17 @@ const messages = {
     modulesOnly: "Modules only", empty: "No data. Add modules from row 4 before starting a run.",
   },
   id: {
+    retention: "Perubahan yang diterapkan tersimpan secara lokal selama 7 hari. Buka kembali berkas asli yang belum diubah untuk melanjutkan.",
+    paused: "Data pemulihan dihapus. Simpan otomatis nonaktif hingga buku kerja dibuka kembali. Ekspor salinan untuk menyimpan perubahan.",
+    resume: "Pulihkan perubahan", found: "Perubahan buku kerja ini tersimpan di perangkat ini. Tinjau kembali sebelum menyetujui.",
+    savingDraft: "Menyimpan perubahan di perangkat ini…",
+    savedDraft: "Perubahan tersimpan di perangkat ini selama 7 hari. Buka kembali berkas asli yang belum diubah untuk melanjutkan.",
+    deleteDraft: "Hapus data pemulihan", confirm: "Konfirmasi penghapusan",
+    deleteHelp: "Hapus perubahan yang tersimpan untuk buku kerja ini? Ekspor salinan dahulu untuk menyimpan pekerjaan Anda.",
+    saveError: "Pemulihan lokal gagal. Perubahan masih terbuka. Ekspor salinan sebelum menutup aplikasi.",
+    readError: "Perubahan tersimpan tidak dapat dimuat. Buka kembali berkas asli atau ekspor salinan perubahan baru.",
+    deleteError: "Data pemulihan gagal dihapus. Coba lagi.",
+    availability: "Pratinjau luring. Periksa ketersediaan tingkat kesulitan dan pengacakan di Algobash sebelum menggunakan pengaturan ini.",
     automatic: "Otomatis · kosong di Excel", revision: "Versi otomatis",
     generate: "Gunakan nama otomatis", version: "Gunakan versi berikutnya",
     naming: "Kosongkan Name agar mengikuti Role, Paket, dan Level. Ubah Paket untuk kumpulan soal yang berbeda. Untuk koreksi, pertahankan Paket dan gunakan versi baru.",
@@ -61,6 +84,12 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
   const picker = useRef<HTMLInputElement>(null)
   const [loading, setLoading] = useState(false)
   const [draft, setDraft] = useState<WorkbookDraft>()
+  const [, refreshDraft] = useReducer(n => n + 1, 0)
+  const [fingerprint, setFingerprint] = useState("")
+  const [pending, setPending] = useState<{ original: WorkbookDraft, bytes: ArrayBuffer }>()
+  const [recovery, setRecovery] = useState<"paused" | "savingDraft" | "savedDraft" | "saveError" | "readError" | "deleteError">()
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const latest = useRef(0)
   const [failed, setFailed] = useState(false)
   const [review, setReview] = useState(false)
   const [approved, setApproved] = useState(false)
@@ -85,6 +114,7 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
   const matches = (name: string) => extra.find(sheet => sheet.toLowerCase() === name.toLowerCase())
   const sheets = draft?.sheets ?? []
   const modules = sheets.find(sheet => sheet.name === "Modules")
+  const assessment = sheets.find(sheet => sheet.name === "Assessment")?.rows[0]
   const questions = sheets.filter(sheet => ["Multiple Choice", "Essay"].includes(sheet.name))
     .reduce((sum, sheet) => sum + sheet.rows.length, 0)
 
@@ -97,6 +127,70 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
     setRepair(undefined)
     setApproved(false)
     setSave(undefined)
+  }
+
+  function change(action: WorkbookChange) {
+    draft!.applyChange(action)
+    refreshDraft()
+    finishEdit()
+    setConfirmDelete(false)
+    if (recovery === "paused") return
+    if (!fingerprint) {
+      setRecovery("saveError")
+      return
+    }
+    const sequence = ++latest.current
+    setRecovery("savingDraft")
+    window.workbook.saveChanges(fingerprint, draft!.serializeChanges()).then(() => {
+      if (sequence === latest.current) setRecovery("savedDraft")
+    }).catch(() => {
+      if (sequence === latest.current) setRecovery("saveError")
+    })
+  }
+
+  async function resume() {
+    if (!pending) return
+    setLoading(true)
+    try {
+      const { openWorkbook } = await import("./workbook")
+      const data = await window.workbook.readChanges(fingerprint)
+      if (data) {
+        // Replay into a fresh draft so a failed replay never changes the original.
+        const recovered = await openWorkbook("recovery.xlsx", pending.bytes)
+        recovered.resumeChanges(data)
+        setDraft(recovered)
+        setRecovery("savedDraft")
+      } else {
+        setDraft(pending.original)
+        setRecovery(undefined)
+      }
+      setPending(undefined)
+    } catch {
+      setRecovery("readError")
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function deleteChanges() {
+    const sequence = ++latest.current
+    setConfirmDelete(false)
+    setLoading(true)
+    try {
+      await window.workbook.deleteChanges(fingerprint)
+      if (sequence !== latest.current) return
+      if (pending) {
+        setDraft(pending.original)
+        setPending(undefined)
+        setRecovery(undefined)
+      } else {
+        setRecovery("paused")
+      }
+    } catch {
+      if (sequence === latest.current) setRecovery("deleteError")
+    } finally {
+      setLoading(false)
+    }
   }
 
   function select(sheet: string, row: number, field: string) {
@@ -150,13 +244,34 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
   }
 
   async function open(file: File) {
+    latest.current++
     setDraft(undefined)
+    setPending(undefined)
+    setConfirmDelete(false)
+    setRecovery(undefined)
+    setFingerprint("")
     setFailed(false)
     finishEdit()
     setLoading(true)
     try {
       const { openWorkbook } = await import("./workbook")
-      setDraft(await openWorkbook(file.name, await file.arrayBuffer()))
+      const bytes = await file.arrayBuffer()
+      const original = await openWorkbook(file.name, bytes)
+      if (original.sheets.length) {
+        try {
+          const digest = await crypto.subtle.digest("SHA-256", bytes)
+          const key = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("")
+          const data = await window.workbook.readChanges(key)
+          setFingerprint(key)
+          if (data) {
+            setPending({ original, bytes })
+            return
+          }
+        } catch {
+          setRecovery("readError")
+        }
+      }
+      setDraft(original)
     } catch {
       setFailed(true)
     } finally {
@@ -176,10 +291,40 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
         <a className="text-teal-800 underline" download="algobatch-template.xlsx" href={template}>{t.template}</a>
         <a className="text-teal-800 underline" download="algobatch-sample.xlsx" href={sample}>{t.sample}</a>
       </div>
+      {!pending && !recovery && !review && <p className="mt-3 text-sm text-slate-600">{t.retention}</p>}
       {failed && <p role="alert">{t.unreadable}</p>}
+      {(pending || recovery) && (
+        <div className="mt-4 space-y-2 rounded-lg bg-slate-50 p-3 text-sm">
+          {pending && <p>{t.found}</p>}
+          {recovery && <p role={recovery.endsWith("Error") ? "alert" : undefined}>{t[recovery]}</p>}
+          {confirmDelete ? (
+            <>
+              <p>{t.deleteHelp}</p>
+              <Button onClick={deleteChanges}>{t.confirm}</Button>
+              <Button variant="ghost" onClick={() => setConfirmDelete(false)}>{t.cancel}</Button>
+            </>
+          ) : (
+            <>
+              {pending && <Button disabled={loading} onClick={resume}>{t.resume}</Button>}
+              {fingerprint && !loading && recovery !== "savingDraft" && recovery !== "paused" && (
+                <Button variant="ghost" onClick={() => setConfirmDelete(true)}>{t.deleteDraft}</Button>
+              )}
+            </>
+          )}
+        </div>
+      )}
       {modules && draft && (
         <div className="mt-6 space-y-3">
+          {active && !review && draft.canApplyPreset && (
+            <PresetPicker language={language} disabled={loading || !!editing || !!repair || save === "saving"} apply={preset => change({ kind: "preset", preset })} />
+          )}
           <p>{review ? t.review : t.help}</p>
+          {review && draft.canApplyPreset && <p className="text-sm text-amber-900">{t.availability}</p>}
+          {assessment && (
+            <p className="font-medium">
+              {language === "en" ? "Proctoring" : "Pengawasan"} · Webcam · {String(assessment.values[2] ?? "—")}　Screen · {String(assessment.values[3] ?? "—")}
+            </p>
+          )}
           <p className="font-medium">{t.questions} · {questions}　{t.minutes} · {draft.minutes ?? t.unknown}</p>
           <div className="flex flex-wrap items-center gap-3">
             {review ? (
@@ -200,10 +345,9 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
         <form key={repair.sheet} className="mt-5 rounded-lg bg-teal-50 p-4" onSubmit={event => {
           event.preventDefault()
           const choice = String(new FormData(event.currentTarget).get("sheet"))
-          if (repair.code === "missing") draft.restoreSheet(repair.sheet, choice === ":blank" ? undefined : choice)
-          else if (choice !== ":exclude") draft.restoreSheet(choice, repair.sheet)
-          else draft.excludeSheet(repair.sheet)
-          finishEdit()
+          if (repair.code === "missing") change({ kind: "restore", sheet: repair.sheet, from: choice === ":blank" ? undefined : choice })
+          else if (choice !== ":exclude") change({ kind: "restore", sheet: choice, from: repair.sheet })
+          else change({ kind: "exclude", sheet: repair.sheet })
         }}>
           <label className="block font-medium">
             {t.repair} · {repair.sheet}
@@ -224,7 +368,7 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
               )}
             </select>
           </label>
-          <Button>{t.apply}</Button>
+          <Button disabled={loading}>{t.apply}</Button>
           <Button type="button" variant="ghost" onClick={() => setRepair(undefined)}>{t.cancel}</Button>
         </form>
       )}
@@ -232,11 +376,10 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
         <form key={editing.sheet + editing.address} className="mt-5 rounded-lg bg-teal-50 p-4" onSubmit={event => {
           event.preventDefault()
           if (moduleRow && editing.field === "Name" && versionBase !== undefined) {
-            draft.applyVersion(moduleRow, versionBase)
+            change({ kind: "version", row: moduleRow, base: versionBase })
           } else {
-            draft.edit(editing.sheet, editing.address, value)
+            change({ kind: "edit", sheet: editing.sheet, address: editing.address, value })
           }
-          finishEdit()
         }}>
           <label className="font-medium">
             {editing.row ? label(editing.sheet, editing.row, editing.field!) : `${editing.sheet} · ${editing.address}`}
@@ -259,7 +402,7 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
                 }}>{t.version} · {version}</button>}
             </div>
           )}
-          <Button>{t.apply}</Button>
+          <Button disabled={loading}>{t.apply}</Button>
           <Button type="button" variant="ghost" onClick={() => setEditing(undefined)}>{t.cancel}</Button>
         </form>
       )}

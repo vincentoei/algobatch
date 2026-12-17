@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs"
 import { DatabaseSync } from "node:sqlite"
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test"
-import { mkdir, readFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
 const executable = {
@@ -71,7 +71,6 @@ test("packaged Dashboard navigates offline and marks unavailable actions", async
     for (const [destination, action] of [
       ["Module Library", "Search modules"],
       ["Run History", "Open run"],
-      ["Presets", "Create preset"],
     ]) {
       await page.getByRole("button", { name: destination, exact: true }).click()
       await expect(page.getByRole("heading", { name: destination })).toBeVisible()
@@ -457,5 +456,232 @@ test("naming controls use directory casing, distinguish variants and suggest rev
     await renamed.click()
     await expect(button("Gunakan versi berikutnya")).toContainText("PjM - Paket D - Intermediate v2")
     await expect(button("Modules · Baris 4 · Ref")).toHaveText("BA1")
+  })
+})
+
+async function savePreset(page: Page) {
+  await page.getByRole("button", { name: "Presets" }).click()
+  await expect(page.getByLabel("Preset name")).toBeVisible()
+  await page.getByLabel("Preset name").fill("Team  Screening")
+  await page.getByLabel("Module language").selectOption("Indonesian")
+  await page.getByLabel("Minutes").fill("12")
+  await page.getByLabel("Category").fill("General")
+  await page.getByLabel("Instructions").fill("Read first")
+  await page.getByLabel("Randomize questions").selectOption("No")
+  await page.getByLabel("Randomize options").selectOption("Yes")
+  await expect(page.getByLabel("Beginner")).toHaveValue("Easy")
+  await expect(page.getByLabel("Intermediate")).toHaveValue("Medium")
+  await expect(page.getByLabel("Advanced")).toHaveValue("Complex")
+  await page.getByLabel("Intermediate").selectOption("Complex")
+  await page.getByRole("button", { name: "Save preset" }).click()
+  await expect(page.getByLabel("Saved presets")).toHaveValue("Team  Screening")
+}
+
+test("reopens all preset settings after restart", async ({}, info) => {
+  const profile = info.outputPath("profile")
+  await withDesktop(profile, savePreset)
+  await withDesktop(profile, async page => {
+    await page.getByRole("button", { name: "Presets" }).click()
+    await page.getByLabel("Saved presets").selectOption("Team  Screening")
+    await expect(page.getByLabel("Module language")).toHaveValue("Indonesian")
+    await expect(page.getByLabel("Minutes")).toHaveValue("12")
+    await expect(page.getByLabel("Category")).toHaveValue("General")
+    await expect(page.getByLabel("Instructions")).toHaveValue("Read first")
+    await expect(page.getByLabel("Randomize questions")).toHaveValue("No")
+    await expect(page.getByLabel("Randomize options")).toHaveValue("Yes")
+    await expect(page.getByLabel("Intermediate")).toHaveValue("Complex")
+  })
+})
+
+test("preset and effective Module languages survive both display switches and restarts", async ({}, info) => {
+  const profile = info.outputPath("profile")
+  const source = info.outputPath("source.xlsx")
+  const copy = info.outputPath("reviewed.xlsx")
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
+  for (const address of ["I4", "I5", "J4", "H4", "H5"]) book.getWorksheet("Modules")!.getCell(address).value = null
+  book.getWorksheet("Assessment")!.getCell("C4").value = "Yes"
+  book.getWorksheet("Assessment")!.getCell("D4").value = "No"
+  await book.xlsx.writeFile(source)
+
+  for (const step of ["initial", "id", "en"]) {
+    await withDesktop(profile, async (page, desktop) => {
+      const id = step === "id"
+      const button = (name: string) => page.getByRole("button", { name, exact: true })
+      const back = button(id ? "Kembali" : "Back")
+      const cell = (row: number) => page.getByRole("table", { name: "Modules" })
+        .getByRole("button", { name: `Modules · ${id ? "Baris" : "Row"} ${row} · Language` })
+      if (step === "initial") await savePreset(page)
+      else {
+        await button(id ? "Prasetel" : "Presets").click()
+        await page.getByLabel(id ? "Prasetel tersimpan" : "Saved presets").selectOption("Team  Screening")
+      }
+      await expect(page.getByLabel(id ? "Bahasa modul" : "Module language")).toHaveValue("Indonesian")
+      await back.click()
+      await button(id ? "Impor Baru" : "New Import").click()
+      await chooseWorkbook(page, id ? "Pilih buku kerja" : "Choose workbook", step === "initial" ? source : copy)
+      if (step === "initial") {
+        await expect(button("Apply preset")).toBeVisible()
+        await page.getByLabel("Choose preset").selectOption("Team  Screening")
+        await button("Apply preset").click()
+        await expect(cell(5)).toHaveText("Indonesian")
+        await cell(5).click()
+        await page.getByRole("textbox").fill("English")
+        await button("Apply correction").click()
+        await button("Apply preset").click()
+      }
+      await button(id ? "Lanjutkan" : "Continue").click()
+      await expect(cell(4)).toHaveText("Indonesian")
+      await expect(cell(5)).toHaveText("English")
+      await expect(page.getByText(id ? "Menit · 24" : "Minutes · 24", { exact: false })).toBeVisible()
+      await expect(page.getByText(/Webcam · Yes.*Screen · No/)).toBeVisible()
+      await expect(button(id ? "Setujui buku kerja" : "Approve workbook")).toBeEnabled()
+      if (step === "initial") {
+        await expect(button("Modules · Row 4 · Difficulty")).toHaveText("Complex")
+        await desktop.evaluate(({ dialog }, filePath) => {
+          dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+        }, copy)
+        await button("Export copy").click()
+        await expect(page.getByText("Copy saved.")).toBeVisible()
+      }
+      if (step !== "en") {
+        await back.click()
+        await button(id ? "Pengaturan" : "Settings").click()
+        await page.getByLabel(id ? "Bahasa tampilan" : "Display language").selectOption(id ? "en" : "id")
+        await expect(page.locator("html")).toHaveAttribute("lang", id ? "en" : "id")
+        await button(id ? "Back" : "Kembali").click()
+        await button(id ? "New Import" : "Impor Baru").click()
+        await expect(button(`Modules · ${id ? "Row" : "Baris"} 4 · Language`)).toHaveText("Indonesian")
+        await expect(button(`Modules · ${id ? "Row" : "Baris"} 5 · Language`)).toHaveText("English")
+      }
+    })
+  }
+})
+
+test("preset names preserve internal spaces when selecting and updating", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async page => {
+    await savePreset(page)
+    const saved = page.getByLabel("Saved presets")
+    await saved.selectOption("")
+    await page.getByLabel("Preset name").fill("Team  A")
+    await page.getByLabel("Minutes").fill("15")
+    await page.getByLabel("Category").fill("General")
+    await page.getByRole("button", { name: "Save preset" }).click()
+    await expect(saved).toHaveValue("Team  A")
+    await page.getByLabel("Minutes").fill("20")
+    await page.getByRole("button", { name: "Save preset" }).click()
+    await expect(page.getByText("Preset saved.")).toBeVisible()
+    await saved.selectOption("Team  Screening")
+    await expect(page.getByLabel("Minutes")).toHaveValue("12")
+    await saved.selectOption("Team  A")
+    await expect(page.getByLabel("Minutes")).toHaveValue("20")
+  })
+})
+
+test("resume confirmed changes from the original workbook without export or stale approval", async ({}, info) => {
+  const profile = info.outputPath("profile")
+  const source = info.outputPath("same-name.xlsx")
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-sample.xlsx", { ignoreNodes: ["dataValidations"] })
+  for (const address of ["I4", "I5", "J4"]) book.getWorksheet("Modules")!.getCell(address).value = null
+  await book.xlsx.writeFile(source)
+  const original = await readFile(source)
+  await withDesktop(profile, async page => {
+    await savePreset(page)
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click()
+    await click("Back")
+    await click("New Import")
+    await chooseWorkbook(page, "Choose workbook", source)
+    await page.getByLabel("Choose preset").selectOption("Team  Screening")
+    await click("Apply preset")
+    await click("Modules · Row 5 · Language")
+    await page.getByRole("textbox").fill("English")
+    await click("Apply correction")
+    await click("Continue")
+    await click("Approve workbook")
+    await expect(page.getByText(/Changes saved on this device/)).toBeVisible()
+    await click("Back")
+    await click("Settings")
+    await page.getByLabel("Display language").selectOption("id")
+    await expect(page.locator("html")).toHaveAttribute("lang", "id")
+  })
+  expect(await readFile(source)).toEqual(original)
+  await writeFile(info.outputPath("original.xlsx"), original)
+  await withDesktop(profile, async page => {
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    await button("Impor Baru").click()
+    await chooseWorkbook(page, "Pilih buku kerja", source)
+    await button("Pulihkan perubahan").click()
+    await expect(button("Modules · Baris 4 · Language")).toHaveText("Indonesian")
+    await expect(button("Modules · Baris 5 · Language")).toHaveText("English")
+    await button("Lanjutkan").click()
+    await expect(button("Setujui buku kerja")).toBeEnabled()
+    await button("Kembali ke validasi").click()
+    await button("Modules · Baris 4 · Level").click()
+    await page.getByRole("textbox").fill("Beginner")
+    await button("Terapkan koreksi").click()
+    await expect(button("Modules · Baris 4 · Difficulty")).toHaveText("Easy")
+    await expect(page.getByText(/Perubahan tersimpan di perangkat ini/)).toBeVisible()
+    await button("Kembali").click()
+    await button("Pengaturan").click()
+    await page.getByLabel("Bahasa tampilan").selectOption("en")
+    await expect(page.locator("html")).toHaveAttribute("lang", "en")
+  })
+  await withDesktop(profile, async page => {
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    await button("New Import").click()
+    book.getWorksheet("Modules")!.getCell("I4").value = "English"
+    await book.xlsx.writeFile(source)
+    await chooseWorkbook(page, "Choose workbook", source)
+    await expect(page.getByRole("table", { name: "Modules" })).toBeVisible()
+    await expect(button("Resume changes")).toHaveCount(0)
+    await chooseWorkbook(page, "Choose workbook", resolve(info.outputDir, "original.xlsx"))
+    await button("Resume changes").click()
+    await expect(button("Modules · Row 4 · Difficulty")).toHaveText("Easy")
+    await expect(button("Modules · Row 5 · Language")).toHaveText("English")
+    await button("Delete recovery data").click()
+    await button("Confirm deletion").click()
+    await expect(page.getByText(/Recovery data deleted/)).toBeVisible()
+    await expect(button("Delete recovery data")).toHaveCount(0)
+    await chooseWorkbook(page, "Choose workbook", info.outputPath("original.xlsx"))
+    await expect(page.getByRole("table", { name: "Modules" }).getByRole("button", { name: "Modules · Row 4 · Language" })).toHaveText("")
+  })
+})
+
+test("failed autosave keeps edits visible and the next save recovers them until day seven", async ({}, info) => {
+  const profile = info.outputPath("profile")
+  const source = resolve("docs/algobatch-sample.xlsx")
+  await withDesktop(profile, async (page, desktop) => {
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    await button("New Import").click()
+    await chooseWorkbook(page, "Choose workbook", source)
+    await button("Modules · Row 4 · Instructions").click()
+    await page.getByRole("textbox").fill("Recovery check")
+    const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"))
+    try {
+      db.exec("BEGIN IMMEDIATE")
+      await button("Apply correction").click()
+      await expect(page.getByRole("alert")).toContainText("Export a copy before closing")
+      await expect(button("Modules · Row 4 · Instructions")).toHaveText("Recovery check")
+    } finally {
+      db.close()
+    }
+    await button("Modules · Row 5 · Instructions").click()
+    await page.getByRole("textbox").fill("Second edit")
+    await button("Apply correction").click()
+    await expect(page.getByText(/Changes saved on this device/)).toBeVisible()
+    const advance = (days: number) => desktop.evaluate((_, days) => {
+      const time = Date.now() + days * 86400000
+      Date.now = () => time
+    }, days)
+    await advance(6)
+    await chooseWorkbook(page, "Choose workbook", source)
+    await button("Resume changes").click()
+    await expect(button("Modules · Row 4 · Instructions")).toHaveText("Recovery check")
+    await expect(button("Modules · Row 5 · Instructions")).toHaveText("Second edit")
+    await advance(1)
+    await chooseWorkbook(page, "Choose workbook", source)
+    await expect(button("Modules · Row 4 · Instructions")).toHaveText("")
+    await expect(button("Resume changes")).toHaveCount(0)
   })
 })

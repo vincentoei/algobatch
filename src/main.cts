@@ -1,20 +1,67 @@
+import { parsePreset } from "./preset.js"
 import { app, BrowserWindow, dialog, ipcMain, Menu, session } from "electron"
+import { chmodSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import type { Language } from "./preload.cjs"
 
 function withDatabase<T>(operation: (db: DatabaseSync) => T) {
-  const db = new DatabaseSync(join(app.getPath("userData"), "algobatch.sqlite"))
+  const path = join(app.getPath("userData"), "algobatch.sqlite")
+  const db = new DatabaseSync(path)
   try {
+    if (process.platform !== "win32") chmodSync(path, 0o600)
     db.exec("CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     db.exec(`CREATE TABLE IF NOT EXISTS roles (
       id INTEGER PRIMARY KEY, name TEXT NOT NULL, abbreviation TEXT NOT NULL, normalized TEXT UNIQUE NOT NULL
     )`)
+    db.exec("CREATE TABLE IF NOT EXISTS presets (name TEXT PRIMARY KEY, settings TEXT NOT NULL)")
     return operation(db)
   } finally {
     db.close()
   }
+}
+
+const retention = 7 * 24 * 60 * 60 * 1000
+
+function withRecovery<T>(operation: (db: DatabaseSync) => T) {
+  return withDatabase(db => {
+    db.exec(`PRAGMA secure_delete = ON;
+      CREATE TABLE IF NOT EXISTS workbook_changes (
+        fingerprint TEXT PRIMARY KEY, changes TEXT NOT NULL, expires INTEGER NOT NULL
+      )`)
+    db.prepare("DELETE FROM workbook_changes WHERE expires <= ?").run(Date.now())
+    return operation(db)
+  })
+}
+
+function registerRecovery() {
+  function cleanup() {
+    try {
+      withRecovery(() => {})
+    } catch {
+      // Keep import available. The next operation reports storage failures in the UI.
+    }
+  }
+  cleanup()
+  setInterval(cleanup, 60 * 60 * 1000).unref()
+  ipcMain.handle("workbook:changes", (event, key: unknown, changes: unknown) => {
+    if (event.senderFrame !== event.sender.mainFrame || typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key)) {
+      throw new Error("Invalid workbook fingerprint")
+    }
+    return withRecovery(db => {
+      if (changes === undefined) {
+        return db.prepare("SELECT changes FROM workbook_changes WHERE fingerprint = ?").get(key)?.changes ?? null
+      }
+      if (changes === null) {
+        db.prepare("DELETE FROM workbook_changes WHERE fingerprint = ?").run(key)
+      } else if (typeof changes === "string" && Array.isArray(JSON.parse(changes))) {
+        db.prepare("INSERT OR REPLACE INTO workbook_changes VALUES (?, ?, ?)").run(key, changes, Date.now() + retention)
+      } else {
+        throw new Error("Invalid workbook changes")
+      }
+    })
+  })
 }
 
 function registerPreferences() {
@@ -29,6 +76,23 @@ function registerPreferences() {
     withDatabase(db => {
       db.prepare(`INSERT INTO preferences (key, value) VALUES ('displayLanguage', ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(language)
+    })
+  })
+}
+
+function registerPresets() {
+  ipcMain.handle("presets:list", event => {
+    if (event.senderFrame !== event.sender.mainFrame) throw new Error("Invalid preset request")
+    return withDatabase(db => db.prepare("SELECT settings FROM presets ORDER BY name COLLATE NOCASE").all()
+      .map(row => parsePreset(JSON.parse(String(row.settings)))))
+  })
+  ipcMain.handle("presets:save", (event, data: unknown, updating: unknown) => {
+    if (event.senderFrame !== event.sender.mainFrame || typeof updating !== "boolean") throw new Error("Invalid preset request")
+    const preset = parsePreset(data)
+    return withDatabase(db => {
+      const sql = updating ? "UPDATE presets SET settings = ? WHERE name = ?"
+        : "INSERT OR IGNORE INTO presets (settings, name) VALUES (?, ?)"
+      return db.prepare(sql).run(JSON.stringify(preset), preset.name).changes === 1
     })
   })
 }
@@ -95,8 +159,10 @@ app.whenReady().then(() => {
     await writeFile(filePath, new Uint8Array(bytes), { flag: "wx" })
     return true
   })
+  registerRecovery()
   registerPreferences()
   registerRoles()
+  registerPresets()
   openDashboard()
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) openDashboard()

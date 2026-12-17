@@ -1,8 +1,16 @@
+import type { Preset } from "./preset.js"
 import { contextBridge, ipcRenderer } from "electron"
 
 export type Language = "en" | "id"
 
 export type Role = { id: number, name: string, abbreviation: string }
+
+const presets = {
+  list: (): Promise<Preset[]> => ipcRenderer.invoke("presets:list"),
+  save: (preset: Preset, updating: boolean): Promise<boolean> => ipcRenderer.invoke("presets:save", preset, updating),
+}
+
+contextBridge.exposeInMainWorld("presets", presets)
 
 const roles = {
   list: (): Promise<Role[]> => ipcRenderer.invoke("roles:list"),
@@ -18,6 +26,9 @@ const preferences = {
 }
 
 const workbook = {
+  readChanges: (key: string): Promise<string | null> => ipcRenderer.invoke("workbook:changes", key),
+  saveChanges: (key: string, changes: string): Promise<void> => ipcRenderer.invoke("workbook:changes", key, changes),
+  deleteChanges: (key: string): Promise<void> => ipcRenderer.invoke("workbook:changes", key, null),
   saveCopy: (bytes: ArrayBuffer): Promise<boolean> => ipcRenderer.invoke("workbook:save-copy", bytes),
 }
 
@@ -25,6 +36,7 @@ contextBridge.exposeInMainWorld("workbook", workbook)
 
 declare global {
   interface Window {
+    presets: typeof presets
     roles: typeof roles
     workbook: typeof workbook
     preferences: typeof preferences

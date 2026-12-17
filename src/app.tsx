@@ -1,3 +1,4 @@
+import { PresetEditor } from "./presets"
 import { RoleDirectory } from "./roles"
 import { useState } from "react"
 import { createRoot } from "react-dom/client"
@@ -27,7 +28,7 @@ const messages = {
     import: { name: "New Import", action: "Choose workbook", description: "Start with an Assessment Workbook in Excel." },
     library: { name: "Module Library", action: "Search modules", description: "Find existing modules to reuse." },
     history: { name: "Run History", action: "Open run", description: "Review past runs and their results." },
-    presets: { name: "Presets", action: "Create preset", description: "Manage roles and abbreviations for module names." },
+    presets: { name: "Presets", description: "Save module settings and manage role abbreviations." },
     settings: { name: "Settings", description: "Choose your display language." },
   },
   id: {
@@ -38,7 +39,7 @@ const messages = {
     import: { name: "Impor Baru", action: "Pilih buku kerja", description: "Mulai dengan buku kerja asesmen di Excel." },
     library: { name: "Pustaka Modul", action: "Cari modul", description: "Temukan modul yang sudah ada untuk digunakan kembali." },
     history: { name: "Riwayat Proses", action: "Buka proses", description: "Tinjau proses sebelumnya dan hasilnya." },
-    presets: { name: "Prasetel", action: "Buat prasetel", description: "Kelola peran dan singkatan untuk nama modul." },
+    presets: { name: "Prasetel", description: "Simpan pengaturan modul dan kelola singkatan peran." },
     settings: { name: "Pengaturan", description: "Pilih bahasa tampilan Anda." },
   },
 }
@@ -95,9 +96,13 @@ function App({ initialLanguage }: { initialLanguage: Language }) {
                   <option lang="id" value="id">Bahasa Indonesia</option>
                 </select>
               </label>
+            ) : current === "presets" ? (
+              <>
+                <PresetEditor language={language} />
+                <RoleDirectory language={language} />
+              </>
             ) : (
               <>
-                {current === "presets" && <RoleDirectory language={language} />}
                 <Button disabled aria-describedby="availability">{t[current].action}</Button>
                 <p id="availability" className="mt-3 text-sm text-slate-600">{t.unavailable}</p>
               </>

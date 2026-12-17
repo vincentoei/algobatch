@@ -20,6 +20,33 @@ with an Algobatch note. Changing Role, Paket or Level in Algobatch starts a
 fresh name without the previous version suffix. Typed names and names without
 the note stay fixed. Choose **Use generated name** to resume automatic naming.
 
+## Reuse Module settings
+
+In Presets, save a named preset on this device. Each Level has an editable
+difficulty mapping. Modules without a Level use the fallback difficulty.
+Check availability in Algobash before relying on these offline choices.
+
+In New Import, apply a preset to fill blank settings on new Modules.
+Applying another preset updates preset values in the open workbook.
+Imported values and individual corrections take precedence. Randomization
+applies only to Multiple Choice. Existing Modules, Webcam and Screen stay
+unchanged. Changing Level updates preset-derived Difficulty until you edit
+Difficulty yourself. Review effective settings before approving.
+
+### Resume a workbook
+
+Algobatch saves confirmed changes (including edited question or Answer Key
+text) to local SQLite for seven days after the last edit. It records a
+fingerprint of the original file and the changes. Keep the original file.
+Open the unchanged original in New Import and choose **Resume changes**.
+Review the recovered values again before approving. Edits still in a form
+and previous approvals are excluded from recovery.
+
+Use **Export copy** for a permanent workbook. Its values become explicit
+inputs when imported. **Delete recovery data** removes the local changes for
+this workbook and pauses autosave for the open draft. The original file
+and exported copies stay unchanged.
+
 ## Open a build
 
 Use the artifact for your operating system. These development builds are unsigned.

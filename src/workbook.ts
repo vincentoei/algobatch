@@ -1,3 +1,4 @@
+import { isLevel, parsePreset, type Preset } from "./preset.js"
 import { moduleNameKey, parseMinutes, validateWorkbook, type Finding } from "./workbook-validation"
 import JSZip from "jszip"
 import { SaxesParser } from "saxes"
@@ -145,7 +146,41 @@ function revisionBase(name: string) {
   return name.trim().replace(/\s+v\d+$/i, "")
 }
 
+function mappedDifficulty(preset: Preset, level: string) {
+  return isLevel(level) ? preset[level] : preset.difficulty
+}
+
+const change = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("preset"), preset: z.unknown().transform(parsePreset) }),
+  z.object({ kind: z.literal("edit"), sheet: z.string(), address: z.string().regex(/^[A-Z]{1,3}[1-9]\d{0,6}$/), value: z.string() }),
+  z.object({ kind: z.literal("version"), row: z.number().int().positive(), base: z.string() }),
+  z.object({ kind: z.literal("restore"), sheet: z.string(), from: z.string().optional() }),
+  z.object({ kind: z.literal("exclude"), sheet: z.string() }),
+])
+export type WorkbookChange = z.infer<typeof change>
+
 export class WorkbookDraft {
+  private changes: WorkbookChange[] = []
+
+  applyChange(action: WorkbookChange) {
+    switch (action.kind) {
+      case "preset": this.applyPreset(action.preset); break
+      case "edit": this.edit(action.sheet, action.address, action.value); break
+      case "version": this.applyVersion(action.row, action.base); break
+      case "restore": this.restoreSheet(action.sheet, action.from); break
+      case "exclude": this.excludeSheet(action.sheet); break
+    }
+    this.changes.push(action)
+  }
+
+  serializeChanges() {
+    return JSON.stringify(this.changes)
+  }
+
+  resumeChanges(data: string) {
+    for (const action of z.array(change).parse(JSON.parse(data))) this.applyChange(action)
+  }
+
   preview: Preview
   sheets: Sheet[] = []
 
@@ -188,6 +223,41 @@ export class WorkbookDraft {
       && this.book!.getWorksheet("Modules")!.getCell("B" + row).note === revisionNote
   }
 
+  private presetCells = new WeakMap<ExcelJS.Cell, Preset>()
+  private overrides = new WeakSet<ExcelJS.Cell>()
+
+  get canApplyPreset() {
+    return [...this.naming.values()].some(module => module.isNew)
+      && (this.preview.ok || !this.preview.errors.some(error => error.code === "header" && error.sheet === "Modules"))
+  }
+
+  applyPreset(preset: Preset) {
+    const sheet = this.book?.getWorksheet("Modules")
+    if (!sheet || !this.canApplyPreset) return
+    for (const [row, module] of this.naming) {
+      if (!module.isNew) continue
+      const cell = (field: string) => sheet.getCell(row, columns.Modules.indexOf(field) + 1)
+      const fill = (field: string, value: string | number) => {
+        const target = cell(field)
+        if (target.isMerged || this.overrides.has(target)) return
+        if (!this.presetCells.has(target) && target.value !== null && target.value !== "") return
+        target.value = value || null
+        this.presetCells.set(target, preset)
+      }
+      const level = cell("Level").text.trim()
+      fill("Difficulty", mappedDifficulty(preset, level))
+      fill("Minutes", preset.minutes)
+      fill("Language", preset.language)
+      fill("Category", preset.category)
+      fill("Instructions", preset.instructions)
+      if (cell("Type").text.trim() === "Multiple Choice") {
+        fill("Randomize Questions", preset.questions)
+        fill("Randomize Options", preset.options)
+      }
+    }
+    this.preview = this.check(this.book!)
+  }
+
   get minutes() {
     const modules = this.sheets.find(sheet => sheet.name === "Modules")
     if (!modules) return null
@@ -217,9 +287,18 @@ export class WorkbookDraft {
       name.value = null
       name.note = ""
     }
+    if (sheet === "Modules") this.overrides.add(cell)
     if (cell.isMerged) target.unMergeCells(address)
     if (cell.note === revisionNote && cell.value !== value) cell.note = ""
     cell.value = value || null
+    if (sheet === "Modules" && row >= 4 && ["Level", "Source"].includes(columns.Modules[Number(cell.col) - 1])) {
+      const field = (name: string) => target.getCell(row, columns.Modules.indexOf(name) + 1)
+      const difficulty = field("Difficulty")
+      const preset = this.presetCells.get(difficulty)
+      if (preset && !this.overrides.has(difficulty) && field("Source").text.trim() === "New") {
+        difficulty.value = mappedDifficulty(preset, field("Level").text.trim())
+      }
+    }
     this.preview = this.check(book)
   }
 
