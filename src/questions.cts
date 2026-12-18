@@ -88,6 +88,30 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
     return single ? "Single" : "Weighted"
   }
 
+  async function enterInput(field: Locator, type: "text" | "number", value: string, initial = "") {
+    // Empty option textboxes can carry aria-disabled while accepting input.
+    const editable = type === "number" ? "input:enabled:not([readonly],[aria-disabled=true])" : "input:enabled:not([readonly])"
+    await field.and(page.locator(editable)).waitFor()
+    const url = page.url()
+    await guard()
+    // A disabled field may populate while Playwright waits. Check and write
+    // the same element in one browser task, including after focus handlers.
+    await field.evaluate((input, { url, value, initial, type }) => {
+      if (!(input instanceof HTMLInputElement) || location.href !== url) throw Error()
+      input.focus()
+      if (location.href !== url || !input.isConnected || document.activeElement !== input ||
+        input.type !== type || input.matches(":disabled,[readonly]") ||
+        (type === "number" && input.getAttribute("aria-disabled") === "true") ||
+        input.validity.badInput || input.value !== initial) throw Error()
+      // Use the native setter so controlled inputs see the change on input.
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+      setter.call(input, value)
+      input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }))
+      input.dispatchEvent(new Event("change", { bubbles: true }))
+      input.blur()
+    }, { url, value, initial, type })
+  }
+
   async function enter(q: Question, first: boolean) {
     evidence("Scoring")
     await guard()
@@ -119,26 +143,25 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
         await form.getByRole("button", { name: /^(Add option|Tambah pilihan|Tambahkan Opsi)$/i }).click()
       }
       const input = inputs.nth(index)
-      await input.focus()
-      await guard()
       const initial = await input.inputValue()
       if (initial && !(weighted && first && starterOption(initial, index))) throw Error()
-      await input.press("ControlOrMeta+a")
-      await guard()
-      await page.keyboard.insertText(value)
-      await input.press("Tab")
+      await enterInput(input, "text", value, initial)
     }
     await associations(q)
     if (q.mode === "Single") {
+      const index = letters.indexOf(q.answer)
+      await radios.nth(index).click({ trial: true })
+      const url = page.url()
       await guard()
-      await radios.nth(letters.indexOf(q.answer)).check()
+      await radios.evaluateAll((nodes, { url, index, count }) => {
+        const target = nodes[index]
+        if (location.href !== url || nodes.length !== count || !(target instanceof HTMLInputElement) ||
+          target.matches(":disabled,[aria-disabled=true]") || nodes.some(node => node.matches(":checked"))) throw Error()
+        target.click()
+      }, { url, index, count: q.options.length })
     } else for (const [i, value] of q.scores.entries()) {
       evidence("Score " + letters[i])
-      await guard()
-      if (await scores.nth(i).inputValue()) throw Error()
-      await guard()
-      await scores.nth(i).fill(value)
-      await scores.nth(i).blur()
+      await enterInput(scores.nth(i), "number", value)
     }
   }
 

@@ -1403,6 +1403,9 @@ for (const [scenario, message] of [
   ["reports reordered options", "Question 2 · A · Ya → Tidak"],
   ["reports a changed final score", "Soal 2 · Skor C · 1 → 4"],
   ["blocks a prefilled option", "Question 2 · A"],
+  ["blocks a late score", "Question 2 · Score A"],
+  ["blocks a late answer", "Question 1 · Answer"],
+  ["blocks a late option", "Question 2 · A"],
   ["blocks unexpected content", "Question 2 · Question"],
   ["blocks a different module", "Question 2 · moduleId"],
 ]) {
@@ -1445,6 +1448,9 @@ for (const [scenario, message] of [
         await expect(page.getByRole("button", { name: create })).toHaveCount(0)
         if (scenario.startsWith("blocks")) {
           await changeDashboard(desktop, 'if (sessionStorage.saves || sessionStorage.overwrite) throw Error("Unexpected write")')
+          if (scenario.startsWith("blocks a late")) {
+            await changeDashboard(desktop, 'if (sessionStorage.preserved !== "true") throw Error("Late value was not preserved")')
+          }
         }
         return
       }
@@ -1542,6 +1548,19 @@ if (sessionStorage.mode === "reference") {
       mode.insertAdjacentHTML("afterend", "<button>Weighted</button>")
       const weighted = mode.nextSibling
       if (sessionStorage.mixed === "blocks ambiguous scoring") weighted.disabled = true
+      if (sessionStorage.mixed === "blocks a late answer") {
+        const [a, b] = document.querySelectorAll("tbody input[type=radio]")
+        b.disabled = true
+        b.onchange = () => sessionStorage.overwrite = "yes"
+        window.addEventListener("pagehide", () => sessionStorage.preserved = String(a.checked && !b.checked))
+        find("tbody").addEventListener("focusout", event => {
+          if (event.target.value !== "Three") return
+          setTimeout(() => {
+            a.checked = true
+            b.disabled = false
+          }, 500)
+        })
+      }
       function score(row) {
         row.querySelector("input[type=radio]").outerHTML = '<input type=number>'
       }
@@ -1553,6 +1572,26 @@ if (sessionStorage.mode === "reference") {
       find("#add").onclick = () => {
         add()
         if (weighted.disabled) score(find("tbody").lastChild)
+        if (weighted.disabled && sessionStorage.mixed === "blocks a late option") {
+          const option = find("tbody").lastChild.querySelector("input")
+          option.readOnly = true
+          option.oninput = () => sessionStorage.overwrite = "yes"
+          window.addEventListener("pagehide", () => sessionStorage.preserved = String(option.value === "Existing option"))
+          setTimeout(() => {
+            option.value = "Existing option"
+            option.readOnly = false
+          }, 500)
+        }
+        if (weighted.disabled && sessionStorage.mixed === "blocks a late score" && find("tbody").rows.length === 3) {
+          const points = find("tbody input[type=number]")
+          points.disabled = true
+          points.oninput = () => sessionStorage.overwrite = "yes"
+          find("tbody").lastChild.querySelector("input").onblur = () => setTimeout(() => {
+            points.value = "9"
+            points.disabled = false
+          }, 500)
+          window.addEventListener("pagehide", () => sessionStorage.preserved = String(points.value === "9"))
+        }
         if (weighted.disabled && sessionStorage.mixed === "blocks a prefilled option") {
           const option = find("tbody").lastChild.querySelector("input")
           option.value = "Existing option"
@@ -1572,7 +1611,9 @@ if (sessionStorage.mode === "reference") {
           body.style.whiteSpace = "pre-wrap"
           body.innerText = saved?.second.prompt || ""
           if (scenario === "blocks unexpected content") body.innerText = "Existing prompt"
-          if (scenario !== "blocks a prefilled option") body.oninput = () => sessionStorage.overwrite = "yes"
+          if (scenario === "blocks unexpected content" || scenario === "blocks a different module") {
+            body.oninput = () => sessionStorage.overwrite = "yes"
+          }
           if (saved) {
             if (scenario === "reports a missing zero") saved.second.rows[0][1] = ""
             if (scenario === "reports reordered options") saved.second.rows.unshift(saved.second.rows.splice(1, 1)[0])
