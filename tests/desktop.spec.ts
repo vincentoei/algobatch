@@ -1397,6 +1397,8 @@ test("Single Module blocks workspace drift after approval before any creation", 
 
 for (const [scenario, message] of [
   ["confirms pending edits and verifies every reopened question", ""],
+  ["reports a missing score control", "Could not verify. Check the module in Algobash. · Question 2 · Score B"],
+  ["blocks ambiguous scoring", "Question 1 · Scoring"],
   ["reports a missing zero", "Question 2 · Score A · 0 → ∅"],
   ["reports reordered options", "Question 2 · A · Ya → Tidak"],
   ["reports a changed final score", "Soal 2 · Skor C · 1 → 4"],
@@ -1411,7 +1413,7 @@ for (const [scenario, message] of [
     book.getWorksheet("Modules")!.getRow(4).values =
       ["M", "Logic 12", "New", "Multiple Choice", "", "", "", 15, "English", "Easy", "Logic", "BA"]
     const sheet = book.getWorksheet("Multiple Choice")!
-    sheet.getRow(4).values = ["M", "Choose", "Single", "One", "Two", "Three", "", "", "", "", "", "B"]
+    sheet.getRow(4).values = ["M", "Pilih\n    α + β", "Single", "One", "Two", "Three", "", "", "", "", "", "B"]
     sheet.getRow(5).values = ["M", "Nilai ≤ Rp5.000?\n\n    x ≥ 2", "Weighted", " Ya", "Tidak", "±", "", "", "", "", "", "", 0, 2.5, 1]
     const path = info.outputPath("mixed.xlsx")
     await book.xlsx.writeFile(path)
@@ -1451,7 +1453,7 @@ for (const [scenario, message] of [
         const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
         return recruiterPage.evaluate(() => JSON.parse(sessionStorage.weighted))
       })
-      expect(saved).toMatchObject({ question: "Choose", options: ["One", "Two", "Three"], key: 1,
+      expect(saved).toMatchObject({ question: "Pilih\n    α + β", options: ["One", "Two", "Three"], key: 1,
         second: { prompt: "Nilai ≤ Rp5.000?\n\n    x ≥ 2", rows: [[" Ya", "0"], ["Tidak", "2.5"], ["±", "1"]] } })
     })
   })
@@ -1539,6 +1541,7 @@ if (sessionStorage.mode === "reference") {
       const mode = find("#questions + button")
       mode.insertAdjacentHTML("afterend", "<button>Weighted</button>")
       const weighted = mode.nextSibling
+      if (sessionStorage.mixed === "blocks ambiguous scoring") weighted.disabled = true
       function score(row) {
         row.querySelector("input[type=radio]").outerHTML = '<input type=number>'
       }
@@ -1561,6 +1564,7 @@ if (sessionStorage.mode === "reference") {
         const id = scenario === "blocks a different module" ? "m1" : "fresh"
         history.replaceState({}, "", "?moduleId=" + id + "&questionId=q2")
         first.after(second)
+        second.disabled = true
         // The route changes before the editor has finished switching.
         setTimeout(() => {
           find("tbody").replaceChildren()
@@ -1580,6 +1584,9 @@ if (sessionStorage.mode === "reference") {
               row.querySelector("input").value = option
               row.querySelector("input[type=number]").value = points
             }
+          }
+          if (saved && scenario === "reports a missing score control") {
+            find("tbody").rows[1].querySelector("input[type=number]").remove()
           }
           first.disabled = false
           second.disabled = true

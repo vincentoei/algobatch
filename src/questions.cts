@@ -1,5 +1,5 @@
 import type { Locator, Page } from "playwright-core"
-import { scoringButtons, type weightedEditor } from "./weighted.cjs"
+import { scoringButtons, starterOption, type weightedEditor } from "./weighted.cjs"
 import { letters } from "./workbook-validation.js"
 
 export function questionFields(question: Record<string, string>) {
@@ -30,7 +30,11 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
   async function active(index: number) {
     evidence("Questions")
     const target = numbers.nth(index)
-    await target.and(page.locator(':disabled,[aria-disabled=true],[aria-current=true],[aria-selected=true]')).waitFor()
+    const selected = page.locator(':disabled,[aria-disabled=true],[aria-current=true],[aria-selected=true]')
+    // Navigation can be disabled as a group while the previous frame is still visible.
+    await target.and(selected).waitFor()
+    await numbers.and(selected).nth(1).waitFor({ state: "hidden" })
+    if (!await target.and(selected).isVisible()) throw Error()
     if ((await target.innerText()).trim() !== String(index + 1)) throw Error()
     evidence("Question")
     await frame.waitFor()
@@ -43,7 +47,7 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
     if (await frame.innerText()) throw Error()
     evidence("Options")
     const values = await inputs.evaluateAll(nodes => nodes.map(node => (node as HTMLInputElement).value))
-    const defaults = weighted && first && values.length === 2 && values[0] === "Choice 1" && values[1] === "Choice 2"
+    const defaults = weighted && first && values.length === 2 && values.every(starterOption)
     if ((!defaults && values.some(Boolean)) || await radios.filter({ visible: true }).and(page.locator(":checked")).count() ||
       (await scores.evaluateAll(nodes => nodes.map(node => (node as HTMLInputElement).value))).some(Boolean)) throw Error()
   }
@@ -51,18 +55,37 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
   async function associations({ mode, options }: Question) {
     evidence(mode === "Single" ? "Answer" : "Scoring")
     if (weighted) {
-      const labels = await weighted.rows.evaluateAll((rows, mode) => rows.map(row =>
-        row.querySelectorAll("input[type=text]").length === 1 &&
-        row.querySelectorAll(mode === "Single" ? "input[type=radio]" : "input[type=number]").length === 1
-          ? row.querySelector("td")?.innerText.trim() : undefined), mode)
-      if (labels.length !== options.length || labels.some((label, i) => label !== letters[i] + ".")) throw Error()
+      const rows = await weighted.rows.evaluateAll((rows, mode) => rows.map(row => ({
+        label: row.querySelector("td")?.innerText.trim(),
+        texts: row.querySelectorAll("input[type=text]").length,
+        keys: row.querySelectorAll(mode === "Single" ? "input[type=radio]" : "input[type=number]").length,
+      })), mode)
+      if (rows.length !== options.length) throw Error()
+      for (const [i, row] of rows.entries()) {
+        if (row.label !== letters[i] + "." || row.texts !== 1) throw Error()
+        if (row.keys !== 1) {
+          if (mode === "Weighted") evidence("Score " + letters[i])
+          throw Error()
+        }
+      }
     } else {
       const labels = await inputs.evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label")))
       const keys = mode === "Single" ? await radios.evaluateAll(nodes => nodes.map(n => n.getAttribute("value"))) :
         await scores.evaluateAll(nodes => nodes.map(n => n.getAttribute("aria-label")?.replace(/^Score /, "")))
-      if (labels.length !== options.length || keys.length !== options.length ||
-        labels.some((label, i) => label !== letters[i] || keys[i] !== label)) throw Error()
+      if (labels.length !== options.length || labels.some((label, i) => label !== letters[i])) throw Error()
+      const mismatch = labels.findIndex((label, i) => keys[i] !== label)
+      if (mismatch >= 0 && mode === "Weighted") evidence("Score " + letters[mismatch])
+      if (mismatch >= 0 || keys.length !== options.length) throw Error()
     }
+  }
+
+  async function readMode() {
+    if (!weighted) return scoring.evaluate(node => (node as HTMLSelectElement).selectedOptions[0]?.label)
+    const disabled = page.locator(':disabled,[aria-disabled=true]')
+    const single = await weighted.button(scoringButtons.Single).and(disabled).count()
+    const points = await weighted.button(scoringButtons.Weighted).and(disabled).count()
+    if (single + points !== 1) throw Error()
+    return single ? "Single" : "Weighted"
   }
 
   async function enter(q: Question, first: boolean) {
@@ -73,6 +96,7 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
       if (await choice.isEnabled()) await choice.click()
       await choice.and(page.locator(':disabled,[aria-disabled=true]')).waitFor()
     } else await scoring.selectOption({ label: q.mode })
+    if (await readMode() !== q.mode) throw Error()
     await starter(first)
     evidence("Question")
     await guard()
@@ -81,7 +105,10 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
     await guard()
     await frame.evaluate((body, prompt) => {
       if (!(body instanceof HTMLElement) || !body.isContentEditable || body.innerText) throw Error()
-      body.innerText = prompt
+      const text = document.createElement("span")
+      text.style.whiteSpace = "pre-wrap"
+      text.innerText = prompt
+      body.replaceChildren(text)
       body.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: prompt }))
     }, q.prompt)
     await frame.blur()
@@ -95,7 +122,7 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
       await input.focus()
       await guard()
       const initial = await input.inputValue()
-      if (initial && !(weighted && first && index < 2 && initial === "Choice " + (index + 1))) throw Error()
+      if (initial && !(weighted && first && starterOption(initial, index))) throw Error()
       await input.press("ControlOrMeta+a")
       await guard()
       await page.keyboard.insertText(value)
@@ -117,13 +144,18 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
 
   async function compare(q: Question) {
     evidence("Scoring")
-    const mode = weighted ? await weighted.button(scoringButtons.Single).isDisabled() ? "Single" :
-      await weighted.button(scoringButtons.Weighted).isDisabled() ? "Weighted" : undefined :
-      await scoring.evaluate(node => (node as HTMLSelectElement).selectedOptions[0]?.label)
+    const mode = await readMode()
     if (!mode) throw Error()
     if (mode !== q.mode) return { expected: q.mode, observed: mode }
     evidence("Question")
-    const prompt = await frame.innerText()
+    const prompt = await frame.evaluate(body => {
+      // Plain text can reopen as text nodes and BRs without its original CSS.
+      const nodes = Array.from(body.childNodes)
+      if (nodes.every(node => node.nodeType === Node.TEXT_NODE || node.nodeName === "BR")) {
+        return nodes.map(node => node.nodeName === "BR" ? "\n" : node.textContent).join("")
+      }
+      return (body as HTMLElement).innerText
+    })
     if (prompt !== q.prompt) return { expected: q.prompt, observed: prompt }
     evidence("Options")
     const count = await inputs.count()
