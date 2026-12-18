@@ -1529,7 +1529,11 @@ if (sessionStorage.mode === "reference") {
       find("#level").innerText=saved.level
       find("#title").value=saved.name
       find("#job").innerText="BA"
-      frame.onload=()=>frame.contentDocument.body.innerText=saved.question
+      frame.onload = () => {
+        const load = () => frame.contentDocument.body.innerText = saved.question
+        if (scoringLabel === "Penilaian Skor") setTimeout(load, 1200)
+        else load()
+      }
       saved.options.forEach((v,i)=>{
         add()
         find("tbody").rows[i].querySelector("input").value=v
@@ -1542,7 +1546,13 @@ if (sessionStorage.mode === "reference") {
       find("tbody").rows[0].querySelector("input").value = sessionStorage.unexpected === "A" ? "Existing" : "Choice 1"
       find("tbody").rows[1].querySelector("input").value = sessionStorage.unexpected === "B" ? "Existing" : "Choice 2"
       if (scoringLabel === "Penilaian Skor" || sessionStorage.mixed === "blocks a changed starter answer") {
-        frame.onload = () => frame.contentDocument.body.innerHTML = "<p>Write your description here ....</p>"
+        frame.onload = () => {
+          // A rich text editor may construct the body in the parent window.
+          const body = document.createElement("body")
+          body.contentEditable = "true"
+          body.innerHTML = "<p>Write your description here ....</p>"
+          frame.contentDocument.body.replaceWith(body)
+        }
         const index = sessionStorage.mixed === "blocks a changed starter answer" ? 1 : 0
         find("tbody").rows[index].querySelector("input[type=radio]").checked = true
       }
@@ -1569,7 +1579,7 @@ if (sessionStorage.mode === "reference") {
         })
       }
       function score(row) {
-        row.querySelector("input[type=radio]").outerHTML = '<input type=number>'
+        row.querySelector("input[type=radio]").outerHTML = scoringLabel === "Penilaian Skor" ? '<input type=number value=0>' : '<input type=number>'
       }
       weighted.onclick = () => {
         mode.disabled = false
@@ -1616,7 +1626,7 @@ if (sessionStorage.mode === "reference") {
           find("tbody").replaceChildren()
           const body = frame.contentDocument.body
           body.style.whiteSpace = "pre-wrap"
-          body.innerText = saved?.second.prompt || ""
+          body.innerText = saved?.second.prompt || (scoringLabel === "Penilaian Skor" ? "Write your description here ...." : "")
           if (scenario === "blocks unexpected content") body.innerText = "Existing prompt"
           if (scenario === "blocks unexpected content" || scenario === "blocks a different module") {
             body.oninput = () => sessionStorage.overwrite = "yes"
@@ -1645,13 +1655,20 @@ if (sessionStorage.mode === "reference") {
         second.onclick = advance
       } else {
         const save = find("#save").onclick
+        // TinyMCE strips indentation following a line break outside preformatted blocks.
+        function savedPrompt() {
+          const body = frame.contentDocument.body
+          return body.querySelector("pre") ? body.innerText : body.innerText.replace(/^( +)/gm, "")
+        }
         let previous
         find("#questions [aria-label]").onclick = () => {
-          document.body.insertAdjacentHTML("beforeend", '<dialog aria-label="Pindah Pertanyaan"><button>Ya</button></dialog>')
+          document.body.insertAdjacentHTML("beforeend", scoringLabel === "Penilaian Skor"
+            ? '<dialog aria-modal="true"><div>Pindah Pertanyaan</div><div>Pertanyaan Anda belum disimpan. Apakah Anda ingin menyimpan pertanyaan ini terlebih dahulu?</div><button>Ya</button><button>Tidak</button><button>Batalkan</button></dialog>'
+            : '<dialog aria-label="Pindah Pertanyaan"><button>Ya</button></dialog>')
           const dialog = find("dialog")
           dialog.showModal()
           dialog.querySelector("button").onclick = () => {
-            previous = { question:frame.contentDocument.body.innerText,
+            previous = { question:savedPrompt(),
               options:Array.from(find("tbody").rows, row=>row.querySelector("input").value),
               key:Array.from(find("tbody").rows).findIndex(row=>row.querySelector("input[type=radio]").checked) }
             dialog.remove()
@@ -1660,7 +1677,7 @@ if (sessionStorage.mode === "reference") {
         }
         find("#save").onclick = () => {
           const rows = Array.from(find("tbody").rows, row=>[row.querySelector("input").value, row.querySelector("input[type=number]").value])
-          const second = { prompt:frame.contentDocument.body.innerText, rows }
+          const second = { prompt:savedPrompt(), rows }
           save()
           sessionStorage.weighted = JSON.stringify({...JSON.parse(sessionStorage.weighted), ...previous, second})
         }

@@ -147,8 +147,11 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       if (writing) {
         if (await editor.numbers.count() !== index) throw Error()
         await dispatch(form.getByRole("button", { name: /^(Add question|Tambah Pertanyaan|Tambah Soal)$/i }))
-        const pending = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: /^(Ya|Yes)$/i }) })
-          .and(page.getByRole("dialog", { name: /^(Pindah Pertanyaan|Switch Question|Change Question)\??$/i }))
+        const named = page.getByRole("dialog", { name: /^(Pindah Pertanyaan|Switch Question|Change Question)\??$/i })
+        const unnamed = page.getByRole("dialog", { name: "", exact: true })
+          .filter({ has: page.getByText("Pindah Pertanyaan", { exact: true }) })
+          .filter({ has: page.getByText("Pertanyaan Anda belum disimpan. Apakah Anda ingin menyimpan pertanyaan ini terlebih dahulu?", { exact: true }) })
+        const pending = named.or(unnamed).filter({ has: page.getByRole("button", { name: /^(Ya|Yes)$/i }) })
         evidence = "confirmation"
         await pending.waitFor()
         await dispatch(pending.getByRole("button", { name: /^(Ya|Yes)$/i }), "question")

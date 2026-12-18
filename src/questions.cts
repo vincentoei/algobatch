@@ -47,11 +47,12 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
     evidence("Question")
     await frame.waitFor()
     const prompt = await frame.innerText()
-    if (prompt && !(weighted && first && prompt === defaultPrompt)) throw Error()
+    if (prompt && !(weighted && prompt === defaultPrompt)) throw Error()
     if (first && entering && !!prompt !== stockStarter) throw Error()
     evidence("Options")
     const values = await inputs.evaluateAll(nodes => nodes.map(node => (node as HTMLInputElement).value))
-    const defaults = weighted && first && values.length === 2 && values.every(starterOption)
+    // Added questions can show the stock prompt with no options.
+    const defaults = weighted && (first ? values.length === 2 && values.every(starterOption) : values.length === 0)
     if ((!defaults && (prompt || values.some(Boolean))) ||
       (await scores.evaluateAll(nodes => nodes.map(node => (node as HTMLInputElement).value))).some(Boolean)) throw Error()
     evidence("Answer")
@@ -144,19 +145,30 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
     await frame.focus()
     await guard()
     await frame.evaluate((body, { prompt, initial }) => {
-      if (!(body instanceof HTMLElement) || !body.isContentEditable || body.innerText !== initial) throw Error()
-      const text = document.createElement("span")
+      // TinyMCE can adopt a body created in the parent window.
+      if (body !== document.body || !document.body.isContentEditable || document.body.innerText !== initial) throw Error()
+      // TinyMCE trims spaces after line breaks in ordinary inline elements.
+      const text = document.createElement("pre")
       text.style.whiteSpace = "pre-wrap"
-      text.innerText = prompt
+      text.style.font = "inherit"
+      text.textContent = prompt
       body.replaceChildren(text)
       body.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: prompt }))
     }, { prompt: q.prompt, initial: initialQuestion.prompt })
     await frame.blur()
+    const initialScores: string[] = []
     for (const [index, value] of q.options.entries()) {
       evidence(letters[index])
       await guard()
       if (await inputs.count() === index) {
         await form.getByRole("button", { name: /^(Add option|Tambah pilihan|Tambahkan Opsi)$/i }).click()
+        if (weighted && q.mode === "Weighted") {
+          evidence("Score " + letters[index])
+          const initial = await scores.nth(index).inputValue()
+          if (initial !== "" && initial !== "0") throw Error()
+          initialScores[index] = initial
+          evidence(letters[index])
+        }
       }
       const input = inputs.nth(index)
       const initial = await input.inputValue()
@@ -178,11 +190,15 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
       }, { url, index, count: q.options.length, defaultAnswer: initialQuestion.defaultAnswer })
     } else for (const [i, value] of q.scores.entries()) {
       evidence("Score " + letters[i])
-      await enterInput(scores.nth(i), "number", value)
+      await enterInput(scores.nth(i), "number", value, initialScores[i])
     }
   }
 
   async function compare(q: Question) {
+    // The question can be selected before TinyMCE hydrates its empty body.
+    evidence("Question")
+    await frame.filter({ hasText: /\S/ }).waitFor()
+    await guard()
     evidence("Scoring")
     const mode = await readMode()
     if (!mode) throw Error()
