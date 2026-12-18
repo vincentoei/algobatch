@@ -105,7 +105,9 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       }
     }
     if (questions.length > 1) await editor.active(0)
+    if (questions.length > 1) question = 1
     await editor.starter(true)
+    question = undefined
     if (weighted) {
       await weighted.fill(expected, field => { evidence = field })
       await checkIdentity()

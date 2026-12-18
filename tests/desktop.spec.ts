@@ -1405,6 +1405,7 @@ for (const [scenario, message] of [
   ["blocks a prefilled option", "Question 2 · A"],
   ["blocks a late score", "Question 2 · Score A"],
   ["blocks a late answer", "Question 1 · Answer"],
+  ["blocks a changed starter answer", "Question 1 · Answer"],
   ["blocks a late option", "Question 2 · A"],
   ["blocks unexpected content", "Question 2 · Question"],
   ["blocks a different module", "Question 2 · moduleId"],
@@ -1467,6 +1468,7 @@ for (const [scenario, message] of [
 
 const editorFixture = `<script>
 if (sessionStorage.mode === "reference") {
+  const scoringLabel = sessionStorage.mixed?.startsWith("confirms") ? "Penilaian Skor" : "Weighted"
   document.querySelector('[aria-label=Organization]').remove()
   if (location.pathname === "/modules/edit/weighted" && !location.search) {
     sessionStorage.creates = Number(sessionStorage.creates || 0) + 1
@@ -1539,13 +1541,18 @@ if (sessionStorage.mode === "reference") {
       add()
       find("tbody").rows[0].querySelector("input").value = sessionStorage.unexpected === "A" ? "Existing" : "Choice 1"
       find("tbody").rows[1].querySelector("input").value = sessionStorage.unexpected === "B" ? "Existing" : "Choice 2"
+      if (scoringLabel === "Penilaian Skor" || sessionStorage.mixed === "blocks a changed starter answer") {
+        frame.onload = () => frame.contentDocument.body.innerHTML = "<p>Write your description here ....</p>"
+        const index = sessionStorage.mixed === "blocks a changed starter answer" ? 1 : 0
+        find("tbody").rows[index].querySelector("input[type=radio]").checked = true
+      }
     }
     if (sessionStorage.mixed) {
       const first = find("#questions button")
       const second = document.createElement("button")
       second.textContent = "2"
       const mode = find("#questions + button")
-      mode.insertAdjacentHTML("afterend", "<button>Weighted</button>")
+      mode.insertAdjacentHTML("afterend", "<button>" + scoringLabel + "</button>")
       const weighted = mode.nextSibling
       if (sessionStorage.mixed === "blocks ambiguous scoring") weighted.disabled = true
       if (sessionStorage.mixed === "blocks a late answer") {
@@ -1669,7 +1676,7 @@ if (sessionStorage.mode === "reference") {
       '<button onclick="this.nextSibling.hidden=false">Tidak Ada</button><div hidden><button>Mudah</button><button>Medium</button></div>' +
       '<table>'+["A","B","C"].map(letter => '<tr><td>'+letter+'.</td><td><input type=text></td><td><input type=radio '+(letter==="B"?"checked":"")+'></td></tr>').join("")+'</table>' +
       '<button onclick="sessionStorage.touched=1">Simpan</button>')
-    if (sessionStorage.mixed) document.body.insertAdjacentHTML("beforeend", "<button>2</button><button>Weighted</button>")
+    if (sessionStorage.mixed) document.body.insertAdjacentHTML("beforeend", "<button>2</button><button>" + scoringLabel + "</button>")
     if (sessionStorage.changedMinutes) document.querySelector("div[hidden] button:last-child").textContent = "45m"
   } else dashboard()
 }

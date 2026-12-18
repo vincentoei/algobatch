@@ -12,7 +12,7 @@ export function starterOption(value: string, index: number) {
 }
 export const scoringButtons = {
   Single: /^(1 Jawaban Benar|1 Correct Answer)$/i,
-  Weighted: /^(Weighted|Weighted Scoring|Berbobot|Bobot|Skor Berbobot|Poin per Jawaban|Skor per Jawaban)$/i,
+  Weighted: /^(Weighted|Weighted Scoring|Penilaian Skor|Berbobot|Bobot|Skor Berbobot|Poin per Jawaban|Skor per Jawaban)$/i,
 }
 export const single = (page: Page) => page.getByRole("button", { name: scoringButtons.Single, disabled: true })
 export const duration = /^(\d+)(m|j|h)$/

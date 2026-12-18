@@ -41,15 +41,31 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
     await guard()
   }
 
-  async function starter(first: boolean) {
+  const defaultPrompt = "Write your description here ...."
+  let stockStarter = false
+  async function starter(first: boolean, entering = false) {
     evidence("Question")
     await frame.waitFor()
-    if (await frame.innerText()) throw Error()
+    const prompt = await frame.innerText()
+    if (prompt && !(weighted && first && prompt === defaultPrompt)) throw Error()
+    if (first && entering && !!prompt !== stockStarter) throw Error()
     evidence("Options")
     const values = await inputs.evaluateAll(nodes => nodes.map(node => (node as HTMLInputElement).value))
     const defaults = weighted && first && values.length === 2 && values.every(starterOption)
-    if ((!defaults && values.some(Boolean)) || await radios.filter({ visible: true }).and(page.locator(":checked")).count() ||
+    if ((!defaults && (prompt || values.some(Boolean))) ||
       (await scores.evaluateAll(nodes => nodes.map(node => (node as HTMLInputElement).value))).some(Boolean)) throw Error()
+    evidence("Answer")
+    const selected = await radios.evaluateAll(nodes => nodes.map(node => node.matches(":checked")))
+    if (first && !entering && prompt && weighted) {
+      // Only the complete, untouched starter on a newly allocated Module qualifies.
+      if (await weighted.title.inputValue() !== "Untitled Module" || selected.length !== 2 ||
+        !selected[0] || selected[1] || await readMode() !== "Single") throw Error()
+      stockStarter = true
+    }
+    const defaultAnswer = first && stockStarter && await readMode() === "Single"
+    if (selected.some((checked, i) => checked !== (defaultAnswer && i === 0)) ||
+      (defaultAnswer && selected.length !== 2)) throw Error()
+    return { prompt, defaultAnswer }
   }
 
   async function associations({ mode, options }: Question) {
@@ -121,20 +137,20 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
       await choice.and(page.locator(':disabled,[aria-disabled=true]')).waitFor()
     } else await scoring.selectOption({ label: q.mode })
     if (await readMode() !== q.mode) throw Error()
-    await starter(first)
+    const initialQuestion = await starter(first, true)
     evidence("Question")
     await guard()
     // Chromium fill inserts an extra line for empty paragraphs in contenteditable.
     await frame.focus()
     await guard()
-    await frame.evaluate((body, prompt) => {
-      if (!(body instanceof HTMLElement) || !body.isContentEditable || body.innerText) throw Error()
+    await frame.evaluate((body, { prompt, initial }) => {
+      if (!(body instanceof HTMLElement) || !body.isContentEditable || body.innerText !== initial) throw Error()
       const text = document.createElement("span")
       text.style.whiteSpace = "pre-wrap"
       text.innerText = prompt
       body.replaceChildren(text)
       body.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: prompt }))
-    }, q.prompt)
+    }, { prompt: q.prompt, initial: initialQuestion.prompt })
     await frame.blur()
     for (const [index, value] of q.options.entries()) {
       evidence(letters[index])
@@ -153,12 +169,13 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
       await radios.nth(index).click({ trial: true })
       const url = page.url()
       await guard()
-      await radios.evaluateAll((nodes, { url, index, count }) => {
+      await radios.evaluateAll((nodes, { url, index, count, defaultAnswer }) => {
         const target = nodes[index]
         if (location.href !== url || nodes.length !== count || !(target instanceof HTMLInputElement) ||
-          target.matches(":disabled,[aria-disabled=true]") || nodes.some(node => node.matches(":checked"))) throw Error()
-        target.click()
-      }, { url, index, count: q.options.length })
+          target.matches(":disabled,[aria-disabled=true]") ||
+          nodes.some((node, i) => node.matches(":checked") !== (defaultAnswer && i === 0))) throw Error()
+        if (!target.checked) target.click()
+      }, { url, index, count: q.options.length, defaultAnswer: initialQuestion.defaultAnswer })
     } else for (const [i, value] of q.scores.entries()) {
       evidence("Score " + letters[i])
       await enterInput(scores.nth(i), "number", value)
