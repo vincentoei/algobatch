@@ -118,11 +118,11 @@ export class Recruiter {
     await this.page.goto(origin, { waitUntil: "domcontentloaded" })
   }
 
-  async check(): Promise<Status> {
+  async check(library = false): Promise<Status> {
     if (this.cleanup) return { state: "cleanup" }
     if (!this.identity) return { state: "offline" }
     if (!this.page || this.page.isClosed()) return { state: "failed" }
-    let status: Status = this.denied ? { state: "blocked" } : await inspect(this.page, this.identity, this.openMenu && !this.needsLogin)
+    let status: Status = this.denied ? { state: "blocked" } : await inspect(this.page, this.identity, (library || this.openMenu) && !this.needsLogin)
     if (status.state === "login" || status.state === "challenge") {
       this.openMenu = true
       this.needsLogin = false
@@ -150,11 +150,10 @@ export class Recruiter {
 
   async search(query: string) {
     const verify = async () => {
-      if ((await this.check()).state !== "verified") throw Error("Unverified session")
+      if ((await this.check(true)).state !== "verified") throw Error("Unverified session")
     }
     await verify()
     if (!this.page || typeof query !== "string" || query.length > 250) throw Error("Invalid search")
-    this.openMenu = true
     return searchLibrary(this.page, verify, query)
   }
 

@@ -1,3 +1,4 @@
+import { moduleKey } from "./module-key.js"
 import type { ExistingModule } from "./library.cjs"
 import { SessionStore } from "./session.js"
 import { Recruiter } from "./recruiter.cjs"
@@ -209,7 +210,7 @@ function registerRecruiter() {
           PRIMARY KEY (account, organization)
         )`)
         if (command === "select") {
-          const match = results.find(item => item.source === input.source && item.id === input.id)
+          const match = results.find(item => moduleKey(item) === moduleKey(input))
           if (!match || input.acknowledged !== true) throw Error()
           db.prepare("INSERT OR REPLACE INTO module_selection VALUES (?, ?, ?, ?, ?)")
             .run(account, organization, match.source, match.id, match.name)

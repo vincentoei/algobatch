@@ -1,3 +1,4 @@
+import { moduleKey } from "./module-key.js"
 import type { Page } from "playwright-core"
 
 export type ExistingModule = {
@@ -75,34 +76,44 @@ export async function searchLibrary(page: Page, verify: () => Promise<void>, que
       !selected.some(value => /^(All groups|Semua Grup)$/i.test(value.trim()))) throw Error("Filters changed")
     if (await pagination.isVisible() &&
       await pagination.locator('[aria-current="page"]').innerText({ timeout }) !== String(number)) throw Error("Wrong page")
-    const rows = await results.locator('article:visible,tr:visible,[role="listitem"]:visible').evaluateAll(rows =>
-      rows.filter(row => !row.closest('[data-demo],[data-tutorial],[data-onboarding],[aria-hidden=true]'))
+    const { rows, total } = await results.locator('article:visible,tr:visible,[role="listitem"]:visible').evaluateAll(rows => ({
+      total: rows.length,
+      rows: rows.filter(row => !row.closest('[data-demo],[data-tutorial],[data-onboarding],[aria-hidden=true]'))
         .map(row => {
           const links = Array.from(row.querySelectorAll<HTMLAnchorElement>('a[href*="show="],a[href*="moduleId="]'))
             .filter(link => link.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
-          return { name: links[0]?.innerText.trim(), urls: links.map(link => link.href),
+          const sources = Array.from(row.querySelectorAll<HTMLElement>("div,span,td,[data-source]"))
+            .filter(node => !node.children.length && !node.closest("a,button,[aria-hidden=true]") &&
+              node.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
+            .map(node => node.innerText.trim()).filter(text => /^(Company|Perusahaan|Algobash)$/i.test(text))
+          return { sources, name: links[0]?.innerText.trim(), urls: links.map(link => link.href),
             lines: (row as HTMLElement).innerText.split("\n").map(text => text.trim()).filter(Boolean) }
-        }))
-    if (!rows.length && (number !== 1 || !await results.getByText(/^(No modules found|Tidak ada modul)[.!]?$/i).isVisible())) {
+        }),
+    }))
+    if (!total && (number !== 1 || !await results.getByText(/^(No modules found|Tidak ada modul)[.!]?$/i).isVisible())) {
       throw Error("Unrecognized results")
     }
-    for (const { name, urls, lines } of rows) {
-      const sources = lines.filter(line => /^(Company|Perusahaan|Algobash)$/i.test(line))
+    for (const { name, urls, lines, sources } of rows) {
       const ids = new Set(urls.map(url => moduleId(url, origin)))
       if (!name || ids.size !== 1 || sources.length !== 1) throw Error("Ambiguous module")
       const [id] = ids
       const source = /^Algobash$/i.test(sources[0]) ? "algobash" : "company"
       const metadata = lines.filter(line => line !== name && line !== sources[0] && !/^(Edit|View|Lihat|Ubah)$/i.test(line)).join(" · ")
-      const key = source + ":" + id
+      const key = moduleKey({ source, id })
       if (found.has(key)) throw Error("Repeated page")
       found.set(key, { source, id, name, metadata })
     }
     await verify()
-    const next = pagination.getByRole("button", { name: String(number + 1), exact: true })
-      .or(pagination.getByRole("link", { name: String(number + 1), exact: true }))
-    if (!await next.isVisible()) {
-      if (await pagination.getByRole("button", { name: /^(Next|Berikutnya)$/i, disabled: false }).isVisible()) throw Error("Incomplete pagination")
-      return [...found.values()]
+    const control = (name: string | RegExp) => pagination.getByRole("button", { name, exact: true, disabled: false })
+      .or(pagination.getByRole("link", { name, exact: true, disabled: false }))
+    const numbered = control(String(number + 1))
+    const next = await numbered.isVisible() ? numbered : control(/^(Next|Berikutnya)$/i)
+    if (!await next.isVisible()) return [...found.values()]
+    const href = await next.getAttribute("href", { timeout })
+    if (href) {
+      const target = new URL(href, page.url())
+      if (target.origin !== origin || target.pathname !== "/modules" ||
+        /(?:show|moduleId|create|edit)=/i.test(target.search)) throw Error("Unexpected pagination link")
     }
     await refresh(() => next.click({ timeout }))
   }

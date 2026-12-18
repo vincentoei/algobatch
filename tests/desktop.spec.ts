@@ -979,6 +979,7 @@ if (sessionStorage.mode === "menu") {
   account.parentElement.setAttribute("role", "banner")
   account.insertAdjacentHTML("afterend", '<button aria-label="Account menu" aria-expanded="false">Menu</button>')
   account.nextSibling.onclick = () => { account.hidden = false }
+  document.querySelector("main").onclick = () => { account.hidden = true }
 }
 const visit = Number(sessionStorage.visit || 0)
 sessionStorage.visit = visit + 1
@@ -999,9 +1000,17 @@ function render(n) {
         return '<article><a href="'+route+'m'+id+'">Untitled Module</a><div>'+(i%2?'Algobash':'Perusahaan')+
           '</div><p>SQL · 3 questions · 20 min</p><button onclick="localStorage.write=1">Edit</button></article>'
       }).join('') : '<p>Tidak ada modul</p>'
+    if (found && (sessionStorage.mode === "demo" || sessionStorage.mode === "menu" && n === 2)) {
+      results.querySelectorAll("article").forEach(row => row.setAttribute("data-demo", ""))
+    }
     if (found && sessionStorage.mode === "conflict") results.querySelector("article:last-child a").href += "&moduleId=other"
     document.querySelector('main nav').innerHTML = found ? [1,2,3].map(p =>
       '<button aria-current="'+(p===n?'page':'false')+'" onclick="render('+p+')">'+p+'</button>').join('') : ''
+    if (found && sessionStorage.mode === "menu") {
+      results.querySelector("article:nth-child(2) a").textContent = "Algobash"
+      document.querySelector('main nav').innerHTML = '<span aria-current="page">'+n+'</span>' +
+        (n < 3 ? '<a href="?page='+(n+1)+'" onclick="render('+(n+1)+');return false">Next</a>' : '')
+    }
     results.setAttribute('aria-busy', 'false')
   }, 100)
 }
@@ -1085,10 +1094,16 @@ test("Module Library stops on onboarding or conflicting identities and rechecks 
       await expect(page.getByText(/Could not confirm/)).toBeVisible()
       await expect(page.getByRole("article")).toHaveCount(0)
     }
+    await changeDashboard(desktop, 'sessionStorage.mode = "demo"')
+    await search.click()
+    await expect(page.getByText("No modules found")).toBeVisible()
     await changeDashboard(desktop, 'sessionStorage.mode = "menu"')
     await search.click()
-    await expect(page.getByRole("article")).toHaveCount(12)
+    await expect(page.getByRole("article")).toHaveCount(8)
+    await expect(page.getByText("Algobash · m12", { exact: true })).toBeVisible()
+    await expect(page.getByRole("article").filter({ hasText: "Company · m9" }).getByRole("heading")).toHaveText("Algobash")
     expect(await page.evaluate(() => window.recruiter.select("algobash", "m10", false))).toBeNull()
+    await expect(page.getByRole("article").filter({ hasText: "Company · m9" }).getByRole("heading")).toHaveText("Algobash")
     expect(await page.evaluate(() => window.recruiter.selection())).toBeUndefined()
   })
 })

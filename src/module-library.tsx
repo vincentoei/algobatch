@@ -1,3 +1,4 @@
+import { moduleKey } from "./module-key.js"
 import { useEffect, useState } from "react"
 import type { ExistingModule } from "./library.cjs"
 import type { Language, Selection } from "./preload.cjs"
@@ -55,11 +56,11 @@ export function ModuleLibrary({ language, verified }: { language: Language, veri
     </form>
     <p aria-live="polite" className="mt-3 text-sm">{!verified ? t.connect : results === null ? t.error :
       results?.length === 0 ? t.empty : null}</p>
-    {verified && results?.map(item => <article key={item.source + item.id} className="border-t border-slate-200 py-4 break-words">
+    {verified && results?.map(item => <article key={moduleKey(item)} className="border-t border-slate-200 py-4 break-words">
       <h2 className="font-semibold">{item.name}</h2>
       <p className="text-sm text-teal-800">{t[item.source]} · {item.id}</p>
       <p className="text-sm">{item.metadata}</p>
-      <Confirm selected={item.id === selection?.id && item.source === selection.source} item={item} language={language} onSelect={async acknowledged => {
+      <Confirm selected={!!selection && moduleKey(item) === moduleKey(selection)} item={item} language={language} onSelect={async acknowledged => {
         const saved = await window.recruiter.select(item.source, item.id, acknowledged)
         setFailed(!saved)
         if (saved) setSelection(saved)
