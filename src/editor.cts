@@ -1,5 +1,5 @@
 import { letters } from "./workbook-validation.js"
-import type { Page } from "playwright-core"
+import type { Locator, Page } from "playwright-core"
 import type { CreationResult } from "./preload.cjs"
 import type { singleCreation } from "./preview.js"
 
@@ -55,7 +55,23 @@ export async function createModule(page: Page, creation: Creation, existing: Set
     async function checkIdentity(picker = false) {
       evidence = "moduleId"
       await verify(picker)
-      if (editorId(page.url()) !== id) throw Error()
+      const current = page.url()
+      if (editorId(current) !== id) throw Error()
+      return current
+    }
+    async function saveOnce(scope: Locator, stage: "picker" | "saving", captured: string) {
+      const button = scope.getByRole("button", { name: save })
+      await button.click({ trial: true })
+      const current = await checkIdentity(stage === "picker")
+      checkpoint(stage, captured)
+      // Playwright can wait or resolve a new target after an identity check.
+      // Keep the final URL guard and dispatch in the same browser task.
+      await button.evaluate((element, expectedUrl) => {
+        if (location.href !== expectedUrl || !(element instanceof HTMLElement) ||
+          !element.isConnected || !element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ||
+          element.closest(":disabled,[aria-disabled=true],[inert],[hidden],[aria-hidden=true]")) throw Error()
+        element.click()
+      }, current)
     }
     await form.waitFor()
     await checkIdentity()
@@ -71,10 +87,8 @@ export async function createModule(page: Page, creation: Creation, existing: Set
     await form.getByRole("button", { name: positions }).click()
     const dialog = page.getByRole("dialog", { name: positions })
     for (const job of jobs) await dialog.getByRole("checkbox", { name: job, exact: true }).check()
-    await checkIdentity(true)
+    await saveOnce(dialog, "picker", url)
     evidence = "Positions"
-    checkpoint("picker", url)
-    await dialog.getByRole("button", { name: save }).click()
     await dialog.waitFor({ state: "hidden" })
     await checkIdentity()
     evidence = "Question"
@@ -145,8 +159,8 @@ export async function createModule(page: Page, creation: Creation, existing: Set
     if (mismatch) return mismatch
     evidence = "confirmation"
     if (await confirmation.count()) throw Error()
-    checkpoint("saving", url)
-    await form.getByRole("button", { name: save }).click()
+    await saveOnce(form, "saving", url)
+    evidence = "confirmation"
     await confirmation.waitFor()
     evidence = "moduleId"
     await page.goto(url, { waitUntil: "domcontentloaded" })

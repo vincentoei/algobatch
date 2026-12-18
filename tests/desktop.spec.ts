@@ -1316,7 +1316,8 @@ if (sessionStorage.mode === "preview") {
     location.href = "/modules/edit/weighted?moduleId=new-" + sessionStorage.creates
   }
   if (location.pathname === "/modules/edit/weighted") {
-    const saved = JSON.parse(sessionStorage.saved || "{}")
+    const moduleId = () => new URL(location.href).searchParams.get("moduleId")
+    const saved = JSON.parse(sessionStorage["saved:" + moduleId()] || "{}")
     const fault = sessionStorage.fault
     if (saved.Name && fault === "answer") saved.answer = 0
     if (saved.Name && fault === "minutes") saved.Minutes = "15"
@@ -1348,18 +1349,30 @@ if (sessionStorage.mode === "preview") {
     if (saved.Name && fault === "extra") form.querySelector("nav").insertAdjacentHTML("beforeend", "<button>2</button>")
     if (fault === "drift") jobs.querySelector("input").onchange = () =>
       history.replaceState({}, "", "?moduleId=m1")
+    if (fault === "waiting picker" || fault === "waiting module") {
+      const picker = fault === "waiting picker"
+      const trigger = picker ? jobs.querySelector("input") : radios[1]
+      const button = picker ? jobs.querySelector("button") : document.getElementById("save")
+      trigger.onchange = () => {
+        button.disabled = true
+        setTimeout(() => {
+          history.replaceState({}, "", "?moduleId=m1")
+          button.disabled = false
+        }, 800)
+      }
+    }
     if (saved.Name && fault === "multiple") {
       radios[0].name = "unexpected"
       radios[0].checked = true
     }
     if (fault === "orphan") form.querySelector("[aria-label=Name]").remove()
     jobs.querySelector("button").onclick = () => {
-      sessionStorage.pickerSaved = "yes"
+      sessionStorage.pickerSaved = moduleId()
       if (jobs.querySelector("input").checked) form.querySelector("output").value = "BA"
       jobs.close()
     }
     document.getElementById("save").onclick = () => {
-      sessionStorage.saved = JSON.stringify({
+      sessionStorage["saved:" + moduleId()] = JSON.stringify({
         ...Object.fromEntries(fields.map(field => [field.ariaLabel, field.value])),
         prompt: body.innerText, answer: radios.findIndex(radio => radio.checked),
       })
@@ -1376,7 +1389,7 @@ test("Single Module verifies the persisted editor and links to its identity", as
     await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href",
       "https://team2.algobash.com/modules/edit/weighted?moduleId=new-1", { timeout: 12000 })
     await changeDashboard(desktop, `{
-      const saved = JSON.parse(sessionStorage.saved)
+      const saved = JSON.parse(sessionStorage["saved:new-1"])
       if (sessionStorage.creates !== "1" || saved.Name !== "Logic 12" || saved.Positions !== "BA" ||
           saved.prompt !== "Choose λ\\n  x" || saved.answer !== 1 || saved.C !== "Three" ||
           saved.Minutes !== "20" || saved.Scoring !== "Single") throw Error("Incorrect persisted module")
@@ -1390,6 +1403,8 @@ test("Single Module verifies the persisted editor and links to its identity", as
 })
 
 for (const [fault, message] of [
+  ["waiting picker", "Could not verify. Check the module in Algobash. · moduleId"],
+  ["waiting module", "Could not verify. Check the module in Algobash. · moduleId"],
   ["swapped", "Could not verify. Check the module in Algobash. · Answer"],
   ["extra", "Questions · 1 → 2"],
   ["drift", "Could not verify. Check the module in Algobash. · moduleId"],
@@ -1405,6 +1420,13 @@ for (const [fault, message] of [
     await singleModule(info, async (page, desktop) => {
       await changeDashboard(desktop, 'sessionStorage.fault = "' + fault + '"')
       await page.getByRole("button", { name: id ? "Buat dan verifikasi modul" : "Create and verify module" }).click()
+      if (fault.startsWith("waiting ")) {
+        await expect(page.getByRole("alert")).toBeVisible({ timeout: 12000 })
+        await changeDashboard(desktop, `{
+          if (sessionStorage.pickerSaved === "m1" || sessionStorage["saved:m1"]) throw Error("Wrote to Existing Module m1")
+          if (sessionStorage["saved:new-1"] || sessionStorage.creates !== "1") throw Error("Unexpected Module write")
+        }`)
+      }
       await expect(page.getByRole("alert")).toContainText(message, { timeout: 12000 })
       await expect(page.getByRole("alert").getByRole("link")).toHaveAttribute("href", /moduleId=new-1$/)
       await expect(page.getByRole("link", { name: /Verified module|Modul terverifikasi/ })).toHaveCount(0)
@@ -1415,7 +1437,7 @@ for (const [fault, message] of [
       }
       if (fault === "drift") await changeDashboard(desktop, 'if (sessionStorage.pickerSaved) throw Error("Wrong record")')
       if (fault === "hidden" || fault === "orphan") {
-        await changeDashboard(desktop, 'if (sessionStorage.saved) throw Error("Unexpected save")')
+        await changeDashboard(desktop, 'if (sessionStorage["saved:new-1"]) throw Error("Unexpected save")')
       }
     }, id)
     if (fault === "orphan" || fault === "silent") {
@@ -1423,7 +1445,7 @@ for (const [fault, message] of [
         await page.getByRole("button", { name: "Create and verify module" }).click()
         await expect(page.getByRole("alert")).toContainText("Creation already attempted")
         await expect(page.getByRole("link", { name: /Creation already/ })).toHaveAttribute("href", /moduleId=new-1$/)
-        await changeDashboard(desktop, 'if (sessionStorage.creates || sessionStorage.saved) throw Error("Repeated write")')
+        await changeDashboard(desktop, 'if (sessionStorage.creates || sessionStorage["saved:new-1"]) throw Error("Repeated write")')
       })
     }
   })
