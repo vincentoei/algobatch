@@ -1,3 +1,4 @@
+import { readControls } from "./workspace.cjs"
 import { searchLibrary } from "./library.cjs"
 import type { SessionStore } from "./session.js"
 import { chromium, type Browser, type Page } from "playwright-core"
@@ -171,6 +172,15 @@ export class Recruiter {
       }
       if ((await this.check()).state !== "verified") throw Error("Unverified workspace")
     }
+  }
+
+  async workspace() {
+    const page = this.page
+    if (!page || !this.identity) throw Error("Offline")
+    const library = await this.search("")
+    const controls = await readControls(page)
+    if ((await this.check()).state !== "verified") throw Error("Unverified workspace")
+    return { identity: this.identity, library, ...controls }
   }
 
   async signOut() {

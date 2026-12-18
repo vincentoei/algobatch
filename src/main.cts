@@ -191,6 +191,7 @@ function registerRecruiter() {
       throw new Error("Invalid recruiter request")
     }
     pending = pending.then(async () => {
+      if (command === "workspace") return recruiter.workspace()
       if (command === "search") {
         results = []
         results = await recruiter.search(input)
@@ -220,7 +221,7 @@ function registerRecruiter() {
       })
     }).catch(() => {
       results = []
-      return ["search", "selection", "select"].includes(command) ? null : { state: "failed" }
+      return ["workspace", "search", "selection", "select"].includes(command) ? null : { state: "failed" }
     })
     return pending
   })

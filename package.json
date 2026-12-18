@@ -12,7 +12,7 @@
     "start": "npm run build && electron .",
     "package": "npm run build && electron-builder --publish never",
     "test": "npm run test:workbook && npm run package -- --dir && playwright test",
-    "test:workbook": "vitest run tests/workbook.test.ts tests/session.test.ts"
+    "test:workbook": "vitest run tests/workbook.test.ts tests/session.test.ts tests/preview.test.ts"
   },
   "build": {
     "appId": "com.algobatch.desktop",

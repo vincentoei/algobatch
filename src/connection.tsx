@@ -27,10 +27,11 @@ const copy = {
   },
 }
 
-export function Connection({ language, library }: { language: Language, library: boolean }) {
+export function Connection({ language, library, onVerified }: { onVerified: (verified: boolean) => void, language: Language, library: boolean }) {
   const t = copy[language]
   const [status, setStatus] = useState<Status>({ state: "offline" })
   const [busy, setBusy] = useState(false)
+  useEffect(() => onVerified(status.state === "verified" && !busy), [status.state, busy, onVerified])
   useEffect(() => {
     if (busy) return
     let active = true

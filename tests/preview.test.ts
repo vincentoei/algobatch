@@ -1,0 +1,119 @@
+import { expect, test } from "vitest"
+import ExcelJS from "exceljs"
+import { WorkbookDraft } from "../src/workbook"
+import { previewPlan, approvePlan, type Workspace } from "../src/preview"
+
+async function workbook() {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Modules")!.getRow(4).values =
+    ["BA", "Logic", "New", "Multiple Choice", "", "", "", 20, "English", "Easy", "Logic", "BA | QA", "No", "Yes"]
+  book.getWorksheet("Multiple Choice")!.getRow(4).values = [" ba ", "Test?", "Single", "Yes", "No", "", "", "", "", "", "", "A"]
+  return new WorkbookDraft(book)
+}
+
+function workspace(): Workspace {
+  return {
+    identity: { account: "ada@example.test", organization: "Example" }, library: [],
+    limits: { Minutes: 30, Questions: 5, Options: 4, Modules: 2 },
+    choices: { Category: ["Logic"], Positions: ["BA", "QA"], Difficulty: ["Easy"], Language: ["English"],
+      "Randomize Questions": ["Yes", "No"], "Randomize Options": ["Yes", "No"], Scoring: ["Single"] },
+    operations: ["Multiple Choice", "Reuse", "Assessment"],
+  }
+}
+
+test("creation depends on the current organization's limits, options and permissions", async () => {
+  const draft = await workbook()
+  const live = workspace()
+  expect(previewPlan(draft, live).ready).toBe(true)
+  live.limits.Minutes = 19
+  live.limits.Options = 1
+  live.choices.Category = []
+  live.choices.Positions = ["QA"]
+  live.operations = []
+  const plan = previewPlan(draft, live)
+  expect(plan.ready).toBe(false)
+  expect(plan.modules[0].issues).toEqual(expect.arrayContaining(["Minutes", "Options", "Category", "Positions", "Multiple Choice"]))
+})
+
+test("collisions reserve versions, require confirmation and recheck the remaining assessment", async () => {
+  const draft = await workbook()
+  const live = workspace()
+  live.library = ["logic", "Logic v2"].map((name, i) => ({ name, id: String(i), source: "company", metadata: "SQL" }))
+  const collision = previewPlan(draft, live)
+  expect(collision.ready).toBe(false)
+  expect(collision.modules[0].revision).toBe("Logic v3")
+  expect(collision.modules[0].matches[0].recommended).toBe(false)
+  expect(previewPlan(draft, live, { 4: { action: "revision", name: "Logic v3" } }).ready).toBe(true)
+  draft.edit("Assessment", "A4", "Exam")
+  draft.edit("Assessment", "C4", "Yes")
+  draft.edit("Assessment", "D4", "No")
+  live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
+  const reuse = { action: "reuse", key: "company:0", acknowledged: true } as const
+  expect(previewPlan(draft, live, { 4: reuse }).ready).toBe(false)
+  const plan = previewPlan(draft, live, { 4: { ...reuse, exclude: true } })
+  expect(plan.ready).toBe(true)
+  expect(plan.modules[0]).toMatchObject({ questions: [], selected: { id: "0" }, excluded: 1 })
+  expect(previewPlan(draft, live, { 4: { action: "remove", exclude: true } }).issues).toContain("Modules")
+  expect(draft.sheets[2].rows).toHaveLength(1)
+})
+
+test("approval freezes the reviewed input and refuses later edits or changed workspace evidence", async () => {
+  const draft = await workbook()
+  const live = workspace()
+  const reviewed = previewPlan(draft, live)
+  const approved = await approvePlan(reviewed, previewPlan(draft, live))
+  expect(approved?.fingerprint).toMatch(/^[a-f0-9]{64}$/)
+  live.limits.Questions = 10
+  expect(await approvePlan(reviewed, previewPlan(draft, live))).toBeUndefined()
+  draft.edit("Multiple Choice", "L4", "B")
+  expect(await approvePlan(reviewed, previewPlan(draft, workspace()))).toBeUndefined()
+  expect(JSON.parse(approved!.snapshot).modules[0].questions[0].Answer).toBe("A")
+})
+
+test("only complete matching content earns a recommendation and changed keys require acknowledgment", async () => {
+  const draft = await workbook()
+  const live = workspace()
+  const question = { Question: "Test?", Scoring: "Single", A: "Yes", B: "No", C: "", D: "", E: "", F: "", G: "", H: "",
+    Answer: "A", "Score A": "", "Score B": "", "Score C": "", "Score D": "", "Score E": "", "Score F": "", "Score G": "", "Score H": "" }
+  live.library.push({ source: "company", id: "42", name: "Logic", metadata: "1 question",
+    content: { type: "Multiple Choice", questions: [question] } })
+  expect(previewPlan(draft, live).modules[0].matches[0].recommended).toBe(true)
+  question.Answer = "B"
+  expect(previewPlan(draft, live).modules[0].matches[0].recommended).toBe(false)
+  question.Answer = "A"
+  question["Score A"] = "0"
+  expect(previewPlan(draft, live).modules[0].matches[0].recommended).toBe(false)
+})
+
+test("assisted review specifies evidence and blocks unknown capacity and unresolved settings", async () => {
+  const draft = await workbook()
+  draft.edit("Assessment", "A4", "Exam")
+  draft.edit("Assessment", "B4", "2027-01-01")
+  const live = workspace()
+  delete live.limits.Modules
+  const plan = previewPlan(draft, live)
+  expect(plan.issues).toEqual(expect.arrayContaining(["Deadline", "Webcam", "Screen", "Modules"]))
+  expect(plan.manual).toEqual(["review"])
+  expect(await approvePlan(plan, plan)).toBeUndefined()
+})
+
+test("unsupported Essay responses and randomization cannot bypass approval", async () => {
+  const draft = await workbook()
+  draft.edit("Modules", "D4", "Essay")
+  for (const letter of ["A", "B", "C", "D", "E", "L"]) draft.edit("Multiple Choice", letter + "4", "")
+  draft.edit("Essay", "A4", "BA")
+  draft.edit("Essay", "B4", "Explain")
+  draft.edit("Essay", "C4", "Whiteboard")
+  const live = workspace()
+  live.operations.push("Essay")
+  live.choices.Format = ["Paragraph"]
+  live.choices["AI Scoring"] = ["None"]
+  expect(previewPlan(draft, live).modules[0].issues).toContain("Format")
+  draft.edit("Essay", "C4", "Paragraph")
+  draft.edit("Modules", "M4", "")
+  draft.edit("Modules", "N4", "")
+  expect(previewPlan(draft, live).ready).toBe(true)
+  draft.edit("Essay", "D4", "Hints")
+  expect(previewPlan(draft, live).ready).toBe(false)
+})
