@@ -170,6 +170,15 @@ export class Recruiter {
     return status
   }
 
+  private async returnToDashboard(page: Page) {
+    // Session polling resumes as soon as the IPC command finishes. Wait for
+    // the workspace heading before letting it invalidate the creation result.
+    this.openMenu = true
+    await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 15000 })
+    await page.locator('[aria-label="Organization"],[aria-label="Organisasi"],[itemprop="organization"],img[alt="Logo"] + div h1')
+      .first().waitFor({ timeout: 8000 })
+  }
+
   async search(query: string) {
     const { page, identity } = this
     if (!page || !identity || typeof query !== "string" || query.length > 250 ||
@@ -185,10 +194,7 @@ export class Recruiter {
       return await searchLibrary(page, verify, query)
     } finally {
       if (new URL(page.url()).pathname === "/modules" && !this.needsLogin && !this.denied) {
-        await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 15000 })
-        await page.locator('[aria-label="Organization"],[aria-label="Organisasi"],[itemprop="organization"],img[alt="Logo"] + div h1')
-          .first().waitFor({ timeout: 8000 })
-        this.openMenu = true
+        await this.returnToDashboard(page)
       }
       if ((await this.check()).state !== "verified") throw Error("Unverified workspace")
     }
@@ -225,10 +231,7 @@ export class Recruiter {
       } finally {
         this.reviewUrl = undefined
         page.setDefaultTimeout(30000)
-        await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 15000 })
-        await page.locator('[aria-label="Organization"],[aria-label="Organisasi"],[itemprop="organization"],img[alt="Logo"] + div h1')
-          .first().waitFor({ timeout: 8000 })
-        this.openMenu = true
+        await this.returnToDashboard(page)
         if ((await this.check()).state !== "verified") throw Error("Unverified workspace")
       }
     }
@@ -290,8 +293,7 @@ export class Recruiter {
       this.editing = false
       page.setDefaultTimeout(30000)
       if (!this.denied && !this.needsLogin) {
-        await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 10000 }).catch(() => {})
-        this.openMenu = true
+        await this.returnToDashboard(page).catch(() => {})
       }
     }
   }

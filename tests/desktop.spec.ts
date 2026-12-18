@@ -741,6 +741,11 @@ async function dashboardFixture(desktop: ElectronApplication) {
                     .map(([key,value]) => '<select aria-label="'+key+'"><option>'+value+'</option></select>').join("") +
                   '<button>Asesmen Baru</button><button>Gunakan modul</button>' +
                   '<select aria-label="Webcam"><option>Yes</option></select><select aria-label="Screen"><option>No</option></select>')
+                if (location.pathname === "/" && sessionStorage.fault === "orphan" && sessionStorage.creates) {
+                  const heading = document.querySelector("[aria-label=Organization]")
+                  heading.hidden = true
+                  setTimeout(() => { heading.hidden = false }, 1800)
+                }
                 if (sessionStorage.mode === "switch") document.querySelector("[aria-label=Organization]").textContent = "Other"
               }
               </script>${url.pathname === "/modules" ? library : editor}</body></html>`,
@@ -1328,7 +1333,7 @@ for (const outcome of ["wrong link", "verified", "wrong key"]) {
 }
 
 async function singleModule(info: import("@playwright/test").TestInfo,
-  run: (page: Page, desktop: ElectronApplication) => Promise<void>, id = false) {
+  run: (page: Page, desktop: ElectronApplication) => Promise<void>, id = false, recovery = false) {
   const book = new ExcelJS.Workbook()
   await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
   book.getWorksheet("Modules")!.getRow(4).values =
@@ -1350,6 +1355,7 @@ async function singleModule(info: import("@playwright/test").TestInfo,
     await click(id ? "Lanjutkan" : "Continue")
     await changeDashboard(desktop, 'sessionStorage.fault = "menu"')
     await click(id ? "Periksa organisasi" : "Check organization")
+    if (recovery) return run(page, desktop)
     await click(id ? "Setujui rencana otomatisasi" : "Approve automation plan")
     await expect(page.getByText(/Approved locally|Disetujui secara lokal/)).toBeVisible()
     await run(page, desktop)
@@ -1556,11 +1562,11 @@ for (const [fault, message] of [
           if (sessionStorage["saved:new-1"] || sessionStorage.creates !== "1") throw Error("Unexpected Module write")
         }`)
       }
-      await expect(page.getByRole("alert")).toContainText(message, { timeout: 12000 })
+      await expect(page.getByRole("alert")).toContainText(message, { timeout: 20000 })
       await expect(page.getByRole("alert").getByRole("link")).toHaveAttribute("href", /moduleId=new-1$/)
       await expect(page.getByRole("link", { name: /Verified module|Modul terverifikasi/ })).toHaveCount(0)
-      if (fault === "silent") {
-        await changeDashboard(desktop, 'sessionStorage.persisted = "yes"')
+      if (restart) {
+        if (fault === "silent") await changeDashboard(desktop, 'sessionStorage.persisted = "yes"')
         await page.getByRole("button", { name: "Check organization" }).click()
         await expect(page.getByRole("link", { name: /Creation already/ })).toHaveAttribute("href", /moduleId=new-1$/)
       }
@@ -1571,11 +1577,12 @@ for (const [fault, message] of [
     }, id)
     if (restart) {
       await singleModule(info, async (page, desktop) => {
-        await page.getByRole("button", { name: "Create and verify module" }).click()
-        await expect(page.getByRole("alert")).toContainText("Creation already attempted")
+        await expect(page.getByRole("alert")).toContainText("Creation already attempted", { timeout: 12000 })
+        await expect(page.getByRole("button", { name: "Create and verify module" })).toHaveCount(0)
+        await expect(page.getByRole("button", { name: "Approve automation plan" })).toBeDisabled()
         await expect(page.getByRole("link", { name: /Creation already/ })).toHaveAttribute("href", /moduleId=new-1$/)
         await changeDashboard(desktop, 'if (sessionStorage.creates || sessionStorage["saved:new-1"]) throw Error("Repeated write")')
-      })
+      }, false, true)
     }
   })
 }

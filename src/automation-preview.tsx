@@ -92,14 +92,16 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
       if (!fresh) throw Error()
       setLive(fresh)
       const next = previewPlan(draft, fresh, choices)
-      if (next.modules.length === 1 && next.modules[0].issues.includes("collision")) {
-        setResult(await window.recruiter.attempt(next.modules[0].name) ?? undefined)
-      }
+      // An allocated but unsaved Module can still have its default title.
+      const target = singleCreation(next)?.settings.Name ??
+        (next.modules.length === 1 && next.modules[0].issues.includes("collision") ? next.modules[0].name : undefined)
+      const previous = target && await window.recruiter.attempt(target)
+      if (previous) setResult(previous)
       if (plan) {
         if (!samePlan(plan, next)) {
           setChoices({})
           setNotice("changed")
-        } else if (approve) setApproval(await approvePlan(plan, next))
+        } else if (approve && !previous) setApproval(await approvePlan(plan, next))
       }
     } catch {
       setLive(undefined)
@@ -180,7 +182,7 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
       {plan.warnings.map((warning, i) => <p key={i}>{warning.sheet} · {warning.row} · {fixes[warning.fix][language]}</p>)}
       {!!plan.issues.length && status(plan.issues)}
       {!plan.ready && <p>{t.help}</p>}
-      <Button disabled={!plan.ready || busy || !!approval} onClick={() => check(true)}>{t.approve}</Button>
+      <Button disabled={!plan.ready || busy || !!approval || result?.state === "pending"} onClick={() => check(true)}>{t.approve}</Button>
       {approval && <p role="status" className="break-all text-teal-800">{t.approved} · {approval.fingerprint}</p>}
       {approval && singleCreation(plan) && !result && <Button disabled={busy} onClick={async () => {
         setBusy(true)
