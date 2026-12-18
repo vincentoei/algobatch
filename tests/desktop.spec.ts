@@ -1179,7 +1179,10 @@ async function connectPreview(page: Page, desktop: ElectronApplication) {
 test("Automation Preview rechecks before approval, invalidates drift and never writes to Algobash", async ({}, info) => {
   const book = new ExcelJS.Workbook()
   await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
-  book.getWorksheet("Modules")!.getRow(4).values = ["M", "Untitled Module", "Company"]
+  const modules = book.getWorksheet("Modules")!
+  modules.getRow(4).values = ["M", "Untitled Module", "Company"]
+  modules.getCell("M4").value = "No"
+  modules.getCell("N4").value = "Yes"
   book.getWorksheet("Assessment")!.getRow(4).values = ["Exam", "", "Yes", "No"]
   const path = info.outputPath("plan.xlsx")
   await book.xlsx.writeFile(path)
@@ -1193,14 +1196,16 @@ test("Automation Preview rechecks before approval, invalidates drift and never w
     const approve = page.getByRole("button", { name: "Approve automation plan" })
     await expect(approve).toBeDisabled()
     await expect(page.getByText(/Assisted.*review/i)).toBeVisible()
-    await page.getByLabel("Existing module").selectOption("company:m3")
+    await page.getByLabel("Existing module").selectOption("company:m1")
     await page.getByLabel(/content could not be verified/).check()
+    await expect(page.locator("article dl")).toContainText("Randomize Questions · No")
+    await expect(page.locator("article dl")).toContainText("Randomize Options · Yes")
     await expect(approve).toBeEnabled()
     await changeDashboard(desktop, 'sessionStorage.capacity = "2"')
     await approve.click()
     await expect(page.getByText(/Workspace changed/)).toBeVisible()
     await expect(approve).toBeDisabled()
-    await page.getByLabel("Existing module").selectOption("company:m3")
+    await page.getByLabel("Existing module").selectOption("company:m1")
     await page.getByLabel(/content could not be verified/).check()
     await approve.click()
     await expect(page.getByText(/Approved locally.*[a-f0-9]{64}/)).toBeVisible()
@@ -1246,6 +1251,11 @@ test("Bahasa Indonesia preview offers verified reuse, revision and confirmed rem
     await page.getByLabel(/pengecualian soal/).check()
     await expect(approve).toBeDisabled()
     await expect(page.getByRole("option", { name: /Disarankan/ })).toHaveCount(1)
+    await page.getByLabel("Modul yang tersedia").selectOption("company:m3")
+    await page.getByLabel(/kesamaan isi/).check()
+    await page.getByLabel(/pengecualian soal/).check()
+    await expect(page.getByText(/Tidak didukung.*Acak soal.*Acak pilihan/)).toBeVisible()
+    await expect(approve).toBeDisabled()
     await page.getByLabel("Modul yang tersedia").selectOption("company:m1")
     await expect(approve).toBeDisabled()
     await page.getByLabel(/pengecualian soal/).check()

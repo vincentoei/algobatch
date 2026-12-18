@@ -40,7 +40,7 @@ test("creation depends on the current organization's limits, options and permiss
 test("collisions reserve versions, require confirmation and recheck the remaining assessment", async () => {
   const draft = await workbook()
   const live = workspace()
-  live.library = ["logic", "Logic v2"].map((name, i) => ({ name, id: String(i), source: "company", metadata: "SQL" }))
+  live.library = ["logic", "Logic v2"].map((name, i) => ({ name, id: String(i), source: "company", type: "Multiple Choice", metadata: "Multiple Choice" }))
   const collision = previewPlan(draft, live)
   expect(collision.ready).toBe(false)
   expect(collision.modules[0].revision).toBe("Logic v3")
@@ -141,7 +141,7 @@ test("mixed approval binds the exact source, identity and imported content exclu
   expect(mixed.modules.map(item => item.action)).toEqual(["create", "reuse"])
   const company = live.library.shift()!
   expect(previewPlan(draft, live, choices).ready).toBe(false)
-  live.library.push(company, { name: "Logic", id: "1", source: "company", metadata: "10 min" })
+  live.library.push(company, { name: "Logic", id: "1", source: "company", type: "Multiple Choice", metadata: "10 min" })
   const reuse = { 4: { action: "reuse", key: "company:1", acknowledged: true, exclude: true },
     ...choices } as const
   const reviewed = previewPlan(draft, live, reuse)
@@ -174,4 +174,33 @@ test("a removed collision releases its suggested revision", async () => {
   live.library = ["Logic", "Logic v2"].map((name, i) => ({ name, id: String(i), source: "company", metadata: "" }))
   const plan = previewPlan(draft, live, { 4: { action: "remove", exclude: true } })
   expect(plan.modules[1].revision).toBe("Logic v3")
+})
+
+test("reuse blocks unsupported randomization and freezes only verified assessment overrides", async () => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Assessment")!.getRow(4).values = ["Exam", "", "Yes", "No"]
+  book.getWorksheet("Modules")!.getRow(4).values =
+    ["M", "Logic", "Company", "Multiple Choice", "", "", "", 20, "", "", "", "", "Yes", "No"]
+  const draft = new WorkbookDraft(book)
+  const live = workspace()
+  live.library.push({ source: "company", id: "1", name: "Logic", metadata: "Multiple Choice", type: "Multiple Choice" })
+  live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
+  live.choices["Randomize Questions"] = ["No"]
+  const check = () => previewPlan(draft, live, { 4: { action: "reuse", key: "company:1", acknowledged: true } })
+  const blocked = check()
+  expect(blocked.ready).toBe(false)
+  expect(blocked.modules[0].issues).toContain("Randomize Questions")
+  expect(await approvePlan(blocked, check())).toBeUndefined()
+  live.choices["Randomize Questions"].push("Yes")
+  const supported = check()
+  expect(supported.ready).toBe(true)
+  const approval = await approvePlan(supported, check())
+  expect(JSON.parse(approval!.snapshot).modules[0].settings).toEqual({ "Randomize Questions": "Yes", "Randomize Options": "No" })
+  delete live.choices["Randomize Options"]
+  expect(check().modules[0].issues).toContain("Randomize Options")
+  expect(await approvePlan(supported, check())).toBeUndefined()
+  live.choices["Randomize Options"] = ["No"]
+  live.library[0].type = "SQL"
+  expect(check().ready).toBe(false)
 })

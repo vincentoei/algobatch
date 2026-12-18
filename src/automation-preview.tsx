@@ -127,7 +127,7 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
           <h3 className="font-semibold">{index + 1}. {t[item.action]} · {item.settings?.Name ?? item.name}</h3>
           {status(item.issues)}
           {item.settings && <Settings language={language} fields={item.settings} />}
-          {item.settings?.Type.trim() === "Essay" && item.questions.map((question, i) =>
+          {item.settings?.Type?.trim() === "Essay" && item.questions.map((question, i) =>
             <Settings key={i} language={language} fields={{ Format: question.Format, "AI Scoring": question["AI Scoring"] }} />)}
           {!!item.matches.length && <label className="block">{t.existing}
             <select className="ml-2 max-w-full rounded border p-2" value={choice?.key ?? ""}

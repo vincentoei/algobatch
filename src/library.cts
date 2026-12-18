@@ -6,6 +6,7 @@ export type ExistingModule = {
   id: string
   name: string
   metadata: string
+  type?: string
   content?: { type: string, questions: Record<string, string>[] }
 }
 
@@ -54,7 +55,7 @@ async function readPage(page: Page, verify: () => Promise<void>, target: URL, so
     const header = link.parentElement!
     const card = header.parentElement!
     const name = (title as HTMLElement).innerText.trim()
-    const type = header.querySelector("div[title]")?.getAttribute("title")
+    const type = header.querySelector("div[title]")?.getAttribute("title")?.trim()
     const urls = Array.from(card.querySelectorAll<HTMLAnchorElement>('a[href*="show="],a[href*="moduleId="]'))
       .filter(node => node.checkVisibility({ visibilityProperty: true, opacityProperty: true })).map(node => node.href)
     // A partial or redacted preview cannot establish content equality.
@@ -76,15 +77,15 @@ async function readPage(page: Page, verify: () => Promise<void>, target: URL, so
     }
     const lines = summary.split("\n").map(text => text.trim())
       .filter(text => text && text !== name && !/^(Detail|Preview|Edit|Ubah)$/i.test(text))
-    return [{ name, urls, content, metadata: [type, ...lines].filter(Boolean).join(" · ") }]
+    return [{ name, urls, type, content, metadata: [type, ...lines].filter(Boolean).join(" · ") }]
   }))
   const isEmpty = await empty.isVisible()
   if (isEmpty === Boolean(await titles.count())) throw Error("Ambiguous results")
-  return cards.map(({ name, urls, content, metadata }) => {
+  return cards.map(({ name, urls, type, content, metadata }) => {
     const ids = new Set(urls.map(url => moduleId(url, target.origin)))
     if (!name || ids.size !== 1) throw Error("Ambiguous module")
     const [id] = ids
-    return { source, id, name, metadata, content }
+    return { source, id, name, type, metadata, content }
   })
 }
 

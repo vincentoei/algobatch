@@ -24,6 +24,8 @@ function uniqueChoice(live: Workspace, key: string, value: string) {
   return !!value.trim() && live.choices[key]?.filter(label => label === value.trim()).length === 1
 }
 
+const randomization = ["Randomize Questions", "Randomize Options"]
+
 function creationIssues(live: Workspace, settings: Fields, questions: Fields[]) {
   const issues = new Set<string>()
   function check(field: string, value: string) {
@@ -38,7 +40,7 @@ function creationIssues(live: Workspace, settings: Fields, questions: Fields[]) 
   if (positions.length > 1 && !live.multiplePositions) issues.add("Positions")
   for (const position of positions) check("Positions", position)
   if (type === "Multiple Choice") {
-    for (const key of ["Randomize Questions", "Randomize Options"]) check(key, settings[key])
+    for (const key of randomization) check(key, settings[key])
     for (const question of questions) {
       check("Scoring", question.Scoring)
       const count = [..."ABCDEFGH"].filter(letter => question[letter].trim()).length
@@ -46,7 +48,7 @@ function creationIssues(live: Workspace, settings: Fields, questions: Fields[]) 
     }
   } else {
     if (questions.length !== 1 || !questions[0]?.Question.trim()) issues.add("Question")
-    for (const key of ["Randomize Questions", "Randomize Options"]) {
+    for (const key of randomization) {
       if (settings[key].trim()) issues.add(key)
     }
     for (const question of questions) {
@@ -101,7 +103,7 @@ export function previewPlan(draft: WorkbookDraft, live: Workspace, decisions: De
     const revision = collision ? availableRevision(name, taken) : undefined
     const decision = decisions[number]
     const action = decision?.action ?? (isNew ? "create" : "reuse")
-    const settings: Fields = { ...fields, Name: name }
+    const settings: Fields = action === "reuse" ? {} : { ...fields, Name: name }
     const issues: string[] = []
     const selected = action === "reuse" ? matches.find(item => moduleKey(item) === decision?.key) : undefined
     const exclude = action === "reuse" || action === "remove"
@@ -111,6 +113,17 @@ export function previewPlan(draft: WorkbookDraft, live: Workspace, decisions: De
       if (!live.operations.includes("Reuse")) issues.push("reuse")
       if (!selected) issues.push("identity")
       else if (!selected.recommended && !decision?.acknowledged) issues.push("acknowledge")
+      // Reuse can change Assessment settings only. Verify the selected card's
+      // type independently of the workbook, including after a name collision.
+      const compatible = selected?.type === "Multiple Choice" || selected?.type === "Pilihan Ganda"
+      if (assessment && selected) {
+        for (const key of randomization) {
+          const value = fields[key].trim()
+          if (!compatible && !value) continue
+          if (!compatible || !uniqueChoice(live, key, value)) issues.push(key)
+          else settings[key] = value
+        }
+      }
     } else if (action !== "remove") {
       if (action === "revision" && revision && revision === decision?.name) settings.Name = revision
       else if (collision || action === "revision") issues.push("collision")
@@ -118,7 +131,7 @@ export function previewPlan(draft: WorkbookDraft, live: Workspace, decisions: De
     }
     return { number, name, ref, action, matches, revision, selected, issues,
       exclusion: exclude ? { fields, questions } : undefined,
-      settings: exclude ? undefined : settings, questions: exclude ? [] : questions,
+      settings: action === "remove" ? undefined : settings, questions: exclude ? [] : questions,
       excluded: exclude && decision?.exclude ? questions.length : 0, imported: questions.length }
   })
   const issues: string[] = []
@@ -130,7 +143,7 @@ export function previewPlan(draft: WorkbookDraft, live: Workspace, decisions: De
       if (!uniqueChoice(live, key, assessment[key])) issues.push(key)
     }
     if (assessment.Deadline.trim()) issues.push("Deadline")
-  } else if (!active.some(module => module.settings)) issues.push("empty")
+  } else if (!active.some(module => module.action !== "reuse")) issues.push("empty")
   const { library, ...workspace } = live
   return structuredClone({
     workspace, manual: assessment ? ["review"] : [], decisions, warnings: draft.preview.warnings,
