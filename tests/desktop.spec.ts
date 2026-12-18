@@ -770,7 +770,10 @@ async function connectFixture(page: Page, desktop: ElectronApplication, restored
   await page.getByLabel("Recruiter email").fill("ada@example.test")
   await page.getByLabel("Organization").fill("Example Labs")
   await page.getByRole("button", { name: "Connect to Algobash" }).click()
-  if (!restored) await expect(page.getByText(/Sign in directly/)).toBeVisible()
+  // The first connection also launches bundled Chromium from the installed app.
+  if (!restored) await expect(page.getByText(/Sign in directly/)).toBeVisible({
+    timeout: process.platform === "darwin" ? 15000 : 5000,
+  })
 }
 
 async function changeDashboard(desktop: ElectronApplication, script: string) {
@@ -1395,8 +1398,80 @@ test("Single Module blocks workspace drift after approval before any creation", 
   })
 })
 
+for (const [scenario, message] of [
+  ["confirms pending edits and verifies every reopened question", ""],
+  ["reports a missing score control", "Could not verify. Check the module in Algobash. · Question 2 · Score B"],
+  ["blocks ambiguous scoring", "Question 1 · Scoring"],
+  ["reports a missing zero", "Question 2 · Score A · 0 → ∅"],
+  ["reports reordered options", "Question 2 · A · Ya → Tidak"],
+  ["reports a changed final score", "Soal 2 · Skor C · 1 → 4"],
+  ["blocks a prefilled option", "Question 2 · A"],
+  ["blocks a late score", "Question 2 · Score A"],
+  ["blocks a late answer", "Question 1 · Answer"],
+  ["blocks a changed starter answer", "Question 1 · Answer"],
+  ["blocks a late option", "Question 2 · A"],
+  ["blocks unexpected content", "Question 2 · Question"],
+  ["blocks a different module", "Question 2 · moduleId"],
+]) {
+  test("mixed Module " + scenario, async ({}, info) => {
+    test.setTimeout(60000)
+    const book = new ExcelJS.Workbook()
+    await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+    book.getWorksheet("Modules")!.getRow(4).values =
+      ["M", "Logic 12", "New", "Multiple Choice", "", "", "", 15, "English", "Easy", "Logic", "BA"]
+    const sheet = book.getWorksheet("Multiple Choice")!
+    sheet.getRow(4).values = ["M", "Pilih\n    α + β", "Single", "One", "Two", "Three", "", "", "", "", "", "B"]
+    sheet.getRow(5).values = ["M", "Nilai ≤ Rp5.000?\n\n    x ≥ 2", "Weighted", " Ya", "Tidak", "±", "", "", "", "", "", "", 0, 2.5, 1]
+    const path = info.outputPath("mixed.xlsx")
+    await book.xlsx.writeFile(path)
+    await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+      await desktop.evaluate(() => {
+        process.env.ALGOBATCH_OPERATOR = "ada@example.test"
+        process.env.ALGOBATCH_REFERENCE_MODULE = "Synthetic"
+        process.env.ALGOBATCH_REFERENCE_POSITION = "BA"
+      })
+      await connectPreview(page, desktop)
+      await changeDashboard(desktop, `sessionStorage.mode = "reference"; sessionStorage.mixed = "${scenario}"`)
+      const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 8000 })
+      const id = scenario === "reports a changed final score"
+      if (id) {
+        await click("Settings")
+        await page.getByLabel("Display language").selectOption("id")
+        await click("Kembali")
+      }
+      await click(id ? "Impor Baru" : "New Import")
+      await page.locator('input[type=file]').setInputFiles(path)
+      await click(id ? "Lanjutkan" : "Continue")
+      await click(id ? "Periksa organisasi" : "Check organization")
+      await click(id ? "Setujui rencana otomatisasi" : "Approve automation plan")
+      const create = id ? "Buat dan verifikasi modul" : "Create and verify module"
+      await click(create)
+      if (message) {
+        await expect(page.getByRole("alert")).toContainText(message, { timeout: 22000 })
+        await expect(page.getByRole("link", { name: /Verified module|Modul terverifikasi/ })).toHaveCount(0)
+        await expect(page.getByRole("button", { name: create })).toHaveCount(0)
+        if (scenario.startsWith("blocks")) {
+          await changeDashboard(desktop, 'if (sessionStorage.saves || sessionStorage.overwrite) throw Error("Unexpected write")')
+          if (scenario.startsWith("blocks a late")) {
+            await changeDashboard(desktop, 'if (sessionStorage.preserved !== "true") throw Error("Late value was not preserved")')
+          }
+        }
+        return
+      }
+      await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href", /moduleId=fresh$/, { timeout: 22000 })
+      const saved = await desktop.evaluate(async () => {
+        const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+        return recruiterPage.evaluate(() => JSON.parse(sessionStorage.weighted))
+      })
+      expect(saved).toMatchObject({ question: "Pilih\n    α + β", options: ["One", "Two", "Three"], key: 1,
+        second: { prompt: "Nilai ≤ Rp5.000?\n\n    x ≥ 2", rows: [[" Ya", "0"], ["Tidak", "2.5"], ["±", "1"]] } })
+    })
+  })
+}
+
 const editorFixture = `<script>
 if (sessionStorage.mode === "reference") {
+  const scoringLabel = sessionStorage.mixed?.startsWith("confirms") ? "Penilaian Skor" : "Weighted"
   document.querySelector('[aria-label=Organization]').remove()
   if (location.pathname === "/modules/edit/weighted" && !location.search) {
     sessionStorage.creates = Number(sessionStorage.creates || 0) + 1
@@ -1457,7 +1532,11 @@ if (sessionStorage.mode === "reference") {
       find("#level").innerText=saved.level
       find("#title").value=saved.name
       find("#job").innerText="BA"
-      frame.onload=()=>frame.contentDocument.body.innerText=saved.question
+      frame.onload = () => {
+        const load = () => frame.contentDocument.body.innerText = saved.question
+        if (scoringLabel === "Penilaian Skor") setTimeout(load, 1200)
+        else load()
+      }
       saved.options.forEach((v,i)=>{
         add()
         find("tbody").rows[i].querySelector("input").value=v
@@ -1469,6 +1548,143 @@ if (sessionStorage.mode === "reference") {
       add()
       find("tbody").rows[0].querySelector("input").value = sessionStorage.unexpected === "A" ? "Existing" : "Choice 1"
       find("tbody").rows[1].querySelector("input").value = sessionStorage.unexpected === "B" ? "Existing" : "Choice 2"
+      if (scoringLabel === "Penilaian Skor" || sessionStorage.mixed === "blocks a changed starter answer") {
+        frame.onload = () => {
+          // A rich text editor may construct the body in the parent window.
+          const body = document.createElement("body")
+          body.contentEditable = "true"
+          body.innerHTML = "<p>Write your description here ....</p>"
+          frame.contentDocument.body.replaceWith(body)
+        }
+        const index = sessionStorage.mixed === "blocks a changed starter answer" ? 1 : 0
+        find("tbody").rows[index].querySelector("input[type=radio]").checked = true
+      }
+    }
+    if (sessionStorage.mixed) {
+      const first = find("#questions button")
+      const second = document.createElement("button")
+      second.textContent = "2"
+      const mode = find("#questions + button")
+      mode.insertAdjacentHTML("afterend", "<button>" + scoringLabel + "</button>")
+      const weighted = mode.nextSibling
+      if (sessionStorage.mixed === "blocks ambiguous scoring") weighted.disabled = true
+      if (sessionStorage.mixed === "blocks a late answer") {
+        const [a, b] = document.querySelectorAll("tbody input[type=radio]")
+        b.disabled = true
+        b.onchange = () => sessionStorage.overwrite = "yes"
+        window.addEventListener("pagehide", () => sessionStorage.preserved = String(a.checked && !b.checked))
+        find("tbody").addEventListener("focusout", event => {
+          if (event.target.value !== "Three") return
+          setTimeout(() => {
+            a.checked = true
+            b.disabled = false
+          }, 500)
+        })
+      }
+      function score(row) {
+        row.querySelector("input[type=radio]").outerHTML = scoringLabel === "Penilaian Skor" ? '<input type=number value=0>' : '<input type=number>'
+      }
+      weighted.onclick = () => {
+        mode.disabled = false
+        weighted.disabled = true
+        Array.from(find("tbody").rows).forEach(score)
+      }
+      find("#add").onclick = () => {
+        add()
+        if (weighted.disabled) score(find("tbody").lastChild)
+        if (weighted.disabled && sessionStorage.mixed === "blocks a late option") {
+          const option = find("tbody").lastChild.querySelector("input")
+          option.readOnly = true
+          option.oninput = () => sessionStorage.overwrite = "yes"
+          window.addEventListener("pagehide", () => sessionStorage.preserved = String(option.value === "Existing option"))
+          setTimeout(() => {
+            option.value = "Existing option"
+            option.readOnly = false
+          }, 500)
+        }
+        if (weighted.disabled && sessionStorage.mixed === "blocks a late score" && find("tbody").rows.length === 3) {
+          const points = find("tbody input[type=number]")
+          points.disabled = true
+          points.oninput = () => sessionStorage.overwrite = "yes"
+          find("tbody").lastChild.querySelector("input").onblur = () => setTimeout(() => {
+            points.value = "9"
+            points.disabled = false
+          }, 500)
+          window.addEventListener("pagehide", () => sessionStorage.preserved = String(points.value === "9"))
+        }
+        if (weighted.disabled && sessionStorage.mixed === "blocks a prefilled option") {
+          const option = find("tbody").lastChild.querySelector("input")
+          option.value = "Existing option"
+          option.oninput = () => sessionStorage.overwrite = "yes"
+        }
+      }
+      function advance() {
+        const scenario = sessionStorage.mixed
+        const id = scenario === "blocks a different module" ? "m1" : "fresh"
+        history.replaceState({}, "", "?moduleId=" + id + "&questionId=q2")
+        first.after(second)
+        second.disabled = true
+        // The route changes before the editor has finished switching.
+        setTimeout(() => {
+          find("tbody").replaceChildren()
+          const body = frame.contentDocument.body
+          body.style.whiteSpace = "pre-wrap"
+          body.innerText = saved?.second.prompt || (scoringLabel === "Penilaian Skor" ? "Write your description here ...." : "")
+          if (scenario === "blocks unexpected content") body.innerText = "Existing prompt"
+          if (scenario === "blocks unexpected content" || scenario === "blocks a different module") {
+            body.oninput = () => sessionStorage.overwrite = "yes"
+          }
+          if (saved) {
+            if (scenario === "reports a missing zero") saved.second.rows[0][1] = ""
+            if (scenario === "reports reordered options") saved.second.rows.unshift(saved.second.rows.splice(1, 1)[0])
+            if (scenario === "reports a changed final score") saved.second.rows[2][1] = "4"
+            weighted.click()
+            for (const [option, points] of saved.second.rows) {
+              find("#add").click()
+              const row = find("tbody").lastChild
+              row.querySelector("input").value = option
+              row.querySelector("input[type=number]").value = points
+            }
+          }
+          if (saved && scenario === "reports a missing score control") {
+            find("tbody").rows[1].querySelector("input[type=number]").remove()
+          }
+          first.disabled = false
+          second.disabled = true
+        }, 200)
+      }
+      if (saved) {
+        first.after(second)
+        second.onclick = advance
+      } else {
+        const save = find("#save").onclick
+        // TinyMCE strips indentation following a line break outside preformatted blocks.
+        function savedPrompt() {
+          const body = frame.contentDocument.body
+          return body.querySelector("pre") ? body.innerText : body.innerText.replace(/^( +)/gm, "")
+        }
+        let previous
+        find("#questions [aria-label]").onclick = () => {
+          document.body.insertAdjacentHTML("beforeend", scoringLabel === "Penilaian Skor"
+            ? '<dialog aria-modal="true"><div>Pindah Pertanyaan</div><div>Pertanyaan Anda belum disimpan. Apakah Anda ingin menyimpan pertanyaan ini terlebih dahulu?</div><button>Ya</button><button>Tidak</button><button>Batalkan</button></dialog>'
+            : '<dialog aria-label="Pindah Pertanyaan"><button>Ya</button></dialog>')
+          const dialog = find("dialog")
+          dialog.showModal()
+          dialog.querySelector("button").onclick = () => {
+            previous = { question:savedPrompt(),
+              options:Array.from(find("tbody").rows, row=>row.querySelector("input").value),
+              key:Array.from(find("tbody").rows).findIndex(row=>row.querySelector("input[type=radio]").checked) }
+            dialog.remove()
+            advance()
+          }
+        }
+        find("#save").onclick = () => {
+          const rows = Array.from(find("tbody").rows, row=>[row.querySelector("input").value, row.querySelector("input[type=number]").value])
+          const second = { prompt:savedPrompt(), rows }
+          save()
+          sessionStorage.weighted = JSON.stringify({...JSON.parse(sessionStorage.weighted), ...previous, second})
+        }
+      }
     }
   } else if (location.pathname === "/modules/edit/weighted") {
     document.addEventListener("input", () => sessionStorage.touched = "yes")
@@ -1480,6 +1696,7 @@ if (sessionStorage.mode === "reference") {
       '<button onclick="this.nextSibling.hidden=false">Tidak Ada</button><div hidden><button>Mudah</button><button>Medium</button></div>' +
       '<table>'+["A","B","C"].map(letter => '<tr><td>'+letter+'.</td><td><input type=text></td><td><input type=radio '+(letter==="B"?"checked":"")+'></td></tr>').join("")+'</table>' +
       '<button onclick="sessionStorage.touched=1">Simpan</button>')
+    if (sessionStorage.mixed) document.body.insertAdjacentHTML("beforeend", "<button>2</button><button>" + scoringLabel + "</button>")
     if (sessionStorage.changedMinutes) document.querySelector("div[hidden] button:last-child").textContent = "45m"
   } else dashboard()
 }

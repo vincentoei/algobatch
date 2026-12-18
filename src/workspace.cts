@@ -7,7 +7,7 @@ type Limits = Partial<Record<"Minutes" | "Questions" | "Options" | "Modules", nu
 export type Workspace = {
   identity: Identity
   library: ExistingModule[]
-  reference?: { id: string, name: string, minutes: number[], options: number }
+  reference?: { id: string, name: string, minutes: number[], options: number, questions?: number }
   limits: Limits
   minimum: Limits
   step: Limits

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest"
 import ExcelJS from "exceljs"
 import { WorkbookDraft } from "../src/workbook"
-import { previewPlan, approvePlan, type Workspace } from "../src/preview"
+import { singleCreation, previewPlan, approvePlan, type Workspace } from "../src/preview"
 
 async function workbook() {
   const book = new ExcelJS.Workbook()
@@ -217,4 +217,21 @@ test("a reference supports only the observed option count and durations with sta
   expect(previewPlan(draft, live).ready).toBe(true)
   live.reference.options = 3
   expect(previewPlan(draft, live).modules[0].issues).toEqual(["Options"])
+})
+
+test("one Module keeps mixed questions and zero in order within observed limits", async () => {
+  const draft = await workbook()
+  for (const [column, value] of Object.entries({ A: "BA", B: "Nilai?", C: "Weighted", D: "Ya", E: "Tidak", M: "0", N: "2" })) {
+    draft.edit("Multiple Choice", column + "5", value)
+  }
+  const live = workspace()
+  const check = () => singleCreation(previewPlan(draft, live))
+  expect(check()).toBeUndefined()
+  live.choices.Scoring.push("Weighted")
+  expect(check()?.questions).toMatchObject([
+    { Question: "Test?", Answer: "A" },
+    { Question: "Nilai?", "Score A": "0", "Score B": "2" },
+  ])
+  live.limits.Questions = 1
+  expect(check()).toBeUndefined()
 })
