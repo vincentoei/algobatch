@@ -75,7 +75,7 @@ test("packaged Dashboard navigates offline and marks unavailable actions", async
       await page.getByRole("button", { name: destination, exact: true }).click()
       await expect(page.getByRole("heading", { name: destination })).toBeVisible()
       await expect(page.getByRole("button", { name: action })).toBeDisabled()
-      await expect(page.getByText("Unavailable in this version")).toBeVisible()
+      await expect(page.getByText(destination === "Module Library" ? "Connect to Algobash to search." : "Unavailable in this version")).toBeVisible()
       await page.getByRole("button", { name: "Back" }).click()
       await expect(dashboard).toBeVisible()
     }
@@ -687,7 +687,7 @@ test("failed autosave keeps edits visible and the next save recovers them until 
 })
 
 async function dashboardFixture(desktop: ElectronApplication) {
-  await desktop.evaluate(({ app }) => {
+  await desktop.evaluate(({ app }, library) => {
     const load = process.getBuiltinModule("module").createRequire(app.getAppPath() + "/package.json")
     const { chromium } = load("playwright-core") as typeof import("playwright-core")
     const launch = chromium.launch.bind(chromium)
@@ -703,7 +703,7 @@ async function dashboardFixture(desktop: ElectronApplication) {
           if (url.pathname === "/login") return route.fulfill({ status: 302, headers: { location: "/participants" } })
           return route.fulfill({
             contentType: "text/html",
-            body: `<html lang="en"><body>
+            body: `<html lang="en"><meta charset="utf-8"><body>
               <input type="password"><button onclick="document.body.innerHTML = '<input autocomplete=one-time-code><button onclick=dashboard()>Verify</button>'">Log in</button>
               <script>
               function dashboard() {
@@ -721,14 +721,22 @@ async function dashboardFixture(desktop: ElectronApplication) {
                 document.querySelector("nav a:last-child").innerText = "Asesmen"
               }
               if (document.cookie.includes("sid=synthetic-session")) dashboard()
-              </script></body></html>`,
+              if (location.pathname === "/modules") {
+                sessionStorage.librarySession = "active"
+                dashboard()
+                document.querySelector("[aria-label=Organization]").remove()
+              } else if (sessionStorage.librarySession) {
+                dashboard()
+                if (sessionStorage.mode === "switch") document.querySelector("[aria-label=Organization]").textContent = "Other"
+              }
+              </script>${url.pathname === "/modules" ? library : ""}</body></html>`,
           })
         })
         context.on("page", page => Object.assign(globalThis, { recruiterPage: page }))
       })
       return browser
     }
-  })
+  }, libraryFixture)
 }
 
 async function recruiterClick(desktop: ElectronApplication, text: string) {
@@ -961,3 +969,180 @@ test("Chromium rejects a recruiter redirect before requesting the participant de
     await page.getByRole("button", { name: "Sign out" }).click()
   })
 })
+
+const libraryFixture = `
+<main>
+  <input placeholder="Cari" value="stale">
+  <input placeholder="Semua Jenis"><input placeholder="Filter Kategori"><input placeholder="Filter Pekerjaan">
+  <button id="group">Semua Grup</button><button>Semua Level</button>
+  <section aria-label="Modul"></section>
+  <nav aria-label="Pagination"></nav>
+</main>
+<script>
+if (sessionStorage.mode === "tutorial") document.querySelector("main").setAttribute("data-onboarding", "")
+if (sessionStorage.mode === "menu") {
+  const account = document.querySelector("header span")
+  account.hidden = true
+  account.parentElement.setAttribute("role", "banner")
+  account.insertAdjacentHTML("afterend", '<button aria-label="Account menu" aria-expanded="false">Menu</button>')
+  account.nextSibling.onclick = () => { account.hidden = false }
+  document.querySelector("main").onclick = () => { account.hidden = true }
+}
+const params = new URLSearchParams(location.search)
+const n = Number(params.get("pageIndex"))
+const company = params.get("group") === "company"
+if (company && n === 1) sessionStorage.visit = Number(sessionStorage.visit || 0) + 1
+const visit = Number(sessionStorage.visit)
+const query = params.get("search")
+const results = document.querySelector("section")
+if (query !== null) document.querySelector("input").value = query
+if (sessionStorage.mode === "stale") document.querySelector("input").value = "previous"
+document.querySelector("#group").textContent = company ? "Perusahaan" : "Algobash"
+const loading = sessionStorage.mode === "loading" && n === 1
+if (loading) {
+  results.setAttribute("aria-busy", "true")
+  results.innerHTML = "<p>No modules found</p>"
+}
+setTimeout(() => {
+  results.setAttribute("aria-busy", "false")
+  if (query === null || !'Untitled Module'.includes(query)) {
+    results.innerHTML = '<p>Maaf, kami tidak dapat menemukan modul Anda!</p>'
+    return
+  }
+  results.innerHTML = '<div data-demo><a href="?show=fake"><p title="Demo">Demo</p></a></div>' +
+    Array.from({length: 2}, (_, i) => {
+      const id = 'm'+(4*(n-1)+i*2+(company?1:2))
+      const route = visit === 4 ? '/modules/edit/sql?questionId=q1&moduleId=' : '/modules/view/sql?moduleId='
+      const name = sessionStorage.mode === "menu" ? "Algobash" : "Untitled Module"
+      const target = sessionStorage.mode === "conflict" ? "other" : id
+      return '<div><div><div title="SQL"></div><a href="'+location.search+'&show='+id+'"><p title="'+name+'">'+name+'</p></a></div>'+
+        '<p>3 questions · 20 min</p><button onclick="localStorage.write=1">Edit</button>'+
+        '<a href="'+route+target+'">Preview</a><a href="'+location.search+'&show='+id+'">Detail</a></div>'
+    }).join('')
+  if (sessionStorage.mode === "demo" || sessionStorage.mode === "menu" && n === 2) {
+    results.setAttribute("data-demo", "")
+  }
+  document.querySelector('main nav').innerHTML = sessionStorage.mode === "menu"
+    ? (n < 3 ? '<a href="?page='+(n+1)+'">Next</a>' : '')
+    : '<button>1</button><button>2</button><button>3</button>'
+  if (sessionStorage.mode === "icons") {
+    const label = company ? "Next" : "Halaman berikutnya"
+    document.querySelector('main nav').innerHTML = company
+      ? '<button aria-label="'+label+'" '+(n === 3 ? "disabled" : "")+'>›</button>'
+      : '<a href="?page='+(n+1)+'" aria-label="'+label+'" aria-disabled="'+(n === 3)+'">›</a>'
+  }
+}, loading ? 750 : 100)
+</script>`
+
+test("Module Library clears persisted filters and searches both groups through numbered pages", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await connectFixture(page, desktop)
+    await recruiterClick(desktop, "Log in")
+    await recruiterClick(desktop, "Verify")
+    await expect(page.getByText(/Verified.*Example Labs/)).toBeVisible()
+    await page.getByRole("button", { name: "Module Library" }).click()
+    const query = page.getByLabel("Module name")
+    await query.fill("Untitled", { timeout: 3000 })
+    await page.getByRole("button", { name: "Search modules" }).click()
+    await expect(page.getByText("Searching…")).toBeVisible()
+    await expect(page.getByText("No modules found")).toHaveCount(0)
+    await expect(page.getByText("Untitled Module", { exact: true })).toHaveCount(12)
+    await expect(page.getByText("Company · m1", { exact: true })).toBeVisible()
+    await expect(page.getByText("Algobash · m12", { exact: true })).toBeVisible()
+    await expect(page.getByText(/SQL · 3 questions · 20 min/)).toHaveCount(12)
+    await query.fill("absent")
+    await page.getByRole("button", { name: "Search modules" }).click()
+    await expect(page.getByText("No modules found")).toBeVisible()
+  })
+})
+
+test("Module Library requires acknowledgment and keeps the selected SQL identity through filters and reload", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await connectFixture(page, desktop)
+    await recruiterClick(desktop, "Log in")
+    await recruiterClick(desktop, "Verify")
+    await expect(page.getByText(/Verified.*Example Labs/)).toBeVisible()
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    await button("Module Library").click()
+    await button("Search modules").click()
+    const row = page.getByRole("article").filter({ hasText: "Algobash · m10" })
+    await expect(row).toContainText("Unverified")
+    await expect(page.getByText(/^Selected ·/)).toHaveCount(0)
+
+    await expect(row.getByRole("button")).toBeDisabled()
+    await row.getByRole("checkbox").check()
+    await expect(page.getByRole("article").first().getByRole("button")).toBeDisabled()
+    await row.getByRole("button").click()
+    await expect(page.getByText("Selected · Algobash · m10")).toBeVisible()
+    await page.getByLabel("Module name").fill("absent")
+    await button("Search modules").click()
+    await expect(page.getByText("No modules found")).toBeVisible()
+    await expect(page.getByText("Selected · Algobash · m10")).toBeVisible()
+    await page.reload()
+    await button("Settings").click()
+    await page.getByLabel("Display language").selectOption("id")
+    await button("Kembali").click()
+    await button("Pustaka Modul").click()
+    await expect(page.getByText("Dipilih · Algobash · m10")).toBeVisible()
+    await button("Cari modul").click()
+    await expect(page.getByText(/Belum terverifikasi/)).toHaveCount(12)
+    await expect(page.getByText("Dipilih · Algobash · m10")).toBeVisible()
+    await expect(row.getByRole("button")).toHaveText("Dipilih")
+    await button("Cari modul").click()
+    await expect(row.getByRole("button")).toHaveText("Dipilih")
+    expect(await desktop.evaluate(async () => {
+      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+      return recruiterPage.evaluate(() => localStorage.write)
+    })).toBeUndefined()
+  })
+})
+
+test("Module Library stops on onboarding or conflicting identities and rechecks a collapsed account menu", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await connectFixture(page, desktop)
+    await recruiterClick(desktop, "Log in")
+    await recruiterClick(desktop, "Verify")
+    await expect(page.getByText(/Verified.*Example Labs/)).toBeVisible()
+    await page.getByRole("button", { name: "Module Library" }).click()
+    const search = page.getByRole("button", { name: "Search modules" })
+    for (const mode of ["tutorial", "conflict", "stale"]) {
+      await changeDashboard(desktop, `sessionStorage.mode = "${mode}"`)
+      await search.click()
+      await expect(page.getByText(/Could not confirm/)).toBeVisible()
+      await expect(page.getByRole("article")).toHaveCount(0)
+    }
+    await changeDashboard(desktop, 'sessionStorage.mode = "demo"')
+    await search.click()
+    await expect(page.getByText("No modules found")).toBeVisible()
+    await changeDashboard(desktop, 'sessionStorage.mode = "menu"')
+    await search.click()
+    await expect(page.getByRole("article")).toHaveCount(8)
+    await expect(page.getByText("Algobash · m12", { exact: true })).toBeVisible()
+    await expect(page.getByRole("article").filter({ hasText: "Company · m9" }).getByRole("heading")).toHaveText("Algobash")
+    expect(await page.evaluate(() => window.recruiter.select("algobash", "m10", false))).toBeNull()
+    await expect(page.getByRole("article").filter({ hasText: "Company · m9" }).getByRole("heading")).toHaveText("Algobash")
+    expect(await page.evaluate(() => window.recruiter.selection())).toBeUndefined()
+    await changeDashboard(desktop, 'sessionStorage.mode = "switch"')
+    await search.click()
+    await expect(page.getByText(/Stopped/)).toBeVisible()
+    await expect(page.getByRole("article")).toHaveCount(0)
+  })
+})
+
+for (const [mode, scenario] of [
+  ["loading", "waits for busy results before accepting an empty message"],
+  ["icons", "follows icon-only pagination until Next is disabled"],
+]) {
+  test(`Module Library ${scenario}`, async ({}, info) => {
+    await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+      await connectFixture(page, desktop)
+      await recruiterClick(desktop, "Log in")
+      await recruiterClick(desktop, "Verify")
+      await expect(page.getByText(/Verified.*Example Labs/)).toBeVisible()
+      await changeDashboard(desktop, `sessionStorage.mode = "${mode}"`)
+      await page.getByRole("button", { name: "Module Library" }).click()
+      await page.getByRole("button", { name: "Search modules" }).click()
+      await expect(page.getByRole("article")).toHaveCount(12, { timeout: 10000 })
+    })
+  })
+}

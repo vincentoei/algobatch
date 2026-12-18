@@ -1,0 +1,95 @@
+import { moduleKey } from "./module-key.js"
+import type { Page } from "playwright-core"
+
+export type ExistingModule = {
+  source: "company" | "algobash"
+  id: string
+  name: string
+  metadata: string
+}
+
+function moduleId(href: string, origin: string) {
+  const url = new URL(href)
+  const ids = [...url.searchParams.getAll("show"), ...url.searchParams.getAll("moduleId")]
+  if (url.origin !== origin || !/^\/modules(?:\/(?:view|edit)(?:\/[\w-]+)?)?\/?$/.test(url.pathname)
+    || ids.length !== 1 || !/^[\w-]+$/.test(ids[0])) throw Error("Unknown module link")
+  return ids[0]
+}
+
+const groups = {
+  company: /^(Company|Perusahaan)$/i,
+  algobash: /^Algobash$/i,
+}
+const timeout = 8000
+
+async function readPage(page: Page, verify: () => Promise<void>, target: URL, source: ExistingModule["source"]) {
+  // Use the dashboard's own shareable filter URLs. A fresh document prevents
+  // the preceding query's cards or empty message surviving a debounced search.
+  await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 15000 })
+  const titles = page.locator('a[href*="show="]:visible p[title]:visible')
+  const empty = page.getByText(/^(Maaf, kami tidak dapat menemukan modul Anda|Tidak ada modul|No modules found|Sorry, we could not find your module)[.!]?$/i)
+  // The dashboard can render its empty message while results are still loading.
+  const ready = page.locator(':visible:not([aria-busy="true"], [aria-busy="true"] *)')
+  await titles.or(empty).and(ready).first().waitFor({ timeout })
+  await verify()
+  const current = new URL(page.url())
+  const query = target.searchParams.get("search")!
+  const buttons = page.locator("button:visible")
+  if (current.origin !== target.origin || current.pathname !== "/modules" ||
+    current.searchParams.get("group") !== source || (current.searchParams.get("search") ?? "") !== query ||
+    current.searchParams.get("pageIndex") !== target.searchParams.get("pageIndex") ||
+    await page.locator("[data-onboarding]:visible,[data-tutorial]:visible").count() ||
+    !await buttons.filter({ hasText: groups[source] }).isVisible() ||
+    !await buttons.filter({ hasText: /^(Semua Level|All Levels)$/i }).isVisible() ||
+    await page.getByPlaceholder(/^(Cari|Search)$/i).inputValue({ timeout }) !== query) throw Error("Unexpected library filters")
+
+  for (const label of [/^(Semua Jenis|All Types?)$/i, /^(Filter Kategori|All Category|Filter Category)$/i,
+    /^(Filter Pekerjaan|All Job|Filter Job)$/i]) {
+    if (await page.getByPlaceholder(label).inputValue({ timeout })) throw Error("Unexpected filter")
+  }
+  const cards = await titles.evaluateAll(nodes => nodes.flatMap(title => {
+    if (title.closest('[data-demo],[aria-hidden=true]')) return []
+    const link = title.closest("a")!
+    const header = link.parentElement!
+    const card = header.parentElement!
+    const name = (title as HTMLElement).innerText.trim()
+    const type = header.querySelector("div[title]")?.getAttribute("title")
+    const urls = Array.from(card.querySelectorAll<HTMLAnchorElement>('a[href*="show="],a[href*="moduleId="]'))
+      .filter(node => node.checkVisibility({ visibilityProperty: true, opacityProperty: true })).map(node => node.href)
+    const lines = card.innerText.split("\n").map(text => text.trim())
+      .filter(text => text && text !== name && !/^(Detail|Preview|Edit|Ubah)$/i.test(text))
+    return [{ name, urls, metadata: [type, ...lines].filter(Boolean).join(" · ") }]
+  }))
+  const isEmpty = await empty.isVisible()
+  if (isEmpty === Boolean(await titles.count())) throw Error("Ambiguous results")
+  return cards.map(({ name, urls, metadata }) => {
+    const ids = new Set(urls.map(url => moduleId(url, target.origin)))
+    if (!name || ids.size !== 1) throw Error("Ambiguous module")
+    const [id] = ids
+    return { source, id, name, metadata }
+  })
+}
+
+export async function searchLibrary(page: Page, verify: () => Promise<void>, query: string) {
+  const target = new URL("/modules", page.url())
+  const found = new Map<string, ExistingModule>()
+  for (const source of ["company", "algobash"] as const) {
+    for (let number = 1; ; number++) {
+      target.search = new URLSearchParams({ pageIndex: String(number), search: query, group: source }).toString()
+      const cards = await readPage(page, verify, target, source)
+      for (const card of cards) {
+        const key = moduleKey(card)
+        if (found.has(key)) throw Error("Repeated page")
+        found.set(key, card)
+      }
+      const pagination = page.getByRole("navigation", { name: /pagination|halaman/i })
+      const controls = await pagination.count() ? pagination : page
+      const next = new RegExp(`^(?:${number + 1}|Next(?: page)?|(?:Halaman )?Berikutnya)$`, "i")
+      const options = { name: next, disabled: false }
+      const advance = controls.getByRole("button", options).or(controls.getByRole("link", options))
+      if (!await advance.count()) break
+    }
+  }
+  await verify()
+  return [...found.values()]
+}
