@@ -96,18 +96,31 @@ export function weightedEditor(page: Page) {
   const inputs = rows.locator('input[type=text]:visible')
   const radios = rows.getByRole("radio")
 
+  async function waitForQuestion() {
+    // The new editor renders its title before the question controls.
+    await button("1").waitFor()
+  }
+
+  async function waitForStarter(evidence: (field: string) => void) {
+    evidence("Questions")
+    await waitForQuestion()
+    evidence("Options")
+    await inputs.nth(1).waitFor()
+    evidence("Positions")
+    await positions.waitFor()
+  }
+
   async function fill(settings: Record<string, string>, evidence: (field: string) => void) {
+    evidence("Name")
     const initialTitle = await title.inputValue()
     if (!["", "Untitled Module"].includes(initialTitle)) throw Error()
     evidence("Questions")
-    if (await questions.count() !== 1 || await questions.innerText() !== "1") throw Error()
+    if (await questions.count() !== 1 || !await button("1").isVisible()) throw Error()
     evidence("Options")
     const initial = await inputs.evaluateAll(nodes => nodes.map(node => (node as HTMLInputElement).value))
     const defaults = initialTitle === "Untitled Module" && initial.length === 2 &&
       initial[0] === "Choice 1" && initial[1] === "Choice 2"
-    if (!defaults && initial.some(Boolean)) throw Error()
-    evidence("Positions")
-    await positions.waitFor()
+    if (initial.length !== 2 || (!defaults && initial.some(Boolean))) throw Error()
     evidence("Name")
     await title.focus()
     await title.press("ControlOrMeta+a")
@@ -154,5 +167,5 @@ export function weightedEditor(page: Page) {
       default: throw Error()
     }
   }
-  return { title, fill, read, positions, dialog, questions, rows, inputs, radios, button }
+  return { title, waitForQuestion, waitForStarter, fill, read, positions, dialog, questions, rows, inputs, radios, button }
 }

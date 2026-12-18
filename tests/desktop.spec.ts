@@ -1282,7 +1282,7 @@ test("Bahasa Indonesia preview offers verified reuse, revision and confirmed rem
   })
 })
 
-for (const outcome of ["wrong link", "verified", "wrong key", "unexpected A", "unexpected B"]) {
+for (const outcome of ["wrong link", "verified", "wrong key", "extra question", "unexpected A", "unexpected B"]) {
   test("Single Module uses a read-only Company reference and checks " + outcome, async ({}, info) => {
     test.setTimeout(45000)
     const book = new ExcelJS.Workbook()
@@ -1314,12 +1314,13 @@ for (const outcome of ["wrong link", "verified", "wrong key", "unexpected A", "u
       })
       if (outcome !== "wrong link") {
         if (outcome.startsWith("unexpected")) await changeDashboard(desktop, `sessionStorage.unexpected = "${outcome.at(-1)}"`)
+        if (outcome === "extra question") await changeDashboard(desktop, 'sessionStorage.extra = "yes"')
         if (outcome === "wrong key") await changeDashboard(desktop, 'sessionStorage.wrongKey = "yes"')
         await click("Approve automation plan")
         await click("Create and verify module")
         if (outcome === "verified") await expect(page.getByText("Verified module")).toBeVisible({ timeout: 15000 })
-        else if (outcome.startsWith("unexpected")) {
-          await expect(page.getByRole("alert")).toContainText("· Options", { timeout: 15000 })
+        else if (outcome.startsWith("unexpected") || outcome === "extra question") {
+          await expect(page.getByRole("alert")).toContainText(outcome === "extra question" ? "· Questions" : "· Options", { timeout: 15000 })
           await changeDashboard(desktop, 'if (sessionStorage.picked || sessionStorage.weighted || sessionStorage.input) throw Error("Touched unexpected content")')
         } else await expect(page.getByRole("alert")).toContainText("Answer · B → A", { timeout: 15000 })
         expect(await desktop.evaluate(async () => {
@@ -1397,12 +1398,15 @@ if (sessionStorage.mode === "reference") {
       '<input id="category" type=text placeholder="Pilih Kategori"><button hidden id="logic">Logic</button>' +
       '<button id="job">Pilih Tag Pekerjaan</button>' +
       '<div hidden role=dialog aria-modal=true id=picker><input placeholder="Cari"><button id=choose>BA</button><button id=pick>Simpan</button></div>' +
-      '<button aria-selected=true>EN</button><button aria-selected=false>ID</button><button>1</button>' +
+      '<button aria-selected=true>EN</button><button aria-selected=false>ID</button>' +
+      '<div id=questions hidden><button disabled>1</button><button aria-label="Tambah Pertanyaan"></button></div>' +
       '<button disabled>1 Jawaban Benar</button><button>15m</button><button id=level>Tidak Ada</button><button hidden id=easy>Mudah</button>' +
       '<iframe title="Rich Text Area" srcdoc="<body contenteditable=true></body>"></iframe>' +
       '<table><tbody></tbody></table><button id=add>Tambahkan Opsi</button><button id=save>Simpan</button>')
     const find = selector => document.querySelector(selector)
     const frame = find("iframe")
+    if (sessionStorage.extra) find("#questions").insertAdjacentHTML("beforeend", "<button>2</button>")
+    setTimeout(() => { find("#questions").hidden=false }, 1200)
     find("#level").onclick = () => find("#easy").hidden=false
     find("#easy").onclick = () => {
       find("#level").innerText = "Mudah"

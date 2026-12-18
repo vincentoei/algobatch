@@ -79,9 +79,9 @@ export async function createModule(page: Page, creation: Creation, existing: Set
     }
     const ready = weighted?.title ?? form
     await ready.waitFor()
+    await weighted?.waitForStarter(field => { evidence = field })
     await checkIdentity()
     if (weighted) {
-      evidence = "Name"
       await weighted.fill(expected, field => { evidence = field })
       await checkIdentity()
     } else {
@@ -154,6 +154,7 @@ export async function createModule(page: Page, creation: Creation, existing: Set
       const picked = weighted ? await weighted.button(jobs[0]).innerText() : await form.locator('output:is([aria-label="Positions"],[aria-label="Posisi"]):visible').innerText()
       if (picked.split(/[,|]/).map(job => job.trim()).sort().join("|") !== [...jobs].sort().join("|")) return difference(jobs.join(", "), picked)
       evidence = "Questions"
+      await weighted?.waitForQuestion()
       const questions = weighted?.questions ?? form.getByRole("navigation", { name: /^(Questions|Soal)$/i }).getByRole("button")
       const count = await questions.count()
       if (!count) throw Error()
