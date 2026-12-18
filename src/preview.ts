@@ -20,7 +20,7 @@ function withinLimits(live: Workspace, field: keyof Workspace["limits"], value: 
   if (live.reference) {
     if (field === "Minutes") return live.reference.minutes.includes(value)
     if (field === "Options") return value === live.reference.options
-    return field === "Questions" && value === 1
+    return field === "Questions" && value <= (live.reference.questions ?? 1)
   }
   const min = live.minimum[field] ?? 0
   return value >= min && value <= (live.limits[field] ?? 0) && (value - min) % (live.step[field] ?? 1) === 0
@@ -178,5 +178,5 @@ export function singleCreation(plan: Plan) {
   if (!plan.ready || plan.assessment || plan.modules.length !== 1) return
   const { action, settings, questions } = plan.modules[0]
   if ((action === "create" || action === "revision") && settings?.Type.trim() === "Multiple Choice" &&
-    questions.length === 1 && questions[0].Scoring.trim() === "Single") return { settings, question: questions[0] }
+    questions.length && questions.every(q => ["Single", "Weighted"].includes(q.Scoring.trim()))) return { settings, questions }
 }

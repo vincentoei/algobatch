@@ -5,8 +5,12 @@ import type { Workspace } from "./workspace.cjs"
 export const allocation = "https://team2.algobash.com/modules/edit/weighted"
 export const titleField = (page: Page) => page.locator('input[type=text][aria-disabled]:visible:not(table *):not([placeholder])')
 export const categoryField = (page: Page) => page.getByPlaceholder(/^(Pilih Kategori|Select Category)$/i)
-export const optionRows = (page: Page) => page.locator("tr:visible").filter({ has: page.getByRole("radio") })
-export const single = (page: Page) => page.getByRole("button", { name: /^(1 Jawaban Benar|1 Correct Answer)$/i, disabled: true })
+export const optionRows = (page: Page) => page.locator("tr:visible").filter({ has: page.locator('input:is([type=radio],[type=number]):visible') })
+export const scoringButtons = {
+  Single: /^(1 Jawaban Benar|1 Correct Answer)$/i,
+  Weighted: /^(Weighted|Weighted Scoring|Berbobot|Bobot|Skor Berbobot|Poin per Jawaban|Skor per Jawaban)$/i,
+}
+export const single = (page: Page) => page.getByRole("button", { name: scoringButtons.Single, disabled: true })
 export const duration = /^(\d+)(m|j|h)$/
 export const difficulty = /^(Tidak Ada|None|Mudah|Easy|Medium|Kompleks|Complex)$/i
 export const language = (value: string) => value === "English" ? "EN" : "ID"
@@ -59,6 +63,11 @@ export async function readReference(page: Page, id: string, name: string, positi
   const options = await rows.count()
   if (options < 2 || await rows.locator('input[type=text]:visible').count() !== options ||
     await rows.locator('input[type=radio]:checked').count() !== 1) throw Error()
+  const numbers = await button(/^\d+$/).allInnerTexts()
+  if (!numbers.length || numbers.some((text, i) => text.trim() !== String(i + 1))) throw Error()
+  const scoring = ["Single"]
+  const weighted = button(scoringButtons.Weighted)
+  if (await weighted.count() === 1 && await weighted.isEnabled()) scoring.push("Weighted")
   const languages = []
   for (const value of ["English", "Indonesian"]) {
     if (await button(language(value)).and(page.locator("[aria-selected]")).isEnabled()) languages.push(value)
@@ -75,10 +84,11 @@ export async function readReference(page: Page, id: string, name: string, positi
   const levels = new Set((await page.getByRole("button", { name: difficulty, disabled: false }).allInnerTexts())
     .map(value => ({ Mudah: "Easy", Kompleks: "Complex", "Tidak Ada": "None" } as Record<string, string>)[value] ?? value))
   return {
-    reference: { id, name, minutes: [...minutes].sort((a, b) => a - b), options },
+    reference: { id, name, minutes: [...minutes].sort((a, b) => a - b), options,
+      ...(numbers.length > 1 && { questions: numbers.length }) },
     limits: {}, minimum: {}, step: {}, multiplePositions: false,
     operations: ["Multiple Choice"],
-    choices: { Language: languages, Difficulty: [...levels].sort(), Category: [category], Positions: [position], Scoring: ["Single"] },
+    choices: { Language: languages, Difficulty: [...levels].sort(), Category: [category], Positions: [position], Scoring: scoring },
   }
 }
 
@@ -146,8 +156,6 @@ export function weightedEditor(page: Page) {
       await category.click()
       await button(settings.Category).click()
     }
-    evidence("Scoring")
-    await single(page).waitFor()
   }
 
   async function read(key: string) {
@@ -163,7 +171,6 @@ export function weightedEditor(page: Page) {
         const value = await level.innerText()
         return ({ Mudah: "Easy", Kompleks: "Complex", "Tidak Ada": "None" } as Record<string, string>)[value] ?? value
       }
-      case "Scoring": await single(page).waitFor(); return "Single"
       default: throw Error()
     }
   }

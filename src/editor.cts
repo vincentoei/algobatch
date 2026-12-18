@@ -1,7 +1,7 @@
 import { errors } from "playwright-core"
 import { searchLibrary } from "./library.cjs"
 import { weightedEditor } from "./weighted.cjs"
-import { letters } from "./workbook-validation.js"
+import { questionEditor, questionFields } from "./questions.cjs"
 import type { Locator, Page } from "playwright-core"
 import type { CreationResult } from "./preload.cjs"
 import type { singleCreation } from "./preview.js"
@@ -13,7 +13,8 @@ export function editorId(href: string) {
   const url = new URL(href)
   if (url.origin !== "https://team2.algobash.com" || url.username || url.password || url.hash ||
     !/^\/modules\/edit(?:\/weighted)?\/?$/.test(url.pathname) ||
-    url.searchParams.getAll("moduleId").length !== 1 ||
+    url.searchParams.getAll("moduleId").length !== 1 || url.searchParams.getAll("questionId").length > 1 ||
+    (url.searchParams.has("questionId") && !/^[\w-]+$/.test(url.searchParams.get("questionId")!)) ||
     [...url.searchParams.keys()].some(key => !["moduleId", "questionId"].includes(key))) return
   const id = url.searchParams.get("moduleId")!
   if (/^[\w-]+$/.test(id)) return id
@@ -23,14 +24,10 @@ const type = /^(Multiple Choice|Pilihan Ganda)$/i
 const positions = /^(Positions|Posisi)$/i
 const save = /^(save|simpan)$/i
 const textFields = ["Name", "Minutes", "Description", "Instructions"]
-const selects = ["Language", "Difficulty", "Category", "Randomize Questions", "Randomize Options", "Scoring"]
+const selects = ["Language", "Difficulty", "Category", "Randomize Questions", "Randomize Options"]
 
-export function approvedFields({ settings, question }: Creation) {
-  const options = letters.map(letter => question[letter]).filter(value => value.trim())
-  const answer = question.Answer.trim().toUpperCase()
-  if (!question.Question.trim() || options.length < 2 || options.some((value, i) => value !== question[letters[i]]) ||
-    !/^[A-H]$/.test(answer) || letters.indexOf(answer) >= options.length) throw Error()
-  return { options, answer, jobs: settings.Positions.split("|").map(job => job.trim()) }
+export function approvedFields({ settings, questions }: Creation) {
+  return { questions: questions.map(questionFields), jobs: settings.Positions.split("|").map(job => job.trim()) }
 }
 
 type Operation =
@@ -39,22 +36,27 @@ type Operation =
 
 export async function runModule(page: Page, creation: Creation, operation: Operation,
   verify: (picker?: boolean) => Promise<void>, checkpoint: Checkpoint): Promise<CreationResult> {
-  const { settings, question } = creation
-  const { options, answer, jobs } = approvedFields(creation)
-  const expected: Record<string, string> = { ...settings, Minutes: String(Number(settings.Minutes)), Scoring: "Single" }
+  const { settings } = creation
+  const { questions, jobs } = approvedFields(creation)
+  const expected: Record<string, string> = { ...settings, Minutes: String(Number(settings.Minutes)) }
   const weighted = operation.kind === "reconcile" || operation.allocate ? weightedEditor(page) : undefined
   const form = weighted ? page.locator("body") : page.getByRole("form", { name: type })
   const field = (key: string) => form.getByLabel(key, { exact: true }).filter({ visible: true })
-  const frame = form.locator('iframe[title*="Rich Text Area" i]:visible').contentFrame().locator("body")
-  const group = form.getByRole("group", { name: /^(Options|Pilihan)$/i })
-  const inputs = weighted?.inputs ?? group.getByRole("textbox")
-  const radios = weighted?.radios ?? group.getByRole("radio")
   const saved = /^(Module saved|Module saved successfully|Modul berhasil disimpan|Berhasil menyimpan modul)[.!]?$/i
   const confirmation = weighted ? page.getByText(saved).filter({ visible: true }) : page.getByRole("status").filter({ hasText: saved })
+  let question: number | undefined
+  let currentQuestionUrl: string | undefined
   let evidence = "moduleId"
   let url: string | undefined
   try {
     await verify()
+    async function guard() {
+      if (page.url() !== currentQuestionUrl) {
+        evidence = "moduleId"
+        throw Error()
+      }
+    }
+    const editor = questionEditor(page, form, weighted, field => { evidence = field }, guard)
     const ready = weighted?.title ?? form
     if (operation.kind === "reconcile") {
       url = operation.url
@@ -77,11 +79,11 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       if (!url || editorId(current) !== editorId(url)) throw Error()
       return current
     }
-    async function saveOnce(scope: Locator, stage: "picker" | "saving", captured: string) {
-      const button = scope.getByRole("button", { name: save })
+    async function dispatch(button: Locator, stage?: "picker" | "saving" | "question") {
       await button.click({ trial: true })
-      const current = await checkIdentity(stage === "picker")
-      checkpoint(stage, captured)
+      const current = await checkIdentity(stage === "picker" || stage === "question")
+      await guard()
+      if (stage === "picker" || stage === "saving") checkpoint(stage, url!)
       // Playwright can wait or resolve a new target after an identity check.
       // Keep the final URL guard and dispatch in the same browser task.
       await button.evaluate((element, expectedUrl) => {
@@ -93,7 +95,17 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
     }
     await ready.waitFor()
     await weighted?.waitForStarter(field => { evidence = field })
-    await checkIdentity()
+    currentQuestionUrl = await checkIdentity()
+    evidence = "Questions"
+    if (await editor.numbers.count() !== 1) throw Error()
+    if (!weighted) {
+      for (const key of textFields) {
+        evidence = key
+        if (await field(key).inputValue()) throw Error()
+      }
+    }
+    if (questions.length > 1) await editor.active(0)
+    await editor.starter(true)
     if (weighted) {
       await weighted.fill(expected, field => { evidence = field })
       await checkIdentity()
@@ -114,46 +126,52 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       if (weighted) await dialog.getByRole("button", { name: job, exact: true }).click()
       else await dialog.getByRole("checkbox", { name: job, exact: true }).check()
     }
-    await saveOnce(dialog, "picker", url)
+    await dispatch(dialog.getByRole("button", { name: save }), "picker")
     evidence = "Positions"
     await dialog.waitFor({ state: "hidden" })
     await checkIdentity()
-    evidence = "Question"
-    await frame.fill(question.Question)
-    await frame.blur()
-    for (const [index, value] of options.entries()) {
-      evidence = letters[index]
-      if (await inputs.count() === index) await form.getByRole("button", { name: /^(Add option|Tambah pilihan|Tambahkan Opsi)$/i }).click()
-      const input = inputs.nth(index)
-      await input.focus()
-      await input.press("ControlOrMeta+a")
-      await page.keyboard.insertText(value)
-      await input.press("Tab")
+    for (const [index, q] of questions.entries()) {
+      question = questions.length > 1 ? index + 1 : undefined
+      if (index) await advance(index, true)
+      await editor.enter(q, index === 0)
+      const mismatch = await editor.compare(q)
+      if (mismatch) return difference(mismatch.expected, mismatch.observed)
+      await guard()
     }
-    async function checkAssociations() {
-      evidence = "Answer"
-      if (weighted) {
-        const labels = await weighted.rows.evaluateAll(rows => rows.map(row =>
-          row.querySelectorAll("input[type=text]").length === 1 && row.querySelectorAll("input[type=radio]").length === 1
-            ? row.querySelector("td")?.innerText.trim() : undefined))
-        if (labels.length !== options.length || labels.some((label, i) => label !== letters[i] + ".")) throw Error()
-        return
+    question = undefined
+
+    async function advance(index: number, writing: boolean) {
+      evidence = "Questions"
+      if (writing) {
+        if (await editor.numbers.count() !== index) throw Error()
+        await dispatch(form.getByRole("button", { name: /^(Add question|Tambah Pertanyaan|Tambah Soal)$/i }))
+        const pending = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: /^(Ya|Yes)$/i }) })
+          .and(page.getByRole("dialog", { name: /^(Pindah Pertanyaan|Switch Question|Change Question)\??$/i }))
+        evidence = "confirmation"
+        await pending.waitFor()
+        await dispatch(pending.getByRole("button", { name: /^(Ya|Yes)$/i }), "question")
+        await pending.waitFor({ state: "hidden" })
+      } else {
+        await dispatch(editor.numbers.nth(index))
       }
-      const labels = await inputs.evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label")))
-      const values = await radios.evaluateAll(nodes => nodes.map(node => node.getAttribute("value")))
-      if (labels.length !== options.length || values.length !== options.length ||
-        labels.some((label, i) => label !== letters[i] || values[i] !== label)) throw Error()
+      evidence = "Questions"
+      const previousId = new URL(currentQuestionUrl!).searchParams.get("questionId")
+      await page.waitForURL(next => !!next.searchParams.get("questionId") && next.searchParams.get("questionId") !== previousId)
+      currentQuestionUrl = await checkIdentity()
+      await editor.active(index)
+      if (writing) {
+        if (await editor.numbers.count() !== index + 1) throw Error()
+        await editor.starter(false)
+      }
     }
-    await checkAssociations()
-    await radios.nth(letters.indexOf(answer)).check()
 
     function difference(expected: string, observed: string): CreationResult {
-      return { state: "difference", field: evidence, expected, observed, url }
+      return { state: "difference", field: evidence, question, expected, observed, url }
     }
 
     async function compare() {
       await checkIdentity()
-      for (const key of weighted ? ["Name", "Minutes", "Language", "Difficulty", "Category", "Scoring"] : textFields) {
+      for (const key of weighted ? ["Name", "Minutes", "Language", "Difficulty", "Category"] : textFields) {
         evidence = key
         const value = weighted ? await weighted.read(key) : await field(key).inputValue()
         if (value !== expected[key]) return difference(expected[key], value)
@@ -168,33 +186,16 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       if (picked.split(/[,|]/).map(job => job.trim()).sort().join("|") !== [...jobs].sort().join("|")) return difference(jobs.join(", "), picked)
       evidence = "Questions"
       await weighted?.waitForQuestion()
-      const questions = weighted?.questions ?? form.getByRole("navigation", { name: /^(Questions|Soal)$/i }).getByRole("button")
-      const count = await questions.count()
+      const count = await editor.numbers.count()
       if (!count) throw Error()
-      if (count !== 1) return difference("1", String(count))
-      evidence = "Question"
-      const prompt = await frame.innerText()
-      if (prompt !== question.Question) return difference(question.Question, prompt)
-      evidence = "Options"
-      if (await inputs.count() !== options.length) return difference(String(options.length), String(await inputs.count()))
-
-      for (const [index, value] of options.entries()) {
-        evidence = letters[index]
-        const observed = await inputs.nth(index).inputValue()
-        if (observed !== value) return difference(value, observed)
-      }
-      await checkAssociations()
-      const checked = await radios.evaluateAll((nodes, byRow) => nodes.flatMap((node, index) =>
-        (node as HTMLInputElement).checked ? [byRow ? "ABCDEFGH"[index] : (node as HTMLInputElement).value] : []), !!weighted)
-      if (checked.join() !== answer) return difference(answer, checked.join(", "))
-      await checkIdentity()
+      if (count !== questions.length) return difference(String(questions.length), String(count))
     }
 
     const mismatch = await compare()
     if (mismatch) return mismatch
     evidence = "confirmation"
     if (await confirmation.count()) throw Error()
-    await saveOnce(form, "saving", url)
+    await dispatch(form.getByRole("button", { name: save }), "saving")
     evidence = "confirmation"
     try {
       await confirmation.waitFor()
@@ -221,15 +222,23 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       if (weighted) {
         evidence = "Questions"
         await weighted.waitForQuestion()
-        evidence = "Question"
-        await frame.waitFor()
       }
+      currentQuestionUrl = await checkIdentity()
       const persisted = await compare()
       if (persisted) return persisted
+      for (const [index, q] of questions.entries()) {
+        question = questions.length > 1 ? index + 1 : undefined
+        if (index) await advance(index, false)
+        else if (questions.length > 1) await editor.active(0)
+        const mismatch = await editor.compare(q)
+        if (mismatch) return difference(mismatch.expected, mismatch.observed)
+        await checkIdentity()
+        await guard()
+      }
       checkpoint("verified", captured)
       return { state: "verified", url: captured }
     }
   } catch {
-    return { state: "missing", field: evidence, url }
+    return { state: "missing", field: evidence, question, url }
   }
 }

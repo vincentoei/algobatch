@@ -46,8 +46,8 @@ export type CreationResult =
   | { state: "operator" | "changed" | "error" }
   | { state: "verified", url: string }
   | { state: "pending", stage: string, url?: string }
-  | { state: "missing", field: string, url?: string }
-  | { state: "difference", field: string, url?: string, expected: string, observed: string }
+  | { state: "missing", question?: number, field: string, url?: string }
+  | { state: "difference", question?: number, field: string, url?: string, expected: string, observed: string }
 
 const recruiter = {
   openModule: (name: string, url: string): Promise<boolean> => ipcRenderer.invoke("recruiter", "openModule", { name, url }),

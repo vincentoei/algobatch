@@ -91,12 +91,18 @@ If the Dashboard hides editor settings, the designated operator can set
 `ALGOBATCH_REFERENCE_MODULE` to the exact title of an authorized synthetic
 Company Module and `ALGOBATCH_REFERENCE_POSITION` to its visible job title.
 Algobatch opens that existing record read-only during each check. Use the
-observed category, position, duration choice and option count. Leave both
+observed category, position, duration choice and option count. Keep the
+question count within the number shown on the reference. Weighted scoring
+requires a visible, enabled scoring choice on the reference. Leave both
 randomization fields, Description and Instructions blank. This path retains
 the editor defaults and does not establish organization-wide maxima.
 
-Leave Assessment blank and prepare one new Multiple Choice Module with one
-Single question. After approval, **Create and verify module** rechecks the
+Leave Assessment blank and prepare one new Multiple Choice Module. Enter
+questions in workbook order. For Single, enter the correct letter in Answer.
+For Weighted, leave Answer blank and fill each option's score, including
+zero. At least one score must be positive. You can mix both modes.
+
+After approval, **Create and verify module** rechecks the
 plan and starts the remote write. Keep Chromium open and leave the editor
 alone until verification ends. The result links to the captured Module in
 the same isolated Chromium session.
@@ -108,7 +114,9 @@ approved plan. To check again later, open the original workbook and choose
 **Check organization** on the same laptop. This read-only check requires
 the same operator, workspace evidence and approved plan fingerprint.
 
-A difference shows the field and approved → observed values. A missing
+Algobatch reopens the Module and checks each prompt, ordered option and
+Answer Key. A difference shows the field and approved → observed values.
+An empty field appears as ∅ and differs from a score of 0. A missing
 confirmation or unavailable field leaves the Module unverified. Inspect
 the linked record, or check the Company library if no ID was captured.
 Algobatch keeps the attempt in local SQLite and blocks another creation

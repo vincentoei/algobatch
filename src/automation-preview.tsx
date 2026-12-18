@@ -62,6 +62,7 @@ const indonesian = new Map(Object.entries({
 }))
 
 function label(key: string, language: Language) {
+  if (language === "id" && /^Score [A-H]$/.test(key)) return "Skor " + key.slice(-1)
   return language === "id" ? indonesian.get(key) ?? key : key === "confirmation" ? "Save confirmation" : key
 }
 
@@ -133,7 +134,7 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
     {notice && <p role="alert">{t[notice]}</p>}
     {plan && <fieldset disabled={busy} className="min-w-0 space-y-3">
       <strong>{plan.workspace.identity.organization} · {plan.workspace.identity.account}</strong>
-      {plan.workspace.reference && <p>{t.reference} {plan.workspace.reference.name} · {label("Minutes", language)} {plan.workspace.reference.minutes.join(", ")} · {label("Options", language)} {plan.workspace.reference.options}</p>}
+      {plan.workspace.reference && <p>{t.reference} {plan.workspace.reference.name} · {label("Minutes", language)} {plan.workspace.reference.minutes.join(", ")} · {label("Options", language)} {plan.workspace.reference.options} · {label("Questions", language)} {plan.workspace.reference.questions ?? 1}</p>}
       <p>{t.limits} · {(["Minutes", "Questions", "Options", "Modules"] as const)
         .map(key => {
           const { limits, minimum, step } = plan.workspace
@@ -220,6 +221,7 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
           if (!await window.recruiter.openModule(name, event.currentTarget.href).catch(() => false)) setNotice("error")
         }}>{t[result.state]}</a> : t[result.state]}
         {result.state === "pending" && " · " + label(result.stage, language)}
+        {"question" in result && result.question && " · " + label("Question", language) + " " + result.question}
         {"field" in result && " · " + label(result.field, language)}
         {result.state === "difference" && <span className="whitespace-pre-wrap"> · {result.expected || "∅"} → {result.observed || "∅"}</span>}
       </p>}
