@@ -770,7 +770,10 @@ async function connectFixture(page: Page, desktop: ElectronApplication, restored
   await page.getByLabel("Recruiter email").fill("ada@example.test")
   await page.getByLabel("Organization").fill("Example Labs")
   await page.getByRole("button", { name: "Connect to Algobash" }).click()
-  if (!restored) await expect(page.getByText(/Sign in directly/)).toBeVisible()
+  // The first connection also launches bundled Chromium from the installed app.
+  if (!restored) await expect(page.getByText(/Sign in directly/)).toBeVisible({
+    timeout: process.platform === "darwin" ? 15000 : 5000,
+  })
 }
 
 async function changeDashboard(desktop: ElectronApplication, script: string) {
