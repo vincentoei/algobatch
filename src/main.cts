@@ -1,5 +1,6 @@
+import type { ExistingModule } from "./library.cjs"
 import { SessionStore } from "./session.js"
-import { Recruiter, type Status } from "./recruiter.cjs"
+import { Recruiter } from "./recruiter.cjs"
 import { chromium } from "playwright-core"
 import { parsePreset } from "./preset.js"
 import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, session } from "electron"
@@ -182,17 +183,44 @@ function registerRecruiter() {
     ? join(process.resourcesPath, "chromium", readFileSync(join(process.resourcesPath, "chromium-path"), "utf8"))
     : chromium.executablePath()
   const recruiter = new Recruiter(executable, new SessionStore(join(app.getPath("userData"), "recruiter.bin"), safeStorage))
-  let pending = Promise.resolve<Status>({ state: "offline" })
-  ipcMain.handle("recruiter", (event, command, identity) => {
+  let pending: Promise<unknown> = Promise.resolve()
+  let results: ExistingModule[] = []
+  ipcMain.handle("recruiter", (event, command, input) => {
     if (event.senderFrame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender)) {
       throw new Error("Invalid recruiter request")
     }
     pending = pending.then(async () => {
-      if (command === "connect") await recruiter.connect(identity)
+      if (command === "search") {
+        results = []
+        results = await recruiter.search(input)
+        return results
+      }
+      if (command === "connect") await recruiter.connect(input)
       else if (command === "signOut") await recruiter.signOut()
-      else if (command !== "check") throw new Error()
-      return recruiter.check()
-    }).catch(() => ({ state: "failed" as const }))
+      else if (!["check", "selection", "select"].includes(command)) throw Error()
+      const status = await recruiter.check()
+      if (status.state !== "verified") results = []
+      if (command !== "selection" && command !== "select") return status
+      if (status.state !== "verified") throw Error()
+      const { account, organization } = status.identity
+      return withDatabase(db => {
+        db.exec(`CREATE TABLE IF NOT EXISTS module_selection (
+          account TEXT, organization TEXT, source TEXT, id TEXT, name TEXT,
+          PRIMARY KEY (account, organization)
+        )`)
+        if (command === "select") {
+          const match = results.find(item => item.source === input.source && item.id === input.id)
+          if (!match || input.acknowledged !== true) throw Error()
+          db.prepare("INSERT OR REPLACE INTO module_selection VALUES (?, ?, ?, ?, ?)")
+            .run(account, organization, match.source, match.id, match.name)
+        }
+        return db.prepare("SELECT source, id, name FROM module_selection WHERE account = ? AND organization = ?")
+          .get(account, organization)
+      })
+    }).catch(() => {
+      results = []
+      return ["search", "selection", "select"].includes(command) ? null : { state: "failed" }
+    })
     return pending
   })
   app.on("before-quit", () => { void recruiter.close() })

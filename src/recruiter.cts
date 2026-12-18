@@ -1,3 +1,4 @@
+import { searchLibrary } from "./library.cjs"
 import type { SessionStore } from "./session.js"
 import { chromium, type Browser, type Page } from "playwright-core"
 
@@ -40,9 +41,10 @@ async function inspect(page: Page, identity: Identity, openMenu: boolean): Promi
     const accounts = visible('[aria-label="Account"],[aria-label="Akun"],[itemprop="email"],[role="banner"] a[href="/profile"] p')
       .map(node => node.innerText.trim()).filter(value => /^[^@\s]+@[^@\s]+$/.test(value))
     const menu = visible('[role="banner"] button:is([aria-label="Menu akun"],[aria-label="Account menu"])[aria-expanded="false"]')
-    if (allowMenu && !expired && !login && !challenge && !overlay && location.pathname === "/" && organization
+    if (allowMenu && !expired && !login && !challenge && !overlay && ["/", "/modules"].includes(location.pathname) && organization
       && modules && assessments && accounts.length === 0 && menu.length === 1) {
       menu[0].click()
+      return { opened: true, url: location.href }
     }
     return {
       url: location.href, expired, challenge, login, overlay, organization, modules, assessments,
@@ -50,6 +52,7 @@ async function inspect(page: Page, identity: Identity, openMenu: boolean): Promi
     }
   }, openMenu)
   if (!allowed(snapshot.url) || page.url() !== snapshot.url) return { state: "blocked" }
+  if (snapshot.opened) return inspect(page, identity, false)
   if (snapshot.challenge) return { state: "challenge" }
   if (snapshot.login) return { state: "login" }
   if (snapshot.expired || authentication.test(new URL(snapshot.url).pathname)) return { state: "paused" }
@@ -143,6 +146,16 @@ export class Recruiter {
     }
     if (this.paused && status.state === "login") return { state: "paused" }
     return status
+  }
+
+  async search(query: string) {
+    const verify = async () => {
+      if ((await this.check()).state !== "verified") throw Error("Unverified session")
+    }
+    await verify()
+    if (!this.page || typeof query !== "string" || query.length > 250) throw Error("Invalid search")
+    this.openMenu = true
+    return searchLibrary(this.page, verify, query)
   }
 
   async signOut() {

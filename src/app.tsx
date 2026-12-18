@@ -78,14 +78,14 @@ function App({ initialLanguage }: { initialLanguage: Language }) {
           </Button>
         )}
         <h1 className="mb-7 text-3xl font-semibold tracking-tight">{current ? t[current].name : t.dashboard}</h1>
-        <div hidden={!!current}><Connection language={language} /></div>
+        <div hidden={!!current && current !== "library"}><Connection library={current === "library"} language={language} /></div>
         <section hidden={current !== "import"} className="rounded-2xl border border-slate-200 bg-white p-8">
           <FileSpreadsheet className="mb-4 text-teal-800" size={32} />
           <p className="mb-6">{t.import.description}</p>
           <p className="mb-6 text-slate-700">{t.moduleLanguageHelp}</p>
           <WorkbookImport active={current === "import"} language={language} action={t.import.action} />
         </section>
-        {current === "import" ? null : current && CurrentIcon ? (
+        {current === "import" || current === "library" ? null : current && CurrentIcon ? (
           <section className="rounded-2xl border border-slate-200 bg-white p-8">
             <CurrentIcon className="mb-4 text-teal-800" size={32} />
             <p className="mb-6">{t[current].description}</p>

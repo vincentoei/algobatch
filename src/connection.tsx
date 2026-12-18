@@ -1,3 +1,4 @@
+import { ModuleLibrary } from "./module-library"
 import { useEffect, useState } from "react"
 import type { Language } from "./preload.cjs"
 import type { Status } from "./recruiter.cjs"
@@ -26,7 +27,7 @@ const copy = {
   },
 }
 
-export function Connection({ language }: { language: Language }) {
+export function Connection({ language, library }: { language: Language, library: boolean }) {
   const t = copy[language]
   const [status, setStatus] = useState<Status>({ state: "offline" })
   const [busy, setBusy] = useState(false)
@@ -74,5 +75,6 @@ export function Connection({ language }: { language: Language }) {
         : t[status.state]}</p>
       <Button disabled={busy} className="shrink-0" onClick={() => update(window.recruiter.signOut())}>{t.signOut}</Button>
     </div>}
+    {library && <ModuleLibrary key={status.state} language={language} verified={status.state === "verified"} />}
   </section>
 }

@@ -26,6 +26,19 @@ when you reconnect with the same email and organization. Otherwise, sign in
 again. Browser storage other than cookies is temporary. These checks use
 controlled fixtures in tests. No live login is required for the suite.
 
+## Select an Existing Module
+
+After connecting, open **Module Library**. Enter a Module name or leave it
+blank to browse. **Search modules** resets the library filters and searches
+both Company and Algobash results. Compare the source, ID and visible details
+when names repeat. Questions and Answer Keys remain unverified in this view.
+Acknowledge this on the intended result, then choose **Select**.
+
+Algobatch saves one selection per recruiter and organization in local SQLite.
+Choosing another replaces the local selection. This does not edit the remote
+Module. If the dashboard controls or results cannot be confirmed, check the
+account, close any tutorial and search again.
+
 ## Preview an Assessment Workbook
 
 Open New Import to download the blank template or worked example. Keep the
