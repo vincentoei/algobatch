@@ -1,5 +1,5 @@
 import { isLevel, parsePreset, type Preset } from "./preset.js"
-import { availableRevision, revisionBase, moduleNameKey, parseMinutes, validateWorkbook, type Finding } from "./workbook-validation"
+import { availableRevision, revisionBase, moduleNameKey, parseMinutes, validateWorkbook, type Finding } from "./workbook-validation.js"
 import JSZip from "jszip"
 import { SaxesParser } from "saxes"
 import ExcelJS from "exceljs"

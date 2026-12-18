@@ -1,3 +1,4 @@
+import { createModule, editorId, type Creation, type Checkpoint } from "./editor.cjs"
 import { readControls } from "./workspace.cjs"
 import { searchLibrary } from "./library.cjs"
 import type { SessionStore } from "./session.js"
@@ -20,8 +21,8 @@ function allowed(url: string) {
     && !/participant|invitation|invite|candidate/i.test(target.search + target.hash)
 }
 
-async function inspect(page: Page, identity: Identity, openMenu: boolean, library = false): Promise<Status> {
-  if (!allowed(page.url())) return { state: "blocked" }
+async function inspect(page: Page, identity: Identity, openMenu: boolean, library = false, editor = false): Promise<Status> {
+  if (!allowed(page.url()) && !(editor && editorId(page.url()))) return { state: "blocked" }
   const snapshot = await page.evaluate(allowMenu => {
     const visible = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector))
       .filter(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true })
@@ -52,7 +53,7 @@ async function inspect(page: Page, identity: Identity, openMenu: boolean, librar
       account: accounts.length === 1 ? accounts[0] : undefined,
     }
   }, openMenu)
-  if (!allowed(snapshot.url) || page.url() !== snapshot.url) return { state: "blocked" }
+  if ((!allowed(snapshot.url) && !(editor && editorId(snapshot.url))) || page.url() !== snapshot.url) return { state: "blocked" }
   if (snapshot.opened) return inspect(page, identity, false, library)
   if (snapshot.challenge) return { state: "challenge" }
   if (snapshot.login) return { state: "login" }
@@ -75,6 +76,11 @@ export class Recruiter {
   private openMenu = true
   private denied = false
   private cleanup = false
+  private editing = false
+
+  private permitted(url: string) {
+    return allowed(url) || (this.editing && !!editorId(url))
+  }
 
   constructor(private executablePath: string, private store: SessionStore) {}
 
@@ -89,7 +95,7 @@ export class Recruiter {
     this.store.clear()
     await context.route("**/*", route => {
       const request = route.request()
-      if (request.isNavigationRequest() && !allowed(request.url())) {
+      if (request.isNavigationRequest() && !this.permitted(request.url())) {
         this.denied = true
         return route.abort()
       }
@@ -108,7 +114,7 @@ export class Recruiter {
     // document hop too, including redirects, before it reaches the network.
     const protocol = await context.newCDPSession(this.page)
     protocol.on("Fetch.requestPaused", ({ requestId, request: { url } }) => {
-      const permitted = allowed(url)
+      const permitted = this.permitted(url)
       if (!permitted) this.denied = true
       const action = permitted
         ? protocol.send("Fetch.continueRequest", { requestId })
@@ -181,6 +187,27 @@ export class Recruiter {
     const controls = await readControls(page)
     if ((await this.check()).state !== "verified") throw Error("Unverified workspace")
     return { identity: this.identity, library, ...controls }
+  }
+
+  async create(creation: Creation, existing: Set<string>, checkpoint: Checkpoint) {
+    const { page, identity } = this
+    if (!page || !identity) throw Error()
+    const verify = async () => {
+      if (this.denied || this.needsLogin || (await inspect(page, identity, false, false, true)).state !== "verified" ||
+        await page.locator("[data-tutorial]:visible,[data-onboarding]:visible,[data-demo]:visible").count()) throw Error()
+    }
+    this.editing = true
+    page.setDefaultTimeout(4000)
+    try {
+      return await createModule(page, creation, existing, verify, checkpoint)
+    } finally {
+      this.editing = false
+      page.setDefaultTimeout(30000)
+      if (!this.denied && !this.needsLogin) {
+        await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 10000 }).catch(() => {})
+        this.openMenu = true
+      }
+    }
   }
 
   async signOut() {

@@ -1,13 +1,16 @@
 import { useState } from "react"
 import { Button } from "./components/ui/button"
 import { moduleKey } from "./module-key"
-import { approvePlan, previewPlan, samePlan, type Decision, type Decisions, type Workspace } from "./preview"
+import { singleCreation, approvePlan, previewPlan, samePlan, type Decision, type Decisions, type Workspace } from "./preview"
 import type { Language } from "./preload.cjs"
 import type { WorkbookDraft } from "./workbook"
 import { fixes } from "./workbook-validation"
 
 const copy = {
   en: {
+    verified: "Verified module", pending: "Creation already attempted. Check the existing record before proceeding.",
+    difference: "Value differs from the approved plan", missing: "Could not verify. Check the module in Algobash.",
+    execute: "Create and verify module", operator: "Creation is restricted to the designated operator.",
     title: "Automation Preview", check: "Check organization", busy: "Checking…",
     offline: "Connect to Algobash on the Dashboard to check this workbook against your organization.",
     error: "Could not verify the workspace. Check your session and try again.",
@@ -24,6 +27,9 @@ const copy = {
     help: "Resolve missing or unsupported values in the workbook. Unverified controls block approval.",
   },
   id: {
+    verified: "Modul terverifikasi", pending: "Pembuatan sudah dicoba. Periksa modul yang ada sebelum melanjutkan.",
+    difference: "Nilai berbeda dari rencana yang disetujui", missing: "Tidak dapat memverifikasi. Periksa modul di Algobash.",
+    execute: "Buat dan verifikasi modul", operator: "Hanya operator yang ditunjuk yang dapat membuat modul.",
     title: "Pratinjau Otomatisasi", check: "Periksa organisasi", busy: "Memeriksa…",
     offline: "Hubungkan ke Algobash di Dasbor untuk memeriksa buku kerja ini dengan data organisasi Anda.",
     error: "Ruang kerja tidak dapat diverifikasi. Periksa sesi Anda dan coba lagi.",
@@ -42,6 +48,8 @@ const copy = {
 }
 
 const indonesian = new Map(Object.entries({
+  Answer: "Kunci jawaban", confirmation: "Konfirmasi penyimpanan", moduleId: "ID modul",
+  intent: "Pembuatan dimulai", created: "Modul dibuat", picker: "Pemilihan posisi", saving: "Penyimpanan", verified: "Terverifikasi",
   Minutes: "Menit", Questions: "Soal", Options: "Pilihan", Modules: "Modul", Assessment: "Asesmen",
   Title: "Judul", Deadline: "Tenggat", Webcam: "Kamera", Screen: "Layar", "Expected Minutes": "Perkiraan menit",
   "Passing Score": "Nilai kelulusan", Category: "Kategori", Positions: "Posisi", Language: "Bahasa",
@@ -52,7 +60,7 @@ const indonesian = new Map(Object.entries({
 }))
 
 function label(key: string, language: Language) {
-  return language === "id" ? indonesian.get(key) ?? key : key
+  return language === "id" ? indonesian.get(key) ?? key : key === "confirmation" ? "Save confirmation" : key
 }
 
 function Settings({ fields, language }: { fields: Record<string, string>, language: Language }) {
@@ -69,9 +77,11 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<"error" | "changed">()
   const [approval, setApproval] = useState<Awaited<ReturnType<typeof approvePlan>>>()
+  const [result, setResult] = useState<Awaited<ReturnType<typeof window.recruiter.createModule>>>()
   const plan = live && previewPlan(draft, live, choices)
 
   async function check(approve: boolean) {
+    setResult(undefined)
     setBusy(true)
     setApproval(undefined)
     setNotice(undefined)
@@ -101,7 +111,7 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
 
   return <section className="space-y-3 rounded-xl border border-teal-700 p-4 text-sm wrap-anywhere">
     <h2 className="text-lg font-semibold">{t.title}</h2>
-    <p>{verified ? t.safe : t.offline}</p>
+    <p>{verified ? !approval && t.safe : t.offline}</p>
     {verified && <Button disabled={busy} onClick={() => check(false)}>{busy ? t.busy : t.check}</Button>}
     {notice && <p role="alert">{t[notice]}</p>}
     {plan && <fieldset disabled={busy} className="min-w-0 space-y-3">
@@ -165,6 +175,21 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
       {!plan.ready && <p>{t.help}</p>}
       <Button disabled={!plan.ready || busy || !!approval} onClick={() => check(true)}>{t.approve}</Button>
       {approval && <p role="status" className="break-all text-teal-800">{t.approved} · {approval.fingerprint}</p>}
+      {approval && singleCreation(plan) && !result && <Button disabled={busy} onClick={async () => {
+        setBusy(true)
+        try {
+          if (JSON.stringify(plan) !== approval.snapshot) return setNotice("changed")
+          setResult(await window.recruiter.createModule({
+            sheets: draft.sheets, decisions: choices, fingerprint: approval.fingerprint,
+          }))
+        } catch { setNotice("error") }
+        finally { setBusy(false) }
+      }}>{t.execute}</Button>}
+      {result && <p role={result.state === "verified" ? "status" : "alert"}>
+        {result.url ? <a href={result.url} target="_blank" rel="noreferrer" className="underline">{t[result.state]}</a> : t[result.state]}
+        {result.field && " · " + label(result.field, language)}
+        {result.state === "difference" && <span className="whitespace-pre-wrap"> · {result.expected || "∅"} → {result.observed || "∅"}</span>}
+      </p>}
     </fieldset>}
   </section>
 }

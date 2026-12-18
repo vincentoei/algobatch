@@ -1,10 +1,14 @@
+import { approvedFields, editorId } from "./editor.cjs"
+import { createHash } from "node:crypto"
+import { singleCreation, previewPlan } from "./preview.js"
+import { moduleNameKey, validateWorkbook } from "./workbook-validation.js"
 import { moduleKey } from "./module-key.js"
 import type { ExistingModule } from "./library.cjs"
 import { SessionStore } from "./session.js"
 import { Recruiter } from "./recruiter.cjs"
 import { chromium } from "playwright-core"
 import { parsePreset } from "./preset.js"
-import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, session } from "electron"
+import { app, BrowserWindow, dialog, shell, ipcMain, Menu, safeStorage, session } from "electron"
 import { chmodSync, readFileSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -134,7 +138,10 @@ function openDashboard() {
       sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false,
     },
   })
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (editorId(url)) void shell.openExternal(url)
+    return { action: "deny" }
+  })
   window.webContents.on("will-navigate", event => event.preventDefault())
   void window.loadFile(join(__dirname, "index.html"))
 }
@@ -191,6 +198,37 @@ function registerRecruiter() {
       throw new Error("Invalid recruiter request")
     }
     pending = pending.then(async () => {
+      if (command === "createModule") {
+        const { sheets, decisions, fingerprint } = input
+        const { errors, warnings, naming } = validateWorkbook(sheets)
+        if (errors.length || typeof fingerprint !== "string") throw Error()
+        const live = await recruiter.workspace()
+        if (live.identity.account !== process.env.ALGOBATCH_OPERATOR) return { state: "operator" }
+        const plan = previewPlan({
+          sheets, moduleNaming: row => naming.get(row),
+          preview: { ok: true, modulesOnly: true, sheets, warnings },
+        }, live, decisions)
+        const creation = singleCreation(plan)
+        if (!creation || createHash("sha256").update(JSON.stringify(plan)).digest("hex") !== fingerprint) {
+          return { state: "changed" }
+        }
+        approvedFields(creation)
+        const key = JSON.stringify([live.identity.organization, "Multiple Choice", moduleNameKey(creation.settings.Name)])
+        const previous = withDatabase(db => {
+          db.exec(`CREATE TABLE IF NOT EXISTS module_creation (
+            target TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, stage TEXT NOT NULL, url TEXT
+          )`)
+          const intent = db.prepare("INSERT OR IGNORE INTO module_creation VALUES (?, ?, 'intent', NULL)").run(key, fingerprint)
+          if (!intent.changes) return db.prepare("SELECT stage, url FROM module_creation WHERE target = ?").get(key)
+        })
+        if (previous) return { state: "pending", url: previous.url, field: previous.stage }
+        return recruiter.create(creation, new Set(live.library.map(item => item.id)), (stage, url) => {
+          withDatabase(db => {
+            if (db.prepare("UPDATE module_creation SET stage = ?, url = ? WHERE target = ? AND fingerprint = ?")
+              .run(stage, url, key, fingerprint).changes !== 1) throw Error()
+          })
+        })
+      }
       if (command === "workspace") return recruiter.workspace()
       if (command === "search") {
         results = []
@@ -221,6 +259,7 @@ function registerRecruiter() {
       })
     }).catch(() => {
       results = []
+      if (command === "createModule") return { state: "error" }
       return ["workspace", "search", "selection", "select"].includes(command) ? null : { state: "failed" }
     })
     return pending

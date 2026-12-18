@@ -687,7 +687,7 @@ test("failed autosave keeps edits visible and the next save recovers them until 
 })
 
 async function dashboardFixture(desktop: ElectronApplication) {
-  await desktop.evaluate(({ app }, library) => {
+  await desktop.evaluate(({ app }, { library, editor }) => {
     const load = process.getBuiltinModule("module").createRequire(app.getAppPath() + "/package.json")
     const { chromium } = load("playwright-core") as typeof import("playwright-core")
     const launch = chromium.launch.bind(chromium)
@@ -743,14 +743,14 @@ async function dashboardFixture(desktop: ElectronApplication) {
                   '<select aria-label="Webcam"><option>Yes</option></select><select aria-label="Screen"><option>No</option></select>')
                 if (sessionStorage.mode === "switch") document.querySelector("[aria-label=Organization]").textContent = "Other"
               }
-              </script>${url.pathname === "/modules" ? library : ""}</body></html>`,
+              </script>${url.pathname === "/modules" ? library : editor}</body></html>`,
           })
         })
         context.on("page", page => Object.assign(globalThis, { recruiterPage: page }))
       })
       return browser
     }
-  }, libraryFixture)
+  }, { library: libraryFixture, editor: editorFixture })
 }
 
 async function recruiterClick(desktop: ElectronApplication, text: string) {
@@ -1260,5 +1260,148 @@ test("Bahasa Indonesia preview offers verified reuse, revision and confirmed rem
     await expect(approve).toBeDisabled()
     await page.getByLabel(/pengecualian soal/).check()
     await expect(approve).toBeEnabled()
+  })
+})
+
+async function singleModule(info: import("@playwright/test").TestInfo,
+  run: (page: Page, desktop: ElectronApplication) => Promise<void>, id = false) {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Modules")!.getRow(4).values =
+    ["M", "Logic 12", "New", "Multiple Choice", "", "", "", 20, "English", "Easy", "Logic", "BA", "No", "Yes", "Sample", "Pick one"]
+  book.getWorksheet("Multiple Choice")!.getRow(4).values = ["M", "Choose λ\n  x", "Single", "One", "Two", "Three", "", "", "", "", "", "B"]
+  const path = info.outputPath("single.xlsx")
+  await book.xlsx.writeFile(path)
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await desktop.evaluate(() => { process.env.ALGOBATCH_OPERATOR = "ada@example.test" })
+    await connectPreview(page, desktop)
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 6000 })
+    if (id) {
+      await click("Settings")
+      await page.getByLabel("Display language").selectOption("id")
+      await click("Kembali")
+    }
+    await click(id ? "Impor Baru" : "New Import")
+    await page.locator('input[type=file]').setInputFiles(path)
+    await click(id ? "Lanjutkan" : "Continue")
+    await click(id ? "Periksa organisasi" : "Check organization")
+    await click(id ? "Setujui rencana otomatisasi" : "Approve automation plan")
+    await expect(page.getByText(/Approved locally|Disetujui secara lokal/)).toBeVisible()
+    await run(page, desktop)
+  })
+}
+
+test("Single Module blocks workspace drift after approval before any creation", async ({}, info) => {
+  await singleModule(info, async (page, desktop) => {
+    await changeDashboard(desktop, 'sessionStorage.capacity = "2"')
+    await page.getByRole("button", { name: "Create and verify module" }).click({ timeout: 3000 })
+    await expect(page.getByRole("alert")).toContainText("Workspace changed")
+    expect(await desktop.evaluate(() => (globalThis as typeof globalThis & { writes: string[] }).writes)).toEqual([])
+  })
+})
+
+const editorFixture = `<script>
+if (sessionStorage.mode === "preview") {
+  document.querySelector("button + input[aria-label=Minutes]").previousElementSibling.onclick = () => {
+    sessionStorage.creates = Number(sessionStorage.creates || 0) + 1
+    location.href = "/modules/edit/weighted?moduleId=new-" + sessionStorage.creates
+  }
+  if (location.pathname === "/modules/edit/weighted") {
+    const saved = JSON.parse(sessionStorage.saved || "{}")
+    const fault = sessionStorage.fault
+    if (saved.Name && fault === "answer") saved.answer = 0
+    if (saved.Name && fault === "minutes") saved.Minutes = "15"
+    document.body.insertAdjacentHTML("beforeend", '<form aria-label="Pilihan Ganda" onsubmit="return false">' +
+      '<input aria-label="Name"><input aria-label="Minutes" type=number><textarea aria-label="Description"></textarea><textarea aria-label="Instructions"></textarea>' +
+      ["Language", "Difficulty", "Category", "Randomize Questions", "Randomize Options", "Scoring"].map(key =>
+        '<select aria-label="'+key+'"><option>Other</option>'+document.querySelector("select[aria-label='"+key+"']").innerHTML+'</select>').join("") +
+      '<button type=button onclick="jobs.showModal()">Positions</button><output aria-label="Positions"></output>' +
+      '<iframe hidden title="Rich Text Area"></iframe><iframe title="Rich Text Area"></iframe>' +
+      '<fieldset><legend>Options</legend>'+["A","B","C"].map(letter =>
+        '<input aria-disabled="true" aria-label="'+letter+'"><input type=radio name=answer>').join("")+'</fieldset>' +
+      '<button type=button id=save>simpan</button></form>' +
+      '<dialog id=jobs aria-label="Positions"><label><input type=checkbox>BA</label><button>Simpan</button></dialog>')
+    const form = document.querySelector("form")
+    const body = form.querySelector("iframe:not([hidden])").contentDocument.body
+    if (fault === "hidden") body.ownerDocument.defaultView.frameElement.hidden = true
+    body.contentEditable = "true"
+    body.style.whiteSpace = "pre-wrap"
+    body.innerText = saved.prompt || ""
+    const fields = [...form.querySelectorAll("input[aria-label],textarea,select,output")]
+    const radios = [...form.querySelectorAll("input[type=radio]")]
+    fields.forEach(field => { if (saved[field.ariaLabel]) field.value = saved[field.ariaLabel] })
+    radios.forEach((radio,i) => radio.checked = saved.answer === i)
+    if (saved.Name && fault === "multiple") {
+      radios[0].name = "unexpected"
+      radios[0].checked = true
+    }
+    if (fault === "orphan") form.querySelector("[aria-label=Name]").remove()
+    jobs.querySelector("button").onclick = () => {
+      if (jobs.querySelector("input").checked) form.querySelector("output").value = "BA"
+      jobs.close()
+    }
+    document.getElementById("save").onclick = () => {
+      sessionStorage.saved = JSON.stringify({
+        ...Object.fromEntries(fields.map(field => [field.ariaLabel, field.value])),
+        prompt: body.innerText, answer: radios.findIndex(radio => radio.checked),
+      })
+      if (fault === "silent") return
+      form.insertAdjacentHTML("afterend", '<p role=status>Modul berhasil disimpan</p>')
+    }
+  }
+}
+</script>`
+
+test("Single Module verifies the persisted editor and links to its identity", async ({}, info) => {
+  await singleModule(info, async (page, desktop) => {
+    await page.getByRole("button", { name: "Create and verify module" }).click()
+    await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href",
+      "https://team2.algobash.com/modules/edit/weighted?moduleId=new-1", { timeout: 12000 })
+    await changeDashboard(desktop, `{
+      const saved = JSON.parse(sessionStorage.saved)
+      if (sessionStorage.creates !== "1" || saved.Name !== "Logic 12" || saved.Positions !== "BA" ||
+          saved.prompt !== "Choose λ\\n  x" || saved.answer !== 1 || saved.C !== "Three" ||
+          saved.Minutes !== "20" || saved.Scoring !== "Single") throw Error("Incorrect persisted module")
+    }`)
+  })
+})
+
+for (const [fault, message] of [
+  ["answer", "Kunci jawaban · B → A"],
+  ["multiple", "Answer · B → A, B"],
+  ["minutes", "Minutes · 20 → 15"],
+  ["hidden", "Could not verify. Check the module in Algobash. · Question"],
+  ["silent", "Could not verify. Check the module in Algobash. · Save confirmation"],
+  ["orphan", "Could not verify. Check the module in Algobash. · Name"],
+]) {
+  test("Single Module blocks " + fault, async ({}, info) => {
+    const id = fault === "answer"
+    await singleModule(info, async (page, desktop) => {
+      await changeDashboard(desktop, 'sessionStorage.fault = "' + fault + '"')
+      await page.getByRole("button", { name: id ? "Buat dan verifikasi modul" : "Create and verify module" }).click()
+      await expect(page.getByRole("alert")).toContainText(message, { timeout: 12000 })
+      await expect(page.getByRole("alert").getByRole("link")).toHaveAttribute("href", /moduleId=new-1$/)
+      await expect(page.getByRole("link", { name: /Verified module|Modul terverifikasi/ })).toHaveCount(0)
+      if (fault === "hidden" || fault === "orphan") {
+        await changeDashboard(desktop, 'if (sessionStorage.saved) throw Error("Unexpected save")')
+      }
+    }, id)
+    if (fault === "orphan" || fault === "silent") {
+      await singleModule(info, async (page, desktop) => {
+        await page.getByRole("button", { name: "Create and verify module" }).click()
+        await expect(page.getByRole("alert")).toContainText("Creation already attempted")
+        await expect(page.getByRole("link", { name: /Creation already/ })).toHaveAttribute("href", /moduleId=new-1$/)
+        await changeDashboard(desktop, 'if (sessionStorage.creates || sessionStorage.saved) throw Error("Repeated write")')
+      })
+    }
+  })
+}
+
+test("Single Module denies another operator", async ({}, info) => {
+  await singleModule(info, async (page, desktop) => {
+    await desktop.evaluate(() => { process.env.ALGOBATCH_OPERATOR = "other@example.test" })
+    await page.getByRole("button", { name: "Create and verify module" }).click()
+    await expect(page.getByRole("alert")).toContainText("designated operator")
+    await changeDashboard(desktop, 'if (sessionStorage.creates) throw Error("Unexpected creation")')
   })
 })

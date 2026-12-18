@@ -79,6 +79,27 @@ changes and starts no Run. Use **Check organization** to refresh after
 external changes. Leaving the preview, changing a choice or losing the
 verified session clears approval.
 
+## Create one Company Module
+
+For early development, designate one recruiter on one laptop. Set
+`ALGOBATCH_OPERATOR` to that recruiter's exact dashboard email before
+launching Algobatch. Without a match, creation stays disabled. This local
+setting provides no coordination across devices. Use only explicitly
+authorized synthetic records for live checks.
+
+Leave Assessment blank and prepare one new Multiple Choice Module with one
+Single question. After approval, **Create and verify module** rechecks the
+plan and starts the remote write. Keep Chromium open and leave the editor
+alone until verification ends. The result links to the captured Module in
+your default browser, which may require a separate sign-in.
+
+A difference shows the field and approved → observed values. A missing
+confirmation or unavailable field leaves the Module unverified. Inspect
+the linked record, or check the Company library if no ID was captured.
+Algobatch keeps the attempt in local SQLite and blocks another creation
+for the same organization, type and normalized name, even after restart.
+It never retries an uncertain save or deletes an unfinished Module.
+
 ## Reuse Module settings
 
 In Presets, save a named preset on this device. Each Level has an editable
