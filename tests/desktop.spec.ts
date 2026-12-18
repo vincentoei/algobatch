@@ -1416,6 +1416,9 @@ for (const [fault, message] of [
   ["orphan", "Could not verify. Check the module in Algobash. · Name"],
 ]) {
   test("Single Module blocks " + fault, async ({}, info) => {
+    const restart = fault === "orphan" || fault === "silent"
+    // Each launch extracts the AppImage. Recovery also waits for missing editor evidence.
+    if (restart) test.setTimeout(90000)
     const id = fault === "answer"
     await singleModule(info, async (page, desktop) => {
       await changeDashboard(desktop, 'sessionStorage.fault = "' + fault + '"')
@@ -1440,7 +1443,7 @@ for (const [fault, message] of [
         await changeDashboard(desktop, 'if (sessionStorage["saved:new-1"]) throw Error("Unexpected save")')
       }
     }, id)
-    if (fault === "orphan" || fault === "silent") {
+    if (restart) {
       await singleModule(info, async (page, desktop) => {
         await page.getByRole("button", { name: "Create and verify module" }).click()
         await expect(page.getByRole("alert")).toContainText("Creation already attempted")
