@@ -1025,9 +1025,12 @@ setTimeout(() => {
   }
   results.innerHTML = '<div data-demo><a href="?show=fake"><p title="Demo">Demo</p></a></div>' +
     Array.from({length: 2}, (_, i) => {
-      const id = 'm'+(4*(n-1)+i*2+(company?1:2))
+      const overlap = company && n === 2 && (sessionStorage.mode === "repeat" ||
+        i === 0 && ["overlap", "renamed"].includes(sessionStorage.mode))
+      const id = 'm'+(4*((overlap ? 1 : n)-1)+i*2+(company?1:2))
       const route = visit === 4 ? '/modules/edit/sql?questionId=q1&moduleId=' : '/modules/view/sql?moduleId='
-      const name = sessionStorage.persisted && id === "m1" ? "Logic 12" :
+      const name = overlap && sessionStorage.mode === "renamed" ? "Changed" :
+        sessionStorage.persisted && id === "m1" ? "Logic 12" :
         sessionStorage.mode === "menu" ? "Algobash" : "Untitled Module"
       if (sessionStorage.mode === "preview" && id === "m1") {
         const headers = ["Question","Scoring",..."ABCDEFGH","Answer",...[..."ABCDEFGH"].map(key => "Score "+key)]
@@ -1127,7 +1130,7 @@ test("Module Library stops on onboarding or conflicting identities and rechecks 
     await expect(page.getByText(/Verified.*Example Labs/)).toBeVisible()
     await page.getByRole("button", { name: "Module Library" }).click()
     const search = page.getByRole("button", { name: "Search modules" })
-    for (const mode of ["tutorial", "conflict", "stale"]) {
+    for (const mode of ["tutorial", "conflict", "stale", "repeat", "renamed"]) {
       await changeDashboard(desktop, `sessionStorage.mode = "${mode}"`)
       await search.click()
       await expect(page.getByText(/Could not confirm/)).toBeVisible()
@@ -1153,6 +1156,7 @@ test("Module Library stops on onboarding or conflicting identities and rechecks 
 
 for (const [mode, scenario] of [
   ["loading", "waits for busy results before accepting an empty message"],
+  ["overlap", "keeps new identities across overlapping pages and continues to the last page"],
   ["icons", "follows icon-only pagination until Next is disabled"],
 ]) {
   test(`Module Library ${scenario}`, async ({}, info) => {
@@ -1164,7 +1168,10 @@ for (const [mode, scenario] of [
       await changeDashboard(desktop, `sessionStorage.mode = "${mode}"`)
       await page.getByRole("button", { name: "Module Library" }).click()
       await page.getByRole("button", { name: "Search modules" }).click()
-      await expect(page.getByRole("article")).toHaveCount(12, { timeout: 10000 })
+      await expect(page.getByRole("article")).toHaveCount(mode === "overlap" ? 11 : 12, { timeout: 10000 })
+      if (mode === "overlap") {
+        for (const id of ["m1", "m7", "m11"]) await expect(page.getByText("Company · " + id, { exact: true })).toHaveCount(1)
+      }
     })
   })
 }

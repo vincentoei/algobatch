@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util"
 import { moduleKey } from "./module-key.js"
 import type { Page } from "playwright-core"
 
@@ -96,11 +97,18 @@ export async function searchLibrary(page: Page, verify: () => Promise<void>, que
     for (let number = 1; ; number++) {
       target.search = new URLSearchParams({ pageIndex: String(number), search: query, group: source }).toString()
       const cards = await readPage(page, verify, target, source)
+      // Adjacent pages can share a card. Require consistent evidence and
+      // forward progress, so a stuck filter cannot masquerade as completion.
+      const before = found.size
+      const pageKeys = new Set<string>()
       for (const card of cards) {
         const key = moduleKey(card)
-        if (found.has(key)) throw Error("Repeated page")
+        const previous = found.get(key)
+        if (pageKeys.has(key) || (previous && !isDeepStrictEqual(previous, card))) throw Error("Ambiguous module")
+        pageKeys.add(key)
         found.set(key, card)
       }
+      if (cards.length && found.size === before) throw Error("Repeated page")
       const pagination = page.getByRole("navigation", { name: /pagination|halaman/i })
       const controls = await pagination.count() ? pagination : page
       const next = new RegExp(`^(?:${number + 1}|Next(?: page)?|(?:Halaman )?Berikutnya)$`, "i")
