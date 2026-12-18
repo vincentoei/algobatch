@@ -89,7 +89,7 @@ export function weightedEditor(page: Page) {
   const selectedLanguage = button(/^(EN|ID)$/).and(page.locator('[aria-selected=true]'))
   const minutes = button(duration)
   const level = button(difficulty)
-  const positions = button(/^(Pilih (Pekerjaan|Posisi|Job)|Select (Jobs?|Positions?)|Job Positions?|Posisi|Pekerjaan)$/i)
+  const positions = button(/^(Pilih (Tag Pekerjaan|Pekerjaan|Posisi|Job)|Select (Job Tags?|Jobs?|Positions?)|Job Positions?|Posisi|Pekerjaan)$/i)
   const dialog = page.locator('[role=dialog]:visible,[aria-modal=true]:visible').filter({ has: page.getByPlaceholder(/^(Cari|Search)$/i) })
   const questions = button(/^\d+$/)
   const rows = optionRows(page)
@@ -97,8 +97,18 @@ export function weightedEditor(page: Page) {
   const radios = rows.getByRole("radio")
 
   async function fill(settings: Record<string, string>, evidence: (field: string) => void) {
-    if (!["", "Untitled Module"].includes(await title.inputValue()) || await questions.count() !== 1 ||
-      await inputs.evaluateAll(nodes => nodes.some(node => (node as HTMLInputElement).value))) throw Error()
+    const initialTitle = await title.inputValue()
+    if (!["", "Untitled Module"].includes(initialTitle)) throw Error()
+    evidence("Questions")
+    if (await questions.count() !== 1 || await questions.innerText() !== "1") throw Error()
+    evidence("Options")
+    const initial = await inputs.evaluateAll(nodes => nodes.map(node => (node as HTMLInputElement).value))
+    const defaults = initialTitle === "Untitled Module" && initial.length === 2 &&
+      initial[0] === "Choice 1" && initial[1] === "Choice 2"
+    if (!defaults && initial.some(Boolean)) throw Error()
+    evidence("Positions")
+    await positions.waitFor()
+    evidence("Name")
     await title.focus()
     await title.press("ControlOrMeta+a")
     await page.keyboard.insertText(settings.Name)

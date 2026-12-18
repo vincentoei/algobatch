@@ -1282,7 +1282,7 @@ test("Bahasa Indonesia preview offers verified reuse, revision and confirmed rem
   })
 })
 
-for (const outcome of ["wrong link", "verified", "wrong key"]) {
+for (const outcome of ["wrong link", "verified", "wrong key", "unexpected A", "unexpected B"]) {
   test("Single Module uses a read-only Company reference and checks " + outcome, async ({}, info) => {
     test.setTimeout(45000)
     const book = new ExcelJS.Workbook()
@@ -1313,11 +1313,15 @@ for (const outcome of ["wrong link", "verified", "wrong key"]) {
           writes.some(url => !url.endsWith("/edit/weighted?moduleId=m1"))) throw Error("Unexpected write")
       })
       if (outcome !== "wrong link") {
+        if (outcome.startsWith("unexpected")) await changeDashboard(desktop, `sessionStorage.unexpected = "${outcome.at(-1)}"`)
         if (outcome === "wrong key") await changeDashboard(desktop, 'sessionStorage.wrongKey = "yes"')
         await click("Approve automation plan")
         await click("Create and verify module")
         if (outcome === "verified") await expect(page.getByText("Verified module")).toBeVisible({ timeout: 15000 })
-        else await expect(page.getByRole("alert")).toContainText("Answer · B → A", { timeout: 15000 })
+        else if (outcome.startsWith("unexpected")) {
+          await expect(page.getByRole("alert")).toContainText("· Options", { timeout: 15000 })
+          await changeDashboard(desktop, 'if (sessionStorage.picked || sessionStorage.weighted || sessionStorage.input) throw Error("Touched unexpected content")')
+        } else await expect(page.getByRole("alert")).toContainText("Answer · B → A", { timeout: 15000 })
         expect(await desktop.evaluate(async () => {
           const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
           return recruiterPage.evaluate(() => [sessionStorage.creates, sessionStorage.touched])
@@ -1390,15 +1394,25 @@ if (sessionStorage.mode === "reference") {
     const saved = JSON.parse(sessionStorage.weighted || "null")
     document.body.insertAdjacentHTML("beforeend",
       '<input id="title" type=text aria-disabled=false value="Untitled Module">' +
-      '<input type=text placeholder="Pilih Kategori" value="Logic">' +
-      '<button id="job">Pilih Pekerjaan</button>' +
+      '<input id="category" type=text placeholder="Pilih Kategori"><button hidden id="logic">Logic</button>' +
+      '<button id="job">Pilih Tag Pekerjaan</button>' +
       '<div hidden role=dialog aria-modal=true id=picker><input placeholder="Cari"><button id=choose>BA</button><button id=pick>Simpan</button></div>' +
       '<button aria-selected=true>EN</button><button aria-selected=false>ID</button><button>1</button>' +
-      '<button disabled>1 Jawaban Benar</button><button>15m</button><button>Mudah</button>' +
+      '<button disabled>1 Jawaban Benar</button><button>15m</button><button id=level>Tidak Ada</button><button hidden id=easy>Mudah</button>' +
       '<iframe title="Rich Text Area" srcdoc="<body contenteditable=true></body>"></iframe>' +
       '<table><tbody></tbody></table><button id=add>Tambahkan Opsi</button><button id=save>Simpan</button>')
     const find = selector => document.querySelector(selector)
     const frame = find("iframe")
+    find("#level").onclick = () => find("#easy").hidden=false
+    find("#easy").onclick = () => {
+      find("#level").innerText = "Mudah"
+      find("#easy").hidden=true
+    }
+    find("#category").onclick = () => find("#logic").hidden=false
+    find("#logic").onclick = () => {
+      find("#category").value = "Logic"
+      find("#logic").hidden=true
+    }
     find("#job").onclick = () => find("#picker").hidden=false
     find("#choose").onclick = () => find("#pick").onclick = () => {
       find("#picker").hidden = true
@@ -1409,12 +1423,15 @@ if (sessionStorage.mode === "reference") {
     find("#add").onclick = add
     find("#save").onclick = () => {
       if (!sessionStorage.picked) throw Error()
-      sessionStorage.weighted = JSON.stringify({name:find("#title").value, question:frame.contentDocument.body.innerText,
+      sessionStorage.weighted = JSON.stringify({category:find("#category").value, level:find("#level").innerText,
+        name:find("#title").value, question:frame.contentDocument.body.innerText,
         options:Array.from(document.querySelectorAll("td input[type=text]"), o=>o.value),
         key:Array.from(document.querySelectorAll("td input[type=radio]")).findIndex(o=>o.checked)})
       document.body.insertAdjacentHTML("beforeend",'<div role=status>Modul berhasil disimpan</div>')
     }
     if (saved) {
+      find("#category").value=saved.category
+      find("#level").innerText=saved.level
       find("#title").value=saved.name
       find("#job").innerText="BA"
       frame.onload=()=>frame.contentDocument.body.innerText=saved.question
@@ -1423,6 +1440,12 @@ if (sessionStorage.mode === "reference") {
         find("tbody").rows[i].querySelector("input").value=v
         find("tbody").rows[i].querySelector("input[type=radio]").checked=i===(sessionStorage.wrongKey?0:saved.key)
       })
+    } else {
+      document.addEventListener("input", () => sessionStorage.input = "yes")
+      add()
+      add()
+      find("tbody").rows[0].querySelector("input").value = sessionStorage.unexpected === "A" ? "Existing" : "Choice 1"
+      find("tbody").rows[1].querySelector("input").value = sessionStorage.unexpected === "B" ? "Existing" : "Choice 2"
     }
   } else if (location.pathname === "/modules/edit/weighted") {
     document.addEventListener("input", () => sessionStorage.touched = "yes")
