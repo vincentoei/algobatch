@@ -998,7 +998,13 @@ const results = document.querySelector("section")
 if (query !== null) document.querySelector("input").value = query
 if (sessionStorage.mode === "stale") document.querySelector("input").value = "previous"
 document.querySelector("#group").textContent = company ? "Perusahaan" : "Algobash"
+const loading = sessionStorage.mode === "loading" && n === 1
+if (loading) {
+  results.setAttribute("aria-busy", "true")
+  results.innerHTML = "<p>No modules found</p>"
+}
 setTimeout(() => {
+  results.setAttribute("aria-busy", "false")
   if (query === null || !'Untitled Module'.includes(query)) {
     results.innerHTML = '<p>Maaf, kami tidak dapat menemukan modul Anda!</p>'
     return
@@ -1019,7 +1025,13 @@ setTimeout(() => {
   document.querySelector('main nav').innerHTML = sessionStorage.mode === "menu"
     ? (n < 3 ? '<a href="?page='+(n+1)+'">Next</a>' : '')
     : '<button>1</button><button>2</button><button>3</button>'
-}, 100)
+  if (sessionStorage.mode === "icons") {
+    const label = company ? "Next" : "Halaman berikutnya"
+    document.querySelector('main nav').innerHTML = company
+      ? '<button aria-label="'+label+'" '+(n === 3 ? "disabled" : "")+'>›</button>'
+      : '<a href="?page='+(n+1)+'" aria-label="'+label+'" aria-disabled="'+(n === 3)+'">›</a>'
+  }
+}, loading ? 750 : 100)
 </script>`
 
 test("Module Library clears persisted filters and searches both groups through numbered pages", async ({}, info) => {
@@ -1116,3 +1128,21 @@ test("Module Library stops on onboarding or conflicting identities and rechecks 
     await expect(page.getByRole("article")).toHaveCount(0)
   })
 })
+
+for (const [mode, scenario] of [
+  ["loading", "waits for busy results before accepting an empty message"],
+  ["icons", "follows icon-only pagination until Next is disabled"],
+]) {
+  test(`Module Library ${scenario}`, async ({}, info) => {
+    await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+      await connectFixture(page, desktop)
+      await recruiterClick(desktop, "Log in")
+      await recruiterClick(desktop, "Verify")
+      await expect(page.getByText(/Verified.*Example Labs/)).toBeVisible()
+      await changeDashboard(desktop, `sessionStorage.mode = "${mode}"`)
+      await page.getByRole("button", { name: "Module Library" }).click()
+      await page.getByRole("button", { name: "Search modules" }).click()
+      await expect(page.getByRole("article")).toHaveCount(12, { timeout: 10000 })
+    })
+  })
+}

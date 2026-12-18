@@ -28,7 +28,9 @@ async function readPage(page: Page, verify: () => Promise<void>, target: URL, so
   await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 15000 })
   const titles = page.locator('a[href*="show="]:visible p[title]:visible')
   const empty = page.getByText(/^(Maaf, kami tidak dapat menemukan modul Anda|Tidak ada modul|No modules found|Sorry, we could not find your module)[.!]?$/i)
-  await titles.first().or(empty).first().waitFor({ timeout })
+  // The dashboard can render its empty message while results are still loading.
+  const ready = page.locator(':visible:not([aria-busy="true"], [aria-busy="true"] *)')
+  await titles.or(empty).and(ready).first().waitFor({ timeout })
   await verify()
   const current = new URL(page.url())
   const query = target.searchParams.get("search")!
@@ -80,9 +82,12 @@ export async function searchLibrary(page: Page, verify: () => Promise<void>, que
         if (found.has(key)) throw Error("Repeated page")
         found.set(key, card)
       }
-      const next = new RegExp("^(?:" + (number + 1) + "|Next|Berikutnya)$", "i")
-      if (!await page.locator('button:visible:enabled,a[href]:visible').filter({ hasText: next })
-        .and(page.locator(':not([aria-disabled=true])')).count()) break
+      const pagination = page.getByRole("navigation", { name: /pagination|halaman/i })
+      const controls = await pagination.count() ? pagination : page
+      const next = new RegExp(`^(?:${number + 1}|Next(?: page)?|(?:Halaman )?Berikutnya)$`, "i")
+      const options = { name: next, disabled: false }
+      const advance = controls.getByRole("button", options).or(controls.getByRole("link", options))
+      if (!await advance.count()) break
     }
   }
   await verify()
