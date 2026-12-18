@@ -15,6 +15,7 @@ async function workbook() {
 function workspace(): Workspace {
   return {
     identity: { account: "ada@example.test", organization: "Example" }, library: [],
+    minimum: {}, step: {}, multiplePositions: true,
     limits: { Minutes: 30, Questions: 5, Options: 4, Modules: 2 },
     choices: { Category: ["Logic"], Positions: ["BA", "QA"], Difficulty: ["Easy"], Language: ["English"],
       "Randomize Questions": ["Yes", "No"], "Randomize Options": ["Yes", "No"], Scoring: ["Single"] },
@@ -79,6 +80,9 @@ test("only complete matching content earns a recommendation and changed keys req
   live.library.push({ source: "company", id: "42", name: "Logic", metadata: "1 question",
     content: { type: "Multiple Choice", questions: [question] } })
   expect(previewPlan(draft, live).modules[0].matches[0].recommended).toBe(true)
+  Object.assign(question, { I: "Another option" })
+  expect(previewPlan(draft, live).modules[0].matches[0].recommended).toBe(false)
+  Reflect.deleteProperty(question, "I")
   question.Answer = "B"
   expect(previewPlan(draft, live).modules[0].matches[0].recommended).toBe(false)
   question.Answer = "A"
@@ -114,6 +118,60 @@ test("unsupported Essay responses and randomization cannot bypass approval", asy
   draft.edit("Modules", "M4", "")
   draft.edit("Modules", "N4", "")
   expect(previewPlan(draft, live).ready).toBe(true)
+  expect(previewPlan(draft, live).modules[0].questions[0]["AI Scoring"]).toBe("None")
   draft.edit("Essay", "D4", "Hints")
   expect(previewPlan(draft, live).ready).toBe(false)
+})
+
+test("mixed approval binds the exact source, identity and imported content excluded by reuse", async () => {
+  const draft = await workbook()
+  draft.edit("Assessment", "A4", "Exam")
+  draft.edit("Assessment", "C4", "Yes")
+  draft.edit("Assessment", "D4", "No")
+  draft.edit("Modules", "A5", "B")
+  draft.edit("Modules", "B5", "SQL")
+  draft.edit("Modules", "C5", "Company")
+  const live = workspace()
+  live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
+  live.library.push({ name: "SQL", id: "42", source: "company", metadata: "20 min" },
+    { name: "SQL", id: "42", source: "algobash", metadata: "40 min" })
+  const choices = { 5: { action: "reuse", key: "company:42", acknowledged: true } } as const
+  const mixed = previewPlan(draft, live, choices)
+  expect(mixed.ready).toBe(true)
+  expect(mixed.modules.map(item => item.action)).toEqual(["create", "reuse"])
+  const company = live.library.shift()!
+  expect(previewPlan(draft, live, choices).ready).toBe(false)
+  live.library.push(company, { name: "Logic", id: "1", source: "company", metadata: "10 min" })
+  const reuse = { 4: { action: "reuse", key: "company:1", acknowledged: true, exclude: true },
+    ...choices } as const
+  const reviewed = previewPlan(draft, live, reuse)
+  expect(reviewed.ready).toBe(true)
+  draft.edit("Multiple Choice", "L4", "B")
+  expect(await approvePlan(reviewed, previewPlan(draft, live, reuse))).toBeUndefined()
+})
+
+test("live minimum, step and single-select constraints block invalid settings", async () => {
+  const draft = await workbook()
+  const live = workspace()
+  live.minimum = { Minutes: 21 }
+  live.multiplePositions = false
+  live.choices.Category.push("Logic")
+  expect(previewPlan(draft, live).modules[0].issues).toEqual(expect.arrayContaining(["Minutes", "Positions", "Category"]))
+  live.minimum.Minutes = 10
+  live.step = { Minutes: 3 }
+  expect(previewPlan(draft, live).modules[0].issues).toContain("Minutes")
+})
+
+test("a removed collision releases its suggested revision", async () => {
+  const draft = await workbook()
+  for (const [column, value] of Object.entries({ A: "BA2", B: "Logic v2", C: "New", D: "Multiple Choice", H: "20", I: "English" })) {
+    draft.edit("Modules", column + "5", value)
+  }
+  for (const [column, value] of Object.entries({ A: "BA2", B: "Next?", C: "Single", D: "Yes", E: "No", L: "A" })) {
+    draft.edit("Multiple Choice", column + "5", value)
+  }
+  const live = workspace()
+  live.library = ["Logic", "Logic v2"].map((name, i) => ({ name, id: String(i), source: "company", metadata: "" }))
+  const plan = previewPlan(draft, live, { 4: { action: "remove", exclude: true } })
+  expect(plan.modules[1].revision).toBe("Logic v3")
 })

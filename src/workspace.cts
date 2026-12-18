@@ -2,10 +2,15 @@ import type { Page } from "playwright-core"
 import type { ExistingModule } from "./library.cjs"
 import type { Identity } from "./recruiter.cjs"
 
+type Limits = Partial<Record<"Minutes" | "Questions" | "Options" | "Modules", number>>
+
 export type Workspace = {
   identity: Identity
   library: ExistingModule[]
-  limits: Partial<Record<"Minutes" | "Questions" | "Options" | "Modules", number>>
+  limits: Limits
+  minimum: Limits
+  step: Limits
+  multiplePositions: boolean
   choices: Record<string, string[]>
   operations: string[]
 }
@@ -25,11 +30,17 @@ export async function readControls(page: Page): Promise<Omit<Workspace, "library
       const matches = controls.filter(node => (node.getAttribute("aria-label") ?? node.labels?.[0]?.firstChild?.textContent)?.trim() === key)
       return matches.length === 1 ? matches[0] : undefined
     }
-    const limits: Workspace["limits"] = {}
+    const limits: Limits = {}
+    const minimum: Limits = {}
+    const step: Limits = {}
     for (const key of ["Minutes", "Questions", "Options", "Modules"] as const) {
       const input = control(key)
       if (input instanceof HTMLInputElement && input.type === "number" && Number.isSafeInteger(+input.max) && +input.max > 0) {
+        if (input.min && !Number.isSafeInteger(+input.min)) continue
+        if (input.step && input.step !== "any" && (!Number.isSafeInteger(+input.step) || +input.step < 1)) continue
         limits[key] = +input.max
+        minimum[key] = Number(input.min)
+        step[key] = input.step === "any" ? 1 : Number(input.step || 1)
       }
     }
     const choices: Workspace["choices"] = {}
@@ -49,6 +60,8 @@ export async function readControls(page: Page): Promise<Omit<Workspace, "library
       Assessment: ["New Assessment", "Asesmen Baru"], Reuse: ["Use module", "Gunakan modul"],
     }
     const operations = Object.entries(labels).filter(([, names]) => names.some(name => buttons.includes(name))).map(([key]) => key)
-    return { limits, choices, operations }
+    const positions = control("Positions")
+    const multiplePositions = positions instanceof HTMLSelectElement && positions.multiple
+    return { limits, minimum, step, multiplePositions, choices, operations }
   })
 }

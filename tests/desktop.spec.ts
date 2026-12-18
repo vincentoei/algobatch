@@ -1168,6 +1168,14 @@ for (const [mode, scenario] of [
   })
 }
 
+async function connectPreview(page: Page, desktop: ElectronApplication) {
+  await connectFixture(page, desktop)
+  await recruiterClick(desktop, "Log in")
+  await recruiterClick(desktop, "Verify")
+  await expect(page.getByText(/Verified.*Example Labs/)).toBeVisible()
+  await changeDashboard(desktop, 'sessionStorage.mode = "preview"')
+}
+
 test("Automation Preview rechecks before approval, invalidates drift and never writes to Algobash", async ({}, info) => {
   const book = new ExcelJS.Workbook()
   await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
@@ -1176,11 +1184,7 @@ test("Automation Preview rechecks before approval, invalidates drift and never w
   const path = info.outputPath("plan.xlsx")
   await book.xlsx.writeFile(path)
   await withDesktop(info.outputPath("profile"), async (page, desktop) => {
-    await connectFixture(page, desktop)
-    await recruiterClick(desktop, "Log in")
-    await recruiterClick(desktop, "Verify")
-    await expect(page.getByText(/Verified.*Example Labs/)).toBeVisible()
-    await changeDashboard(desktop, 'sessionStorage.mode = "preview"')
+    await connectPreview(page, desktop)
     const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 5000 })
     await click("New Import")
     await page.locator('input[type=file]').setInputFiles(path)
@@ -1200,6 +1204,11 @@ test("Automation Preview rechecks before approval, invalidates drift and never w
     await page.getByLabel(/content could not be verified/).check()
     await approve.click()
     await expect(page.getByText(/Approved locally.*[a-f0-9]{64}/)).toBeVisible()
+    await changeDashboard(desktop, 'sessionStorage.capacity = "1"')
+    await click("Check organization")
+    await expect(page.getByText(/Workspace changed/)).toBeVisible()
+    await expect(page.getByText(/Approved locally/)).toHaveCount(0)
+    await expect(approve).toBeDisabled()
     await click("Back to validation")
     await click("Continue")
     await expect(page.getByText(/Approved locally/)).toHaveCount(0)
@@ -1218,11 +1227,7 @@ test("Bahasa Indonesia preview offers verified reuse, revision and confirmed rem
   const path = info.outputPath("plan.xlsx")
   await book.xlsx.writeFile(path)
   await withDesktop(info.outputPath("profile"), async (page, desktop) => {
-    await connectFixture(page, desktop)
-    await recruiterClick(desktop, "Log in")
-    await recruiterClick(desktop, "Verify")
-    await expect(page.getByText(/Verified.*Example Labs/)).toBeVisible()
-    await changeDashboard(desktop, 'sessionStorage.mode = "preview"')
+    await connectPreview(page, desktop)
     const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 5000 })
     await click("Settings")
     await page.getByLabel("Display language").selectOption("id")
@@ -1233,6 +1238,8 @@ test("Bahasa Indonesia preview offers verified reuse, revision and confirmed rem
     await click("Periksa organisasi")
     const approve = page.getByRole("button", { name: "Setujui rencana otomatisasi" })
     await expect(approve).toBeDisabled()
+    await expect(page.getByText(/Batas organisasi · Menit 1–25/)).toBeVisible()
+    await expect(page.getByRole("heading", { name: "Asesmen", exact: true })).toBeVisible()
     await click("Buat revisi · Untitled Module v2")
     await expect(approve).toBeEnabled()
     await click("Hapus dari rencana")

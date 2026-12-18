@@ -83,6 +83,18 @@ export function moduleNameKey(name: string) {
   return name.trim().toLowerCase()
 }
 
+export function revisionBase(name: string) {
+  return name.trim().replace(/\s+v\d+$/i, "")
+}
+
+export function availableRevision(name: string, taken: Set<string>) {
+  const base = revisionBase(name)
+  if (!base) return
+  let version = 2
+  while (taken.has(moduleNameKey(base + " v" + version))) version++
+  return base + " v" + version
+}
+
 function moduleNaming(fields: Record<string, Value>) {
   const isNew = text(fields.Source) === "New"
   const role = text(fields.Role)

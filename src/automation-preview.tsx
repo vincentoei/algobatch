@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { Button } from "./components/ui/button"
 import { moduleKey } from "./module-key"
-import { approvePlan, previewPlan, type Decision, type Decisions, type Workspace } from "./preview"
+import { approvePlan, previewPlan, samePlan, type Decision, type Decisions, type Workspace } from "./preview"
 import type { Language } from "./preload.cjs"
 import type { WorkbookDraft } from "./workbook"
 import { fixes } from "./workbook-validation"
@@ -41,10 +41,24 @@ const copy = {
   },
 }
 
-function Settings({ fields }: { fields: Record<string, string> }) {
+const indonesian = new Map(Object.entries({
+  Minutes: "Menit", Questions: "Soal", Options: "Pilihan", Modules: "Modul", Assessment: "Asesmen",
+  Title: "Judul", Deadline: "Tenggat", Webcam: "Kamera", Screen: "Layar", "Expected Minutes": "Perkiraan menit",
+  "Passing Score": "Nilai kelulusan", Category: "Kategori", Positions: "Posisi", Language: "Bahasa",
+  Difficulty: "Kesulitan", Name: "Nama", Type: "Jenis", Source: "Sumber", Role: "Peran", Level: "Tingkat",
+  "Randomize Questions": "Acak soal", "Randomize Options": "Acak pilihan", Scoring: "Penilaian",
+  "Multiple Choice": "Pilihan Ganda", Essay: "Esai", Question: "Soal", "AI Scoring": "Penilaian AI",
+  Description: "Deskripsi", Instructions: "Petunjuk", "AI Guidance": "Panduan AI", Format: "Format",
+}))
+
+function label(key: string, language: Language) {
+  return language === "id" ? indonesian.get(key) ?? key : key
+}
+
+function Settings({ fields, language }: { fields: Record<string, string>, language: Language }) {
   return <dl className="grid gap-1 sm:grid-cols-2">
     {Object.entries(fields).filter(([, value]) => value.trim()).map(([key, value]) =>
-      <div key={key}><dt className="inline text-slate-600">{key} · </dt><dd className="inline whitespace-pre-wrap">{value}</dd></div>)}
+      <div key={key}><dt className="inline text-slate-600">{label(key, language)} · </dt><dd className="inline whitespace-pre-wrap">{value}</dd></div>)}
   </dl>
 }
 
@@ -67,7 +81,7 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
       setLive(fresh)
       if (plan) {
         const next = previewPlan(draft, fresh, choices)
-        if (JSON.stringify(plan) !== JSON.stringify(next)) {
+        if (!samePlan(plan, next)) {
           setChoices({})
           setNotice("changed")
         } else if (approve) setApproval(await approvePlan(plan, next))
@@ -81,7 +95,7 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
 
   function status(issues: string[]) {
     if (!issues.length) return <p className="text-teal-800">{t.supported}</p>
-    const labels = issues.map(key => Object.hasOwn(t, key) ? t[key as keyof typeof t] : key)
+    const labels = issues.map(key => Object.hasOwn(t, key) ? t[key as keyof typeof t] : label(key, language))
     return <p className="text-red-800">{t.unsupported} · {labels.join(", ")}</p>
   }
 
@@ -93,7 +107,12 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
     {plan && <fieldset disabled={busy} className="min-w-0 space-y-3">
       <strong>{plan.workspace.identity.organization} · {plan.workspace.identity.account}</strong>
       <p>{t.limits} · {(["Minutes", "Questions", "Options", "Modules"] as const)
-        .map(key => key + " " + (plan.workspace.limits[key] ?? t.unknown)).join(" · ")}</p>
+        .map(key => {
+          const { limits, minimum, step } = plan.workspace
+          const range = limits[key] ? [minimum[key] || 1, limits[key]].join("–") : t.unknown
+          const increment = (step[key] ?? 1) > 1 ? " (+" + step[key] + ")" : ""
+          return label(key, language) + " " + range + increment
+        }).join(" · ")}</p>
       {plan.modules.map((item, index) => {
         const choice = choices[item.number]
         function choose(next?: Decision) {
@@ -107,7 +126,9 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
         return <article key={item.number} className="space-y-2 border-t border-slate-200 pt-3">
           <h3 className="font-semibold">{index + 1}. {t[item.action]} · {item.settings?.Name ?? item.name}</h3>
           {status(item.issues)}
-          {item.settings && <Settings fields={item.settings} />}
+          {item.settings && <Settings language={language} fields={item.settings} />}
+          {item.settings?.Type.trim() === "Essay" && item.questions.map((question, i) =>
+            <Settings key={i} language={language} fields={{ Format: question.Format, "AI Scoring": question["AI Scoring"] }} />)}
           {!!item.matches.length && <label className="block">{t.existing}
             <select className="ml-2 max-w-full rounded border p-2" value={choice?.key ?? ""}
               onChange={event => choose(event.target.value ? { action: "reuse", key: event.target.value } : undefined)}>
@@ -134,8 +155,8 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
         </article>
       })}
       {plan.assessment && <>
-        <h3 className="border-t border-slate-200 pt-3 font-semibold">Assessment</h3>
-        <Settings fields={plan.assessment} />
+        <h3 className="border-t border-slate-200 pt-3 font-semibold">{label("Assessment", language)}</h3>
+        <Settings language={language} fields={plan.assessment} />
         <p>{t.local}</p>
         <p className="text-amber-900">{t.assisted} · {t.review}</p>
       </>}

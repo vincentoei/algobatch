@@ -1,5 +1,5 @@
 import { isLevel, parsePreset, type Preset } from "./preset.js"
-import { moduleNameKey, parseMinutes, validateWorkbook, type Finding } from "./workbook-validation"
+import { availableRevision, revisionBase, moduleNameKey, parseMinutes, validateWorkbook, type Finding } from "./workbook-validation"
 import JSZip from "jszip"
 import { SaxesParser } from "saxes"
 import ExcelJS from "exceljs"
@@ -142,10 +142,6 @@ function literalText(cell: ExcelJS.Cell) {
 // Only revisions chosen in Algobatch follow naming fields. A typed name can look identical.
 const revisionNote = "Algobatch · Automatic version / Versi otomatis"
 
-function revisionBase(name: string) {
-  return name.trim().replace(/\s+v\d+$/i, "")
-}
-
 function mappedDifficulty(preset: Preset, level: string) {
   return isLevel(level) ? preset[level] : preset.difficulty
 }
@@ -198,12 +194,7 @@ export class WorkbookDraft {
     const module = this.naming.get(row)
     if (!module?.isNew) return
     const name = pending === undefined ? module.name : pending.trim() || module.generated
-    const base = revisionBase(name)
-    if (!base) return
-    const known = new Set([...this.naming.values()].map(item => moduleNameKey(item.name)))
-    let version = 2
-    while (known.has(moduleNameKey(base + " v" + version))) version++
-    return base + " v" + version
+    return availableRevision(name, new Set([...this.naming.values()].map(item => moduleNameKey(item.name))))
   }
 
   applyVersion(row: number, pending: string) {
