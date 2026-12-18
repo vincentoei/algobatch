@@ -1027,7 +1027,8 @@ setTimeout(() => {
     Array.from({length: 2}, (_, i) => {
       const id = 'm'+(4*(n-1)+i*2+(company?1:2))
       const route = visit === 4 ? '/modules/edit/sql?questionId=q1&moduleId=' : '/modules/view/sql?moduleId='
-      const name = sessionStorage.mode === "menu" ? "Algobash" : "Untitled Module"
+      const name = sessionStorage.persisted && id === "m1" ? "Logic 12" :
+        sessionStorage.mode === "menu" ? "Algobash" : "Untitled Module"
       if (sessionStorage.mode === "preview" && id === "m1") {
         const headers = ["Question","Scoring",..."ABCDEFGH","Answer",...[..."ABCDEFGH"].map(key => "Score "+key)]
         const values = ["Test?","Single","Yes","No","","","","","","","A"]
@@ -1284,6 +1285,7 @@ async function singleModule(info: import("@playwright/test").TestInfo,
     await click(id ? "Impor Baru" : "New Import")
     await page.locator('input[type=file]').setInputFiles(path)
     await click(id ? "Lanjutkan" : "Continue")
+    await changeDashboard(desktop, 'sessionStorage.fault = "menu"')
     await click(id ? "Periksa organisasi" : "Check organization")
     await click(id ? "Setujui rencana otomatisasi" : "Approve automation plan")
     await expect(page.getByText(/Approved locally|Disetujui secara lokal/)).toBeVisible()
@@ -1296,13 +1298,20 @@ test("Single Module blocks workspace drift after approval before any creation", 
     await changeDashboard(desktop, 'sessionStorage.capacity = "2"')
     await page.getByRole("button", { name: "Create and verify module" }).click({ timeout: 3000 })
     await expect(page.getByRole("alert")).toContainText("Workspace changed")
+    await expect(page.getByText(/Approved locally/)).toHaveCount(0)
     expect(await desktop.evaluate(() => (globalThis as typeof globalThis & { writes: string[] }).writes)).toEqual([])
   })
 })
 
 const editorFixture = `<script>
 if (sessionStorage.mode === "preview") {
-  document.querySelector("button + input[aria-label=Minutes]").previousElementSibling.onclick = () => {
+  const choice = document.querySelector("button + input[aria-label=Minutes]").previousElementSibling
+  if (sessionStorage.fault === "menu") {
+    choice.hidden = true
+    choice.insertAdjacentHTML("beforebegin", '<button aria-haspopup="menu" aria-expanded="false">Module Baru</button>')
+    choice.previousElementSibling.onclick = () => { choice.hidden = false }
+  }
+  choice.onclick = () => {
     sessionStorage.creates = Number(sessionStorage.creates || 0) + 1
     location.href = "/modules/edit/weighted?moduleId=new-" + sessionStorage.creates
   }
@@ -1316,9 +1325,10 @@ if (sessionStorage.mode === "preview") {
       ["Language", "Difficulty", "Category", "Randomize Questions", "Randomize Options", "Scoring"].map(key =>
         '<select aria-label="'+key+'"><option>Other</option>'+document.querySelector("select[aria-label='"+key+"']").innerHTML+'</select>').join("") +
       '<button type=button onclick="jobs.showModal()">Positions</button><output aria-label="Positions"></output>' +
+      '<nav aria-label="Questions"><button>1</button></nav>' +
       '<iframe hidden title="Rich Text Area"></iframe><iframe title="Rich Text Area"></iframe>' +
       '<fieldset><legend>Options</legend>'+["A","B","C"].map(letter =>
-        '<input aria-disabled="true" aria-label="'+letter+'"><input type=radio name=answer>').join("")+'</fieldset>' +
+        '<input aria-disabled="true" aria-label="'+letter+'"><input type=radio name=answer value="'+letter+'">').join("")+'</fieldset>' +
       '<button type=button id=save>simpan</button></form>' +
       '<dialog id=jobs aria-label="Positions"><label><input type=checkbox>BA</label><button>Simpan</button></dialog>')
     const form = document.querySelector("form")
@@ -1331,12 +1341,20 @@ if (sessionStorage.mode === "preview") {
     const radios = [...form.querySelectorAll("input[type=radio]")]
     fields.forEach(field => { if (saved[field.ariaLabel]) field.value = saved[field.ariaLabel] })
     radios.forEach((radio,i) => radio.checked = saved.answer === i)
+    if (saved.Name && fault === "swapped") {
+      radios[1].value = "C"
+      radios[2].value = "B"
+    }
+    if (saved.Name && fault === "extra") form.querySelector("nav").insertAdjacentHTML("beforeend", "<button>2</button>")
+    if (fault === "drift") jobs.querySelector("input").onchange = () =>
+      history.replaceState({}, "", "?moduleId=m1")
     if (saved.Name && fault === "multiple") {
       radios[0].name = "unexpected"
       radios[0].checked = true
     }
     if (fault === "orphan") form.querySelector("[aria-label=Name]").remove()
     jobs.querySelector("button").onclick = () => {
+      sessionStorage.pickerSaved = "yes"
       if (jobs.querySelector("input").checked) form.querySelector("output").value = "BA"
       jobs.close()
     }
@@ -1363,10 +1381,18 @@ test("Single Module verifies the persisted editor and links to its identity", as
           saved.prompt !== "Choose λ\\n  x" || saved.answer !== 1 || saved.C !== "Three" ||
           saved.Minutes !== "20" || saved.Scoring !== "Single") throw Error("Incorrect persisted module")
     }`)
+    await page.getByRole("link", { name: "Verified module" }).click()
+    await expect.poll(() => desktop.evaluate(() => {
+      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+      return recruiterPage.url()
+    })).toContain("moduleId=new-1")
   })
 })
 
 for (const [fault, message] of [
+  ["swapped", "Could not verify. Check the module in Algobash. · Answer"],
+  ["extra", "Questions · 1 → 2"],
+  ["drift", "Could not verify. Check the module in Algobash. · moduleId"],
   ["answer", "Kunci jawaban · B → A"],
   ["multiple", "Answer · B → A, B"],
   ["minutes", "Minutes · 20 → 15"],
@@ -1382,6 +1408,12 @@ for (const [fault, message] of [
       await expect(page.getByRole("alert")).toContainText(message, { timeout: 12000 })
       await expect(page.getByRole("alert").getByRole("link")).toHaveAttribute("href", /moduleId=new-1$/)
       await expect(page.getByRole("link", { name: /Verified module|Modul terverifikasi/ })).toHaveCount(0)
+      if (fault === "silent") {
+        await changeDashboard(desktop, 'sessionStorage.persisted = "yes"')
+        await page.getByRole("button", { name: "Check organization" }).click()
+        await expect(page.getByRole("link", { name: /Creation already/ })).toHaveAttribute("href", /moduleId=new-1$/)
+      }
+      if (fault === "drift") await changeDashboard(desktop, 'if (sessionStorage.pickerSaved) throw Error("Wrong record")')
       if (fault === "hidden" || fault === "orphan") {
         await changeDashboard(desktop, 'if (sessionStorage.saved) throw Error("Unexpected save")')
       }

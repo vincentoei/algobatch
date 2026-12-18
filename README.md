@@ -91,7 +91,7 @@ Leave Assessment blank and prepare one new Multiple Choice Module with one
 Single question. After approval, **Create and verify module** rechecks the
 plan and starts the remote write. Keep Chromium open and leave the editor
 alone until verification ends. The result links to the captured Module in
-your default browser, which may require a separate sign-in.
+the same isolated Chromium session.
 
 A difference shows the field and approved → observed values. A missing
 confirmation or unavailable field leaves the Module unverified. Inspect

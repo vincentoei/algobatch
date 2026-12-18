@@ -1,3 +1,4 @@
+import { letters } from "./workbook-validation.js"
 import type { Page } from "playwright-core"
 import type { CreationResult } from "./preload.cjs"
 import type { singleCreation } from "./preview.js"
@@ -22,15 +23,15 @@ const textFields = ["Name", "Minutes", "Description", "Instructions"]
 const selects = ["Language", "Difficulty", "Category", "Randomize Questions", "Randomize Options", "Scoring"]
 
 export function approvedFields({ settings, question }: Creation) {
-  const options = [..."ABCDEFGH"].map(letter => question[letter]).filter(value => value.trim())
+  const options = letters.map(letter => question[letter]).filter(value => value.trim())
   const answer = question.Answer.trim().toUpperCase()
-  if (!question.Question.trim() || options.length < 2 || options.some((value, i) => value !== question["ABCDEFGH"[i]]) ||
-    !/^[A-H]$/.test(answer) || answer.charCodeAt(0) - 65 >= options.length) throw Error()
+  if (!question.Question.trim() || options.length < 2 || options.some((value, i) => value !== question[letters[i]]) ||
+    !/^[A-H]$/.test(answer) || letters.indexOf(answer) >= options.length) throw Error()
   return { options, answer, jobs: settings.Positions.split("|").map(job => job.trim()) }
 }
 
 export async function createModule(page: Page, creation: Creation, existing: Set<string>,
-  verify: () => Promise<void>, checkpoint: Checkpoint): Promise<CreationResult> {
+  verify: (picker?: boolean) => Promise<void>, checkpoint: Checkpoint): Promise<CreationResult> {
   const { settings, question } = creation
   const { options, answer, jobs } = approvedFields(creation)
   const expected: Record<string, string> = { ...settings, Minutes: String(Number(settings.Minutes)), Scoring: "Single" }
@@ -45,15 +46,15 @@ export async function createModule(page: Page, creation: Creation, existing: Set
   let url: string | undefined
   try {
     await verify()
-    await page.getByRole("button", { name: type }).click()
+    await page.getByRole("button", { name: type }).click({ noWaitAfter: true })
     await page.waitForURL(target => !!editorId(target.href), { waitUntil: "commit" })
     url = page.url()
     const id = editorId(url)
     if (!id || existing.has(id)) return { state: "changed" }
     checkpoint("created", url)
-    async function checkIdentity() {
+    async function checkIdentity(picker = false) {
       evidence = "moduleId"
-      await verify()
+      await verify(picker)
       if (editorId(page.url()) !== id) throw Error()
     }
     await form.waitFor()
@@ -70,14 +71,17 @@ export async function createModule(page: Page, creation: Creation, existing: Set
     await form.getByRole("button", { name: positions }).click()
     const dialog = page.getByRole("dialog", { name: positions })
     for (const job of jobs) await dialog.getByRole("checkbox", { name: job, exact: true }).check()
+    await checkIdentity(true)
+    evidence = "Positions"
     checkpoint("picker", url)
     await dialog.getByRole("button", { name: save }).click()
     await dialog.waitFor({ state: "hidden" })
+    await checkIdentity()
     evidence = "Question"
     await frame.fill(question.Question)
     await frame.blur()
     for (const [index, value] of options.entries()) {
-      evidence = "ABCDEFGH"[index]
+      evidence = letters[index]
       if (await inputs.count() === index) await form.getByRole("button", { name: /^(Add option|Tambah pilihan)$/i }).click()
       const input = inputs.nth(index)
       await input.focus()
@@ -85,8 +89,15 @@ export async function createModule(page: Page, creation: Creation, existing: Set
       await page.keyboard.insertText(value)
       await input.press("Tab")
     }
-    evidence = "Answer"
-    await radios.nth(answer.charCodeAt(0) - 65).check()
+    async function checkAssociations() {
+      evidence = "Answer"
+      const labels = await inputs.evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label")))
+      const values = await radios.evaluateAll(nodes => nodes.map(node => node.getAttribute("value")))
+      if (labels.length !== options.length || values.length !== options.length ||
+        labels.some((label, i) => label !== letters[i] || values[i] !== label)) throw Error()
+    }
+    await checkAssociations()
+    await radios.nth(letters.indexOf(answer)).check()
 
     function difference(expected: string, observed: string): CreationResult {
       return { state: "difference", field: evidence, expected, observed, url }
@@ -107,20 +118,25 @@ export async function createModule(page: Page, creation: Creation, existing: Set
       evidence = "Positions"
       const picked = await form.locator('output:is([aria-label="Positions"],[aria-label="Posisi"]):visible').innerText()
       if (picked.split(/[,|]/).map(job => job.trim()).sort().join("|") !== [...jobs].sort().join("|")) return difference(jobs.join(", "), picked)
+      evidence = "Questions"
+      const questions = form.getByRole("navigation", { name: /^(Questions|Soal)$/i }).getByRole("button")
+      const count = await questions.count()
+      if (!count) throw Error()
+      if (count !== 1) return difference("1", String(count))
       evidence = "Question"
       const prompt = await frame.innerText()
       if (prompt !== question.Question) return difference(question.Question, prompt)
       evidence = "Options"
       if (await inputs.count() !== options.length) return difference(String(options.length), String(await inputs.count()))
-      if (await radios.count() !== options.length) throw Error()
+
       for (const [index, value] of options.entries()) {
-        evidence = "ABCDEFGH"[index]
+        evidence = letters[index]
         const observed = await inputs.nth(index).inputValue()
         if (observed !== value) return difference(value, observed)
       }
-      evidence = "Answer"
-      const checked = await radios.evaluateAll(nodes => nodes.flatMap((node, i) =>
-        (node as HTMLInputElement).checked ? ["ABCDEFGH"[i]] : []))
+      await checkAssociations()
+      const checked = await radios.evaluateAll(nodes => nodes.flatMap(node =>
+        (node as HTMLInputElement).checked ? [(node as HTMLInputElement).value] : []))
       if (checked.join() !== answer) return difference(answer, checked.join(", "))
       await checkIdentity()
     }
@@ -132,6 +148,7 @@ export async function createModule(page: Page, creation: Creation, existing: Set
     checkpoint("saving", url)
     await form.getByRole("button", { name: save }).click()
     await confirmation.waitFor()
+    evidence = "moduleId"
     await page.goto(url, { waitUntil: "domcontentloaded" })
     await form.waitFor()
     const persisted = await compare()

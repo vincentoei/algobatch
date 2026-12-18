@@ -185,7 +185,7 @@ export function validateWorkbook(sheets: Sheet[]) {
   return { errors, warnings, naming }
 }
 
-const letters = [..."ABCDEFGH"]
+export const letters = [..."ABCDEFGH"]
 
 function checkChoice(fields: Record<string, Value>, report: Report, warn: Report) {
   if (!text(fields.Question)) report("Question", "required")

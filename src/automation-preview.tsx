@@ -89,8 +89,11 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
       const fresh = await window.recruiter.workspace()
       if (!fresh) throw Error()
       setLive(fresh)
+      const next = previewPlan(draft, fresh, choices)
+      if (next.modules.length === 1 && next.modules[0].issues.includes("collision")) {
+        setResult(await window.recruiter.attempt(next.modules[0].name) ?? undefined)
+      }
       if (plan) {
-        const next = previewPlan(draft, fresh, choices)
         if (!samePlan(plan, next)) {
           setChoices({})
           setNotice("changed")
@@ -127,6 +130,7 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
         const choice = choices[item.number]
         function choose(next?: Decision) {
           setApproval(undefined)
+          setResult(undefined)
           setNotice(undefined)
           const updated = { ...choices }
           if (next) updated[item.number] = next
@@ -178,16 +182,30 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
       {approval && singleCreation(plan) && !result && <Button disabled={busy} onClick={async () => {
         setBusy(true)
         try {
-          if (JSON.stringify(plan) !== approval.snapshot) return setNotice("changed")
-          setResult(await window.recruiter.createModule({
+          if (JSON.stringify(plan) !== approval.snapshot) {
+            setApproval(undefined)
+            return setNotice("changed")
+          }
+          const outcome = await window.recruiter.createModule({
             sheets: draft.sheets, decisions: choices, fingerprint: approval.fingerprint,
-          }))
+          })
+          if (outcome.state === "changed") {
+            setApproval(undefined)
+            setChoices({})
+            setLive(undefined)
+            setNotice("changed")
+          } else setResult(outcome)
         } catch { setNotice("error") }
         finally { setBusy(false) }
       }}>{t.execute}</Button>}
       {result && <p role={result.state === "verified" ? "status" : "alert"}>
-        {result.url ? <a href={result.url} target="_blank" rel="noreferrer" className="underline">{t[result.state]}</a> : t[result.state]}
-        {result.field && " · " + label(result.field, language)}
+        {"url" in result && result.url ? <a href={result.url} className="underline" onClick={async event => {
+          event.preventDefault()
+          const name = plan.modules[0].settings?.Name ?? plan.modules[0].name
+          if (!await window.recruiter.openModule(name, event.currentTarget.href).catch(() => false)) setNotice("error")
+        }}>{t[result.state]}</a> : t[result.state]}
+        {result.state === "pending" && " · " + label(result.stage, language)}
+        {"field" in result && " · " + label(result.field, language)}
         {result.state === "difference" && <span className="whitespace-pre-wrap"> · {result.expected || "∅"} → {result.observed || "∅"}</span>}
       </p>}
     </fieldset>}

@@ -15,14 +15,18 @@ const authentication = /^\/(?:login|2fa|verify|otp|auth)\/?$/
 const modules = new Map<string, "en" | "id">([["Modules", "en"], ["Modul", "id"]])
 const assessments = new Map<string, "en" | "id">([["Assessments", "en"], ["Asesmen", "id"]])
 
-function allowed(url: string) {
+function allowed(url: string, editor = false) {
+  if (editor && editorId(url)) return true
   const target = new URL(url)
   return target.origin === origin && (dashboard.test(target.pathname) || authentication.test(target.pathname))
     && !/participant|invitation|invite|candidate/i.test(target.search + target.hash)
 }
 
-async function inspect(page: Page, identity: Identity, openMenu: boolean, library = false, editor = false): Promise<Status> {
-  if (!allowed(page.url()) && !(editor && editorId(page.url()))) return { state: "blocked" }
+type Inspection = { openMenu?: boolean, library?: boolean, editor?: boolean, picker?: boolean }
+
+async function inspect(page: Page, identity: Identity, options: Inspection = {}): Promise<Status> {
+  const { library, editor, picker } = options
+  if (!allowed(page.url(), editor)) return { state: "blocked" }
   const snapshot = await page.evaluate(allowMenu => {
     const visible = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector))
       .filter(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true })
@@ -52,16 +56,16 @@ async function inspect(page: Page, identity: Identity, openMenu: boolean, librar
       url: location.href, expired, challenge, login, overlay, organization, modules, assessments,
       account: accounts.length === 1 ? accounts[0] : undefined,
     }
-  }, openMenu)
-  if ((!allowed(snapshot.url) && !(editor && editorId(snapshot.url))) || page.url() !== snapshot.url) return { state: "blocked" }
-  if (snapshot.opened) return inspect(page, identity, false, library)
+  }, !!options.openMenu)
+  if (!allowed(snapshot.url, editor) || page.url() !== snapshot.url) return { state: "blocked" }
+  if (snapshot.opened) return inspect(page, identity, { library })
   if (snapshot.challenge) return { state: "challenge" }
   if (snapshot.login) return { state: "login" }
   if (snapshot.expired || authentication.test(new URL(snapshot.url).pathname)) return { state: "paused" }
   const moduleLanguage = modules.get(snapshot.modules ?? "")
   const assessmentLanguage = assessments.get(snapshot.assessments ?? "")
   const absentOnLibrary = library && new URL(snapshot.url).pathname === "/modules" && snapshot.organization === undefined
-  if (snapshot.overlay || snapshot.account !== identity.account || (!absentOnLibrary && snapshot.organization !== identity.organization)
+  if ((snapshot.overlay && !picker) || snapshot.account !== identity.account || (!absentOnLibrary && snapshot.organization !== identity.organization)
     || !moduleLanguage || !assessmentLanguage) return { state: "blocked" }
   return { state: "verified", identity, locale: moduleLanguage === assessmentLanguage ? moduleLanguage : "mixed" }
 }
@@ -77,9 +81,10 @@ export class Recruiter {
   private denied = false
   private cleanup = false
   private editing = false
+  private reviewUrl?: string
 
   private permitted(url: string) {
-    return allowed(url) || (this.editing && !!editorId(url))
+    return allowed(url, this.editing || url === this.reviewUrl)
   }
 
   constructor(private executablePath: string, private store: SessionStore) {}
@@ -130,7 +135,10 @@ export class Recruiter {
     if (this.cleanup) return { state: "cleanup" }
     if (!this.identity) return { state: "offline" }
     if (!this.page || this.page.isClosed()) return { state: "failed" }
-    let status: Status = this.denied ? { state: "blocked" } : await inspect(this.page, this.identity, this.openMenu && !this.needsLogin)
+    if (this.page.url() !== this.reviewUrl) this.reviewUrl = undefined
+    let status: Status = this.denied ? { state: "blocked" } : await inspect(this.page, this.identity, {
+      openMenu: this.openMenu && !this.needsLogin, editor: !!this.reviewUrl,
+    })
     if (status.state === "login" || status.state === "challenge") {
       this.openMenu = true
       this.needsLogin = false
@@ -163,7 +171,7 @@ export class Recruiter {
     // The library omits the workspace heading. Check the signed-in account on
     // every page and require full Dashboard verification before releasing results.
     const verify = async () => {
-      if (this.denied || this.needsLogin || (await inspect(page, identity, true, true)).state !== "verified") {
+      if (this.denied || this.needsLogin || (await inspect(page, identity, { openMenu: true, library: true })).state !== "verified") {
         throw Error("Unverified library")
       }
     }
@@ -184,6 +192,13 @@ export class Recruiter {
     const page = this.page
     if (!page || !this.identity) throw Error("Offline")
     const library = await this.search("")
+    const menu = page.getByRole("button", { name: /^(New Module|Module Baru|Modul Baru)$/i, expanded: false })
+      .and(page.locator('[aria-haspopup="menu"]'))
+    if (await menu.count()) {
+      if (await page.locator("[data-tutorial]:visible,[data-onboarding]:visible,[data-demo]:visible").count()) throw Error()
+      await menu.click({ timeout: 4000 })
+      await page.getByRole("button", { name: /^(Multiple Choice|Pilihan Ganda)$/i }).waitFor({ timeout: 4000 })
+    }
     const controls = await readControls(page)
     if ((await this.check()).state !== "verified") throw Error("Unverified workspace")
     return { identity: this.identity, library, ...controls }
@@ -192,8 +207,10 @@ export class Recruiter {
   async create(creation: Creation, existing: Set<string>, checkpoint: Checkpoint) {
     const { page, identity } = this
     if (!page || !identity) throw Error()
-    const verify = async () => {
-      if (this.denied || this.needsLogin || (await inspect(page, identity, false, false, true)).state !== "verified" ||
+    const verify = async (picker = false) => {
+      const status = await inspect(page, identity, { editor: true, picker })
+      if (["login", "challenge", "paused"].includes(status.state)) this.needsLogin = true
+      if (this.denied || this.needsLogin || status.state !== "verified" ||
         await page.locator("[data-tutorial]:visible,[data-onboarding]:visible,[data-demo]:visible").count()) throw Error()
     }
     this.editing = true
@@ -210,6 +227,16 @@ export class Recruiter {
     }
   }
 
+  async openModule(url: string) {
+    const page = this.page
+    if (!page || !editorId(url)) return false
+    this.reviewUrl = url
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 10000 })
+    if (page.url() !== url || (await this.check()).state !== "verified") return false
+    await page.bringToFront()
+    return true
+  }
+
   async signOut() {
     this.cleanup = true
     try {
@@ -222,6 +249,7 @@ export class Recruiter {
 
   async close() {
     await this.browser?.close()
+    this.reviewUrl = undefined
     this.browser = this.page = this.identity = undefined
     this.verified = this.paused = this.needsLogin = this.denied = false
     this.openMenu = true

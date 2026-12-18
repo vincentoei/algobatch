@@ -42,10 +42,16 @@ contextBridge.exposeInMainWorld("workbook", workbook)
 
 export type Selection = Pick<ExistingModule, "source" | "id" | "name">
 
-export type CreationResult = { state: "operator" | "changed" | "error" | "verified" | "pending" | "difference" | "missing"
-  field?: string, url?: string, expected?: string, observed?: string }
+export type CreationResult =
+  | { state: "operator" | "changed" | "error" }
+  | { state: "verified", url: string }
+  | { state: "pending", stage: string, url?: string }
+  | { state: "missing", field: string, url?: string }
+  | { state: "difference", field: string, url?: string, expected: string, observed: string }
 
 const recruiter = {
+  openModule: (name: string, url: string): Promise<boolean> => ipcRenderer.invoke("recruiter", "openModule", { name, url }),
+  attempt: (name: string): Promise<CreationResult | null> => ipcRenderer.invoke("recruiter", "attempt", name),
   createModule: (approval: { sheets: Sheet[], decisions: Decisions, fingerprint: string }): Promise<CreationResult> =>
     ipcRenderer.invoke("recruiter", "createModule", approval),
   workspace: (): Promise<Workspace | null> => ipcRenderer.invoke("recruiter", "workspace"),

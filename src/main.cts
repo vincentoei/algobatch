@@ -8,7 +8,7 @@ import { SessionStore } from "./session.js"
 import { Recruiter } from "./recruiter.cjs"
 import { chromium } from "playwright-core"
 import { parsePreset } from "./preset.js"
-import { app, BrowserWindow, dialog, shell, ipcMain, Menu, safeStorage, session } from "electron"
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, session } from "electron"
 import { chmodSync, readFileSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -138,10 +138,7 @@ function openDashboard() {
       sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false,
     },
   })
-  window.webContents.setWindowOpenHandler(({ url }) => {
-    if (editorId(url)) void shell.openExternal(url)
-    return { action: "deny" }
-  })
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
   window.webContents.on("will-navigate", event => event.preventDefault())
   void window.loadFile(join(__dirname, "index.html"))
 }
@@ -186,6 +183,22 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit()
 })
 
+function creationKey(organization: string, name: string) {
+  return JSON.stringify([organization, "Multiple Choice", moduleNameKey(name)])
+}
+
+function previousAttempt(key: string, fingerprint?: string) {
+  return withDatabase(db => {
+    db.exec(`CREATE TABLE IF NOT EXISTS module_creation (
+      target TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, stage TEXT NOT NULL, url TEXT
+    )`)
+    if (fingerprint && db.prepare("INSERT OR IGNORE INTO module_creation VALUES (?, ?, 'intent', NULL)")
+      .run(key, fingerprint).changes) return
+    const row = db.prepare("SELECT stage, url FROM module_creation WHERE target = ?").get(key)
+    if (row) return { state: "pending", stage: String(row.stage), url: row.url || undefined }
+  })
+}
+
 function registerRecruiter() {
   const executable = app.isPackaged
     ? join(process.resourcesPath, "chromium", readFileSync(join(process.resourcesPath, "chromium-path"), "utf8"))
@@ -198,10 +211,29 @@ function registerRecruiter() {
       throw new Error("Invalid recruiter request")
     }
     pending = pending.then(async () => {
+      if (command === "openModule") {
+        const status = await recruiter.check()
+        if (status.state !== "verified" || status.identity.account !== process.env.ALGOBATCH_OPERATOR ||
+          typeof input.name !== "string" || typeof input.url !== "string" || !editorId(input.url)) return false
+        const attempt = previousAttempt(creationKey(status.identity.organization, input.name))
+        return attempt?.url === input.url && recruiter.openModule(input.url)
+      }
+      if (command === "attempt") {
+        const status = await recruiter.check()
+        if (status.state !== "verified" || status.identity.account !== process.env.ALGOBATCH_OPERATOR ||
+          typeof input !== "string") return null
+        return previousAttempt(creationKey(status.identity.organization, input)) ?? null
+      }
       if (command === "createModule") {
         const { sheets, decisions, fingerprint } = input
         const { errors, warnings, naming } = validateWorkbook(sheets)
         if (errors.length || typeof fingerprint !== "string") throw Error()
+        const entries = Object.keys(decisions)
+        if (entries.length) {
+          const revision = decisions[entries[0]]
+          if (entries.length !== 1 || !naming.has(Number(entries[0])) || revision.action !== "revision" ||
+            typeof revision.name !== "string" || Object.keys(revision).length !== 2) throw Error()
+        }
         const live = await recruiter.workspace()
         if (live.identity.account !== process.env.ALGOBATCH_OPERATOR) return { state: "operator" }
         const plan = previewPlan({
@@ -213,15 +245,9 @@ function registerRecruiter() {
           return { state: "changed" }
         }
         approvedFields(creation)
-        const key = JSON.stringify([live.identity.organization, "Multiple Choice", moduleNameKey(creation.settings.Name)])
-        const previous = withDatabase(db => {
-          db.exec(`CREATE TABLE IF NOT EXISTS module_creation (
-            target TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, stage TEXT NOT NULL, url TEXT
-          )`)
-          const intent = db.prepare("INSERT OR IGNORE INTO module_creation VALUES (?, ?, 'intent', NULL)").run(key, fingerprint)
-          if (!intent.changes) return db.prepare("SELECT stage, url FROM module_creation WHERE target = ?").get(key)
-        })
-        if (previous) return { state: "pending", url: previous.url, field: previous.stage }
+        const key = creationKey(live.identity.organization, creation.settings.Name)
+        const previous = previousAttempt(key, fingerprint)
+        if (previous) return previous
         return recruiter.create(creation, new Set(live.library.map(item => item.id)), (stage, url) => {
           withDatabase(db => {
             if (db.prepare("UPDATE module_creation SET stage = ?, url = ? WHERE target = ? AND fingerprint = ?")
@@ -259,6 +285,8 @@ function registerRecruiter() {
       })
     }).catch(() => {
       results = []
+      if (command === "openModule") return false
+      if (command === "attempt") return null
       if (command === "createModule") return { state: "error" }
       return ["workspace", "search", "selection", "select"].includes(command) ? null : { state: "failed" }
     })
