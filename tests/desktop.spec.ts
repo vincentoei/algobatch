@@ -687,7 +687,7 @@ test("failed autosave keeps edits visible and the next save recovers them until 
 })
 
 async function dashboardFixture(desktop: ElectronApplication) {
-  await desktop.evaluate(({ app }, library) => {
+  await desktop.evaluate(({ app }, { library, editor }) => {
     const load = process.getBuiltinModule("module").createRequire(app.getAppPath() + "/package.json")
     const { chromium } = load("playwright-core") as typeof import("playwright-core")
     const launch = chromium.launch.bind(chromium)
@@ -741,16 +741,21 @@ async function dashboardFixture(desktop: ElectronApplication) {
                     .map(([key,value]) => '<select aria-label="'+key+'"><option>'+value+'</option></select>').join("") +
                   '<button>Asesmen Baru</button><button>Gunakan modul</button>' +
                   '<select aria-label="Webcam"><option>Yes</option></select><select aria-label="Screen"><option>No</option></select>')
+                if (location.pathname === "/" && sessionStorage.fault === "orphan" && sessionStorage.creates) {
+                  const heading = document.querySelector("[aria-label=Organization]")
+                  heading.hidden = true
+                  setTimeout(() => { heading.hidden = false }, 1800)
+                }
                 if (sessionStorage.mode === "switch") document.querySelector("[aria-label=Organization]").textContent = "Other"
               }
-              </script>${url.pathname === "/modules" ? library : ""}</body></html>`,
+              </script>${url.pathname === "/modules" ? library : editor}</body></html>`,
           })
         })
         context.on("page", page => Object.assign(globalThis, { recruiterPage: page }))
       })
       return browser
     }
-  }, libraryFixture)
+  }, { library: libraryFixture, editor: editorFixture })
 }
 
 async function recruiterClick(desktop: ElectronApplication, text: string) {
@@ -1019,15 +1024,29 @@ if (loading) {
 }
 setTimeout(() => {
   results.setAttribute("aria-busy", "false")
+  if (sessionStorage.mode === "reference" && company) {
+    if (sessionStorage.weighted && (query === "Logic 12" || query === "")) {
+      results.innerHTML = '<div><div><div title="Pilihan Ganda"></div><a href="'+location.search+'&show='+(sessionStorage.staleCard ? "other" : "fresh")+'"><p title="Logic 12">Logic 12</p></a></div></div>'
+      if (query) return
+    }
+    results.innerHTML += '<div><div><div title="Pilihan Ganda"></div><a href="'+location.search+'&show=m1"><p title="Synthetic">Synthetic</p></a></div></div>' +
+      '<button onclick="this.nextSibling.hidden=!this.nextSibling.hidden">Module Baru</button><a hidden href="/modules/edit/weighted">Pilihan Ganda</a>' +
+      (params.get("show") ? '<a href="/modules/edit/weighted?moduleId='+(sessionStorage.wrongLink ? "m2" : "m1")+'">Edit</a>' : '')
+    return
+  }
   if (query === null || !'Untitled Module'.includes(query)) {
     results.innerHTML = '<p>Maaf, kami tidak dapat menemukan modul Anda!</p>'
     return
   }
   results.innerHTML = '<div data-demo><a href="?show=fake"><p title="Demo">Demo</p></a></div>' +
     Array.from({length: 2}, (_, i) => {
-      const id = 'm'+(4*(n-1)+i*2+(company?1:2))
+      const overlap = company && n === 2 && (sessionStorage.mode === "repeat" ||
+        i === 0 && ["overlap", "renamed"].includes(sessionStorage.mode))
+      const id = 'm'+(4*((overlap ? 1 : n)-1)+i*2+(company?1:2))
       const route = visit === 4 ? '/modules/edit/sql?questionId=q1&moduleId=' : '/modules/view/sql?moduleId='
-      const name = sessionStorage.mode === "menu" ? "Algobash" : "Untitled Module"
+      const name = overlap && sessionStorage.mode === "renamed" ? "Changed" :
+        sessionStorage.persisted && id === "m1" ? "Logic 12" :
+        sessionStorage.mode === "menu" ? "Algobash" : "Untitled Module"
       if (sessionStorage.mode === "preview" && id === "m1") {
         const headers = ["Question","Scoring",..."ABCDEFGH","Answer",...[..."ABCDEFGH"].map(key => "Score "+key)]
         const values = ["Test?","Single","Yes","No","","","","","","","A"]
@@ -1126,7 +1145,7 @@ test("Module Library stops on onboarding or conflicting identities and rechecks 
     await expect(page.getByText(/Verified.*Example Labs/)).toBeVisible()
     await page.getByRole("button", { name: "Module Library" }).click()
     const search = page.getByRole("button", { name: "Search modules" })
-    for (const mode of ["tutorial", "conflict", "stale"]) {
+    for (const mode of ["tutorial", "conflict", "stale", "repeat", "renamed"]) {
       await changeDashboard(desktop, `sessionStorage.mode = "${mode}"`)
       await search.click()
       await expect(page.getByText(/Could not confirm/)).toBeVisible()
@@ -1152,6 +1171,7 @@ test("Module Library stops on onboarding or conflicting identities and rechecks 
 
 for (const [mode, scenario] of [
   ["loading", "waits for busy results before accepting an empty message"],
+  ["overlap", "keeps new identities across overlapping pages and continues to the last page"],
   ["icons", "follows icon-only pagination until Next is disabled"],
 ]) {
   test(`Module Library ${scenario}`, async ({}, info) => {
@@ -1163,7 +1183,10 @@ for (const [mode, scenario] of [
       await changeDashboard(desktop, `sessionStorage.mode = "${mode}"`)
       await page.getByRole("button", { name: "Module Library" }).click()
       await page.getByRole("button", { name: "Search modules" }).click()
-      await expect(page.getByRole("article")).toHaveCount(12, { timeout: 10000 })
+      await expect(page.getByRole("article")).toHaveCount(mode === "overlap" ? 11 : 12, { timeout: 10000 })
+      if (mode === "overlap") {
+        for (const id of ["m1", "m7", "m11"]) await expect(page.getByText("Company · " + id, { exact: true })).toHaveCount(1)
+      }
     })
   })
 }
@@ -1260,5 +1283,362 @@ test("Bahasa Indonesia preview offers verified reuse, revision and confirmed rem
     await expect(approve).toBeDisabled()
     await page.getByLabel(/pengecualian soal/).check()
     await expect(approve).toBeEnabled()
+  })
+})
+
+for (const outcome of ["wrong link", "verified", "saved without toast", "unrecognized notice", "late confirmation", "wrong key", "extra question", "unexpected A", "unexpected B"]) {
+  test("Single Module uses a read-only Company reference and checks " + outcome, async ({}, info) => {
+    test.setTimeout(65000)
+    const book = new ExcelJS.Workbook()
+    await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+    book.getWorksheet("Modules")!.getRow(4).values =
+      ["M", "Logic 12", "New", "Multiple Choice", "", "", "", 15, "English", "Easy", "Logic", "BA"]
+    book.getWorksheet("Multiple Choice")!.getRow(4).values = ["M", "Choose", "Single", "One", "Two", "Three", "", "", "", "", "", "B"]
+    const path = info.outputPath("reference.xlsx")
+    await book.xlsx.writeFile(path)
+    await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+      await desktop.evaluate(() => {
+        process.env.ALGOBATCH_OPERATOR = "ada@example.test"
+        process.env.ALGOBATCH_REFERENCE_MODULE = "Synthetic"
+        process.env.ALGOBATCH_REFERENCE_POSITION = "BA"
+      })
+      await connectPreview(page, desktop)
+      await changeDashboard(desktop, 'sessionStorage.mode = "reference"')
+      const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 6000 })
+      await click("New Import")
+      await page.locator('input[type=file]').setInputFiles(path)
+      await click("Continue")
+      await click("Check organization")
+      await expect(page.getByText(/Read-only reference/)).toContainText("15, 30", { timeout: 12000 })
+      await expect(page.getByRole("button", { name: "Approve automation plan" })).toBeEnabled()
+      await desktop.evaluate(async () => {
+        const { recruiterPage, writes } = globalThis as unknown as { recruiterPage: Page, writes: string[] }
+        if (await recruiterPage.evaluate(() => sessionStorage.touched) ||
+          writes.some(url => !url.endsWith("/edit/weighted?moduleId=m1"))) throw Error("Unexpected write")
+      })
+      if (outcome !== "wrong link") {
+        if (outcome.startsWith("unexpected")) await changeDashboard(desktop, `sessionStorage.unexpected = "${outcome.at(-1)}"`)
+        if (outcome === "extra question") await changeDashboard(desktop, 'sessionStorage.extra = "yes"')
+        if (outcome === "unrecognized notice") await changeDashboard(desktop, 'sessionStorage.otherNotice = "yes"')
+        if (outcome === "late confirmation") await changeDashboard(desktop, 'sessionStorage.staleCard = sessionStorage.noToast = "yes"')
+        if (outcome === "saved without toast" || outcome === "wrong key") await changeDashboard(desktop, 'sessionStorage.noToast = "yes"')
+        if (outcome === "wrong key") await changeDashboard(desktop, 'sessionStorage.wrongKey = "yes"')
+        await click("Approve automation plan")
+        await click("Create and verify module")
+        if (outcome === "late confirmation") {
+          await expect(page.getByRole("alert")).toContainText("Save confirmation", { timeout: 26000 })
+          await expect(page.getByRole("link", { name: "Verified module" })).toHaveCount(0)
+          await changeDashboard(desktop, 'delete sessionStorage.staleCard; sessionStorage.changedMinutes = "yes"')
+          await click("Check organization")
+          await expect(page.getByRole("link", { name: /Creation already attempted/ })).toBeVisible({ timeout: 12000 })
+          await changeDashboard(desktop, 'delete sessionStorage.changedMinutes')
+          await click("Check organization")
+        }
+        if (["verified", "saved without toast", "unrecognized notice", "late confirmation"].includes(outcome)) {
+          await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href", /moduleId=fresh$/, { timeout: 26000 })
+          await changeDashboard(desktop, 'if (sessionStorage.saves !== "1") throw Error("Unexpected save count")')
+        } else if (outcome.startsWith("unexpected") || outcome === "extra question") {
+          await expect(page.getByRole("alert")).toContainText(outcome === "extra question" ? "· Questions" : "· Options", { timeout: 15000 })
+          await changeDashboard(desktop, 'if (sessionStorage.picked || sessionStorage.weighted || sessionStorage.input) throw Error("Touched unexpected content")')
+        } else await expect(page.getByRole("alert")).toContainText("Answer · B → A", { timeout: 26000 })
+        expect(await desktop.evaluate(async () => {
+          const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+          return recruiterPage.evaluate(() => [sessionStorage.creates, sessionStorage.touched])
+        })).toEqual(["1", undefined])
+        return
+      }
+      await changeDashboard(desktop, 'sessionStorage.wrongLink = "yes"')
+      await click("Approve automation plan")
+      await expect(page.getByRole("alert")).toContainText("Could not verify", { timeout: 12000 })
+      await expect(page.getByText(/Approved locally/)).toHaveCount(0)
+    })
+  })
+}
+
+async function singleModule(info: import("@playwright/test").TestInfo,
+  run: (page: Page, desktop: ElectronApplication) => Promise<void>, id = false, recovery = false) {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Modules")!.getRow(4).values =
+    ["M", "Logic 12", "New", "Multiple Choice", "", "", "", 20, "English", "Easy", "Logic", "BA", "No", "Yes", "Sample", "Pick one"]
+  book.getWorksheet("Multiple Choice")!.getRow(4).values = ["M", "Choose λ\n  x", "Single", "One", "Two", "Three", "", "", "", "", "", "B"]
+  const path = info.outputPath("single.xlsx")
+  await book.xlsx.writeFile(path)
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await desktop.evaluate(() => { process.env.ALGOBATCH_OPERATOR = "ada@example.test" })
+    await connectPreview(page, desktop)
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 6000 })
+    if (id) {
+      await click("Settings")
+      await page.getByLabel("Display language").selectOption("id")
+      await click("Kembali")
+    }
+    await click(id ? "Impor Baru" : "New Import")
+    await page.locator('input[type=file]').setInputFiles(path)
+    await click(id ? "Lanjutkan" : "Continue")
+    await changeDashboard(desktop, 'sessionStorage.fault = "menu"')
+    await click(id ? "Periksa organisasi" : "Check organization")
+    if (recovery) return run(page, desktop)
+    await click(id ? "Setujui rencana otomatisasi" : "Approve automation plan")
+    await expect(page.getByText(/Approved locally|Disetujui secara lokal/)).toBeVisible()
+    await run(page, desktop)
+  })
+}
+
+test("Single Module blocks workspace drift after approval before any creation", async ({}, info) => {
+  await singleModule(info, async (page, desktop) => {
+    await changeDashboard(desktop, 'sessionStorage.capacity = "2"')
+    await page.getByRole("button", { name: "Create and verify module" }).click({ timeout: 3000 })
+    await expect(page.getByRole("alert")).toContainText("Workspace changed")
+    await expect(page.getByText(/Approved locally/)).toHaveCount(0)
+    expect(await desktop.evaluate(() => (globalThis as typeof globalThis & { writes: string[] }).writes)).toEqual([])
+  })
+})
+
+const editorFixture = `<script>
+if (sessionStorage.mode === "reference") {
+  document.querySelector('[aria-label=Organization]').remove()
+  if (location.pathname === "/modules/edit/weighted" && !location.search) {
+    sessionStorage.creates = Number(sessionStorage.creates || 0) + 1
+    location.replace("?moduleId=fresh")
+  } else if (location.search === "?moduleId=fresh") {
+    const account = document.querySelector("header span")
+    account.hidden = true
+    account.parentElement.setAttribute("role", "banner")
+    account.insertAdjacentHTML("afterend", '<button aria-label="Account menu" aria-expanded="false">Menu</button>')
+    account.nextSibling.onclick = () => {
+      account.hidden = !account.hidden
+      account.nextSibling.setAttribute("aria-expanded", String(!account.hidden))
+    }
+    const saved = JSON.parse(sessionStorage.weighted || "null")
+    document.body.insertAdjacentHTML("beforeend",
+      '<input id="title" type=text aria-disabled=false value="Untitled Module">' +
+      '<input id="category" type=text placeholder="Pilih Kategori"><button hidden id="logic">Logic</button>' +
+      '<button id="job">Pilih Tag Pekerjaan</button>' +
+      '<div hidden role=dialog aria-modal=true id=picker><input placeholder="Cari"><button id=choose>BA</button><button id=pick>Simpan</button></div>' +
+      '<button aria-selected=true>EN</button><button aria-selected=false>ID</button>' +
+      '<div id=questions hidden><button disabled>1</button><button aria-label="Tambah Pertanyaan"></button></div>' +
+      '<button disabled>1 Jawaban Benar</button><button>15m</button><button id=level>Tidak Ada</button><button hidden id=easy>Mudah</button>' +
+      '<iframe title="Rich Text Area" srcdoc="<body contenteditable=true></body>"></iframe>' +
+      '<table><tbody></tbody></table><button id=add>Tambahkan Opsi</button><button id=save>Simpan</button>')
+    const find = selector => document.querySelector(selector)
+    const frame = find("iframe")
+    if (sessionStorage.extra) find("#questions").insertAdjacentHTML("beforeend", "<button>2</button>")
+    setTimeout(() => { find("#questions").hidden=false }, 1200)
+    find("#level").onclick = () => find("#easy").hidden=false
+    find("#easy").onclick = () => {
+      find("#level").innerText = "Mudah"
+      find("#easy").hidden=true
+    }
+    find("#category").onclick = () => find("#logic").hidden=false
+    find("#logic").onclick = () => {
+      find("#category").value = "Logic"
+      find("#logic").hidden=true
+    }
+    find("#job").onclick = () => find("#picker").hidden=false
+    find("#choose").onclick = () => find("#pick").onclick = () => {
+      find("#picker").hidden = true
+      find("#job").innerText="BA"
+      sessionStorage.picked = "yes"
+    }
+    const add = () => find("tbody").insertAdjacentHTML("beforeend", '<tr><td>'+"ABC"[find("tbody").rows.length]+'.</td><td><input type=text></td><td><input type=radio name=key></td></tr>')
+    find("#add").onclick = add
+    find("#save").onclick = () => {
+      if (!sessionStorage.picked) throw Error()
+      sessionStorage.saves = Number(sessionStorage.saves || 0) + 1
+      sessionStorage.weighted = JSON.stringify({category:find("#category").value, level:find("#level").innerText,
+        name:find("#title").value, question:frame.contentDocument.body.innerText,
+        options:Array.from(document.querySelectorAll("td input[type=text]"), o=>o.value),
+        key:Array.from(document.querySelectorAll("td input[type=radio]")).findIndex(o=>o.checked)})
+      if (!sessionStorage.noToast) document.body.insertAdjacentHTML("beforeend",'<div role=status>'+(sessionStorage.otherNotice ? "Operation completed" : "Modul berhasil disimpan")+'</div>')
+    }
+    if (saved) {
+      find("#category").value=saved.category
+      find("#level").innerText=saved.level
+      find("#title").value=saved.name
+      find("#job").innerText="BA"
+      frame.onload=()=>frame.contentDocument.body.innerText=saved.question
+      saved.options.forEach((v,i)=>{
+        add()
+        find("tbody").rows[i].querySelector("input").value=v
+        find("tbody").rows[i].querySelector("input[type=radio]").checked=i===(sessionStorage.wrongKey?0:saved.key)
+      })
+    } else {
+      document.addEventListener("input", () => sessionStorage.input = "yes")
+      add()
+      add()
+      find("tbody").rows[0].querySelector("input").value = sessionStorage.unexpected === "A" ? "Existing" : "Choice 1"
+      find("tbody").rows[1].querySelector("input").value = sessionStorage.unexpected === "B" ? "Existing" : "Choice 2"
+    }
+  } else if (location.pathname === "/modules/edit/weighted") {
+    document.addEventListener("input", () => sessionStorage.touched = "yes")
+    document.body.insertAdjacentHTML("beforeend",
+      '<input type=text aria-disabled=false value="Synthetic">' +
+      '<input type=text placeholder="Pilih Kategori" value="Logic">' +
+      '<button>BA</button><button aria-selected=true>EN</button><button aria-selected=false>ID</button><button>1</button>' +
+      '<button disabled>1 Jawaban Benar</button><button onclick="this.nextSibling.hidden=false">15m</button><div hidden><button>15m</button><button>30m</button></div>' +
+      '<button onclick="this.nextSibling.hidden=false">Tidak Ada</button><div hidden><button>Mudah</button><button>Medium</button></div>' +
+      '<table>'+["A","B","C"].map(letter => '<tr><td>'+letter+'.</td><td><input type=text></td><td><input type=radio '+(letter==="B"?"checked":"")+'></td></tr>').join("")+'</table>' +
+      '<button onclick="sessionStorage.touched=1">Simpan</button>')
+    if (sessionStorage.changedMinutes) document.querySelector("div[hidden] button:last-child").textContent = "45m"
+  } else dashboard()
+}
+if (sessionStorage.mode === "preview") {
+  const choice = document.querySelector("button + input[aria-label=Minutes]").previousElementSibling
+  if (sessionStorage.fault === "menu") {
+    choice.hidden = true
+    choice.insertAdjacentHTML("beforebegin", '<button aria-haspopup="menu" aria-expanded="false">Module Baru</button>')
+    choice.previousElementSibling.onclick = () => { choice.hidden = false }
+  }
+  choice.onclick = () => {
+    sessionStorage.creates = Number(sessionStorage.creates || 0) + 1
+    location.href = "/modules/edit/weighted?moduleId=new-" + sessionStorage.creates
+  }
+  if (location.pathname === "/modules/edit/weighted") {
+    const moduleId = () => new URL(location.href).searchParams.get("moduleId")
+    const saved = JSON.parse(sessionStorage["saved:" + moduleId()] || "{}")
+    const fault = sessionStorage.fault
+    if (saved.Name && fault === "answer") saved.answer = 0
+    if (saved.Name && fault === "minutes") saved.Minutes = "15"
+    document.body.insertAdjacentHTML("beforeend", '<form aria-label="Pilihan Ganda" onsubmit="return false">' +
+      '<input aria-label="Name"><input aria-label="Minutes" type=number><textarea aria-label="Description"></textarea><textarea aria-label="Instructions"></textarea>' +
+      ["Language", "Difficulty", "Category", "Randomize Questions", "Randomize Options", "Scoring"].map(key =>
+        '<select aria-label="'+key+'"><option>Other</option>'+document.querySelector("select[aria-label='"+key+"']").innerHTML+'</select>').join("") +
+      '<button type=button onclick="jobs.showModal()">Positions</button><output aria-label="Positions"></output>' +
+      '<nav aria-label="Questions"><button>1</button></nav>' +
+      '<iframe hidden title="Rich Text Area"></iframe><iframe title="Rich Text Area"></iframe>' +
+      '<fieldset><legend>Options</legend>'+["A","B","C"].map(letter =>
+        '<input aria-disabled="true" aria-label="'+letter+'"><input type=radio name=answer value="'+letter+'">').join("")+'</fieldset>' +
+      '<button type=button id=save>simpan</button></form>' +
+      '<dialog id=jobs aria-label="Positions"><label><input type=checkbox>BA</label><button>Simpan</button></dialog>')
+    const form = document.querySelector("form")
+    const body = form.querySelector("iframe:not([hidden])").contentDocument.body
+    if (fault === "hidden") body.ownerDocument.defaultView.frameElement.hidden = true
+    body.contentEditable = "true"
+    body.style.whiteSpace = "pre-wrap"
+    body.innerText = saved.prompt || ""
+    const fields = [...form.querySelectorAll("input[aria-label],textarea,select,output")]
+    const radios = [...form.querySelectorAll("input[type=radio]")]
+    fields.forEach(field => { if (saved[field.ariaLabel]) field.value = saved[field.ariaLabel] })
+    radios.forEach((radio,i) => radio.checked = saved.answer === i)
+    if (saved.Name && fault === "swapped") {
+      radios[1].value = "C"
+      radios[2].value = "B"
+    }
+    if (saved.Name && fault === "extra") form.querySelector("nav").insertAdjacentHTML("beforeend", "<button>2</button>")
+    if (fault === "drift") jobs.querySelector("input").onchange = () =>
+      history.replaceState({}, "", "?moduleId=m1")
+    if (fault === "waiting picker" || fault === "waiting module") {
+      const picker = fault === "waiting picker"
+      const trigger = picker ? jobs.querySelector("input") : radios[1]
+      const button = picker ? jobs.querySelector("button") : document.getElementById("save")
+      trigger.onchange = () => {
+        button.disabled = true
+        setTimeout(() => {
+          history.replaceState({}, "", "?moduleId=m1")
+          button.disabled = false
+        }, 800)
+      }
+    }
+    if (saved.Name && fault === "multiple") {
+      radios[0].name = "unexpected"
+      radios[0].checked = true
+    }
+    if (fault === "orphan") form.querySelector("[aria-label=Name]").remove()
+    jobs.querySelector("button").onclick = () => {
+      sessionStorage.pickerSaved = moduleId()
+      if (jobs.querySelector("input").checked) form.querySelector("output").value = "BA"
+      jobs.close()
+    }
+    document.getElementById("save").onclick = () => {
+      sessionStorage["saved:" + moduleId()] = JSON.stringify({
+        ...Object.fromEntries(fields.map(field => [field.ariaLabel, field.value])),
+        prompt: body.innerText, answer: radios.findIndex(radio => radio.checked),
+      })
+      if (fault === "silent") return
+      form.insertAdjacentHTML("afterend", '<p role=status>Modul berhasil disimpan</p>')
+    }
+  }
+}
+</script>`
+
+test("Single Module verifies the persisted editor and links to its identity", async ({}, info) => {
+  await singleModule(info, async (page, desktop) => {
+    await page.getByRole("button", { name: "Create and verify module" }).click()
+    await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href",
+      "https://team2.algobash.com/modules/edit/weighted?moduleId=new-1", { timeout: 12000 })
+    await changeDashboard(desktop, `{
+      const saved = JSON.parse(sessionStorage["saved:new-1"])
+      if (sessionStorage.creates !== "1" || saved.Name !== "Logic 12" || saved.Positions !== "BA" ||
+          saved.prompt !== "Choose λ\\n  x" || saved.answer !== 1 || saved.C !== "Three" ||
+          saved.Minutes !== "20" || saved.Scoring !== "Single") throw Error("Incorrect persisted module")
+    }`)
+    await page.getByRole("link", { name: "Verified module" }).click()
+    await expect.poll(() => desktop.evaluate(() => {
+      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+      return recruiterPage.url()
+    })).toContain("moduleId=new-1")
+  })
+})
+
+for (const [fault, message] of [
+  ["waiting picker", "Could not verify. Check the module in Algobash. · moduleId"],
+  ["waiting module", "Could not verify. Check the module in Algobash. · moduleId"],
+  ["swapped", "Could not verify. Check the module in Algobash. · Answer"],
+  ["extra", "Questions · 1 → 2"],
+  ["drift", "Could not verify. Check the module in Algobash. · moduleId"],
+  ["answer", "Kunci jawaban · B → A"],
+  ["multiple", "Answer · B → A, B"],
+  ["minutes", "Minutes · 20 → 15"],
+  ["hidden", "Could not verify. Check the module in Algobash. · Question"],
+  ["silent", "Could not verify. Check the module in Algobash. · Save confirmation"],
+  ["orphan", "Could not verify. Check the module in Algobash. · Name"],
+]) {
+  test("Single Module blocks " + fault, async ({}, info) => {
+    const restart = fault === "orphan" || fault === "silent"
+    // Each launch extracts the AppImage. Recovery also waits for missing editor evidence.
+    if (restart) test.setTimeout(90000)
+    const id = fault === "answer"
+    await singleModule(info, async (page, desktop) => {
+      await changeDashboard(desktop, 'sessionStorage.fault = "' + fault + '"')
+      await page.getByRole("button", { name: id ? "Buat dan verifikasi modul" : "Create and verify module" }).click()
+      if (fault.startsWith("waiting ")) {
+        await expect(page.getByRole("alert")).toBeVisible({ timeout: 12000 })
+        await changeDashboard(desktop, `{
+          if (sessionStorage.pickerSaved === "m1" || sessionStorage["saved:m1"]) throw Error("Wrote to Existing Module m1")
+          if (sessionStorage["saved:new-1"] || sessionStorage.creates !== "1") throw Error("Unexpected Module write")
+        }`)
+      }
+      await expect(page.getByRole("alert")).toContainText(message, { timeout: 20000 })
+      await expect(page.getByRole("alert").getByRole("link")).toHaveAttribute("href", /moduleId=new-1$/)
+      await expect(page.getByRole("link", { name: /Verified module|Modul terverifikasi/ })).toHaveCount(0)
+      if (restart) {
+        if (fault === "silent") await changeDashboard(desktop, 'sessionStorage.persisted = "yes"')
+        await page.getByRole("button", { name: "Check organization" }).click()
+        await expect(page.getByRole("link", { name: /Creation already/ })).toHaveAttribute("href", /moduleId=new-1$/)
+      }
+      if (fault === "drift") await changeDashboard(desktop, 'if (sessionStorage.pickerSaved) throw Error("Wrong record")')
+      if (fault === "hidden" || fault === "orphan") {
+        await changeDashboard(desktop, 'if (sessionStorage["saved:new-1"]) throw Error("Unexpected save")')
+      }
+    }, id)
+    if (restart) {
+      await singleModule(info, async (page, desktop) => {
+        await expect(page.getByRole("alert")).toContainText("Creation already attempted", { timeout: 12000 })
+        await expect(page.getByRole("button", { name: "Create and verify module" })).toHaveCount(0)
+        await expect(page.getByRole("button", { name: "Approve automation plan" })).toBeDisabled()
+        await expect(page.getByRole("link", { name: /Creation already/ })).toHaveAttribute("href", /moduleId=new-1$/)
+        await changeDashboard(desktop, 'if (sessionStorage.creates || sessionStorage["saved:new-1"]) throw Error("Repeated write")')
+      }, false, true)
+    }
+  })
+}
+
+test("Single Module denies another operator", async ({}, info) => {
+  await singleModule(info, async (page, desktop) => {
+    await desktop.evaluate(() => { process.env.ALGOBATCH_OPERATOR = "other@example.test" })
+    await page.getByRole("button", { name: "Create and verify module" }).click()
+    await expect(page.getByRole("alert")).toContainText("designated operator")
+    await changeDashboard(desktop, 'if (sessionStorage.creates) throw Error("Unexpected creation")')
   })
 })

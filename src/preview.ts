@@ -1,13 +1,14 @@
-import { moduleKey } from "./module-key"
+import { moduleKey } from "./module-key.js"
 import type { Workspace } from "./workspace.cjs"
 import type { ExistingModule } from "./library.cjs"
-import type { WorkbookDraft } from "./workbook"
-import { availableRevision, moduleNameKey } from "./workbook-validation"
+import type { WorkbookDraft } from "./workbook.js"
+import { availableRevision, moduleNameKey } from "./workbook-validation.js"
 
 export type { Workspace } from "./workspace.cjs"
 
+type Draft = Pick<WorkbookDraft, "sheets" | "preview" | "moduleNaming">
 type Fields = Record<string, string>
-function rows(draft: WorkbookDraft, name: string) {
+function rows(draft: Draft, name: string) {
   const sheet = draft.sheets.find(sheet => sheet.name === name)!
   return sheet.rows.map(({ number, values }) => {
     const fields: Fields = Object.fromEntries(sheet.headers.map((key, i) => [key, String(values[i] ?? "")]))
@@ -16,6 +17,11 @@ function rows(draft: WorkbookDraft, name: string) {
 }
 
 function withinLimits(live: Workspace, field: keyof Workspace["limits"], value: number) {
+  if (live.reference) {
+    if (field === "Minutes") return live.reference.minutes.includes(value)
+    if (field === "Options") return value === live.reference.options
+    return field === "Questions" && value === 1
+  }
   const min = live.minimum[field] ?? 0
   return value >= min && value <= (live.limits[field] ?? 0) && (value - min) % (live.step[field] ?? 1) === 0
 }
@@ -40,7 +46,11 @@ function creationIssues(live: Workspace, settings: Fields, questions: Fields[]) 
   if (positions.length > 1 && !live.multiplePositions) issues.add("Positions")
   for (const position of positions) check("Positions", position)
   if (type === "Multiple Choice") {
-    for (const key of randomization) check(key, settings[key])
+    if (live.reference) {
+      for (const key of [...randomization, "Description", "Instructions"]) {
+        if (settings[key].trim()) issues.add(key)
+      }
+    } else for (const key of randomization) check(key, settings[key])
     for (const question of questions) {
       check("Scoring", question.Scoring)
       const count = [..."ABCDEFGH"].filter(letter => question[letter].trim()).length
@@ -81,7 +91,7 @@ function identical(item: ExistingModule, type: string, questions: Fields[]) {
     })
 }
 
-export function previewPlan(draft: WorkbookDraft, live: Workspace, decisions: Decisions = {}) {
+export function previewPlan(draft: Draft, live: Workspace, decisions: Decisions = {}) {
   if (!draft.preview.ok) throw Error("Invalid workbook")
   const assessment = rows(draft, "Assessment")[0]?.fields
   const entries = rows(draft, "Modules")
@@ -101,8 +111,8 @@ export function previewPlan(draft: WorkbookDraft, live: Workspace, decisions: De
       .map(item => ({ ...item, recommended: identical(item, fields.Type.trim(), questions) }))
     const collision = isNew && matches.length > 0
     const revision = collision ? availableRevision(name, taken) : undefined
-    const decision = decisions[number]
-    const action = decision?.action ?? (isNew ? "create" : "reuse")
+    const decision = Object.hasOwn(decisions, number) ? decisions[number] : undefined
+    const action: Decision["action"] | "create" = decision?.action ?? (isNew ? "create" : "reuse")
     const settings: Fields = action === "reuse" ? {} : { ...fields, Name: name }
     const issues: string[] = []
     const selected = action === "reuse" ? matches.find(item => moduleKey(item) === decision?.key) : undefined
@@ -162,4 +172,11 @@ export async function approvePlan(reviewed: Plan, fresh: Plan) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(snapshot))
   const fingerprint = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")
   return Object.freeze({ snapshot, fingerprint })
+}
+
+export function singleCreation(plan: Plan) {
+  if (!plan.ready || plan.assessment || plan.modules.length !== 1) return
+  const { action, settings, questions } = plan.modules[0]
+  if ((action === "create" || action === "revision") && settings?.Type.trim() === "Multiple Choice" &&
+    questions.length === 1 && questions[0].Scoring.trim() === "Single") return { settings, question: questions[0] }
 }

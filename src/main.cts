@@ -1,3 +1,7 @@
+import { approvedFields, editorId } from "./editor.cjs"
+import { createHash } from "node:crypto"
+import { singleCreation, previewPlan } from "./preview.js"
+import { moduleNameKey, validateWorkbook } from "./workbook-validation.js"
 import { moduleKey } from "./module-key.js"
 import type { ExistingModule } from "./library.cjs"
 import { SessionStore } from "./session.js"
@@ -179,6 +183,22 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit()
 })
 
+function creationKey(organization: string, name: string) {
+  return JSON.stringify([organization, "Multiple Choice", moduleNameKey(name)])
+}
+
+function previousAttempt(key: string, fingerprint?: string) {
+  return withDatabase(db => {
+    db.exec(`CREATE TABLE IF NOT EXISTS module_creation (
+      target TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, stage TEXT NOT NULL, url TEXT
+    )`)
+    if (fingerprint && db.prepare("INSERT OR IGNORE INTO module_creation VALUES (?, ?, 'intent', NULL)")
+      .run(key, fingerprint).changes) return
+    const row = db.prepare("SELECT stage, url FROM module_creation WHERE target = ?").get(key)
+    if (row) return { state: "pending", stage: String(row.stage), url: row.url || undefined }
+  })
+}
+
 function registerRecruiter() {
   const executable = app.isPackaged
     ? join(process.resourcesPath, "chromium", readFileSync(join(process.resourcesPath, "chromium-path"), "utf8"))
@@ -191,6 +211,76 @@ function registerRecruiter() {
       throw new Error("Invalid recruiter request")
     }
     pending = pending.then(async () => {
+      if (command === "openModule") {
+        const status = await recruiter.check()
+        if (status.state !== "verified" || status.identity.account !== process.env.ALGOBATCH_OPERATOR ||
+          typeof input.name !== "string" || typeof input.url !== "string" || !editorId(input.url)) return false
+        const attempt = previousAttempt(creationKey(status.identity.organization, input.name))
+        return attempt?.url === input.url && recruiter.openModule(input.url)
+      }
+      if (command === "attempt") {
+        const status = await recruiter.check()
+        if (status.state !== "verified" || status.identity.account !== process.env.ALGOBATCH_OPERATOR ||
+          typeof input !== "string") return null
+        return previousAttempt(creationKey(status.identity.organization, input)) ?? null
+      }
+      if (command === "reconcile") {
+        const status = await recruiter.check()
+        if (status.state !== "verified" || status.identity.account !== process.env.ALGOBATCH_OPERATOR ||
+          typeof input.snapshot !== "string" || typeof input.name !== "string") return null
+        const key = creationKey(status.identity.organization, input.name)
+        const fingerprint = createHash("sha256").update(input.snapshot).digest("hex")
+        const row = withDatabase(db => db.prepare(
+          "SELECT url FROM module_creation WHERE target = ? AND fingerprint = ? AND stage IN ('saving','verified')"
+        ).get(key, fingerprint))
+        if (typeof row?.url !== "string" || !editorId(row.url)) return null
+        // Only an exact replay of the locally approved plan can verify the checkpoint.
+        const plan: ReturnType<typeof previewPlan> = JSON.parse(input.snapshot)
+        const creation = singleCreation(plan)
+        if (!creation || !plan.workspace.reference || creation.settings.Name !== input.name ||
+          plan.workspace.identity.account !== status.identity.account ||
+          plan.workspace.identity.organization !== status.identity.organization) return null
+        return recruiter.run(creation, { kind: "reconcile", url: row.url }, (stage, url) => {
+          if (stage !== "verified" || url !== row.url) throw Error()
+          withDatabase(db => {
+            if (db.prepare("UPDATE module_creation SET stage = 'verified' WHERE target = ? AND fingerprint = ? AND url = ?")
+              .run(key, fingerprint, url).changes !== 1) throw Error()
+          })
+        })
+      }
+      if (command === "createModule") {
+        const { sheets, decisions, fingerprint } = input
+        const { errors, warnings, naming } = validateWorkbook(sheets)
+        if (errors.length || typeof fingerprint !== "string") throw Error()
+        const entries = Object.keys(decisions)
+        if (entries.length) {
+          const revision = decisions[entries[0]]
+          if (entries.length !== 1 || !naming.has(Number(entries[0])) || revision.action !== "revision" ||
+            typeof revision.name !== "string" || Object.keys(revision).length !== 2) throw Error()
+        }
+        const live = await recruiter.workspace()
+        if (live.identity.account !== process.env.ALGOBATCH_OPERATOR) return { state: "operator" }
+        const plan = previewPlan({
+          sheets, moduleNaming: row => naming.get(row),
+          preview: { ok: true, modulesOnly: true, sheets, warnings },
+        }, live, decisions)
+        const creation = singleCreation(plan)
+        if (!creation || createHash("sha256").update(JSON.stringify(plan)).digest("hex") !== fingerprint) {
+          return { state: "changed" }
+        }
+        approvedFields(creation)
+        const key = creationKey(live.identity.organization, creation.settings.Name)
+        const previous = previousAttempt(key, fingerprint)
+        if (previous) return previous
+        return recruiter.run(creation, {
+          kind: "create", existing: new Set(live.library.map(item => item.id)), weighted: !!live.reference,
+        }, (stage, url) => {
+          withDatabase(db => {
+            if (db.prepare("UPDATE module_creation SET stage = ?, url = ? WHERE target = ? AND fingerprint = ?")
+              .run(stage, url, key, fingerprint).changes !== 1) throw Error()
+          })
+        })
+      }
       if (command === "workspace") return recruiter.workspace()
       if (command === "search") {
         results = []
@@ -221,6 +311,9 @@ function registerRecruiter() {
       })
     }).catch(() => {
       results = []
+      if (command === "openModule") return false
+      if (command === "attempt" || command === "reconcile") return null
+      if (command === "createModule") return { state: "error" }
       return ["workspace", "search", "selection", "select"].includes(command) ? null : { state: "failed" }
     })
     return pending

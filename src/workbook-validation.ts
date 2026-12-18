@@ -1,6 +1,6 @@
 import { isLevel } from "./preset.js"
 import { z } from "zod"
-import type { Sheet } from "./workbook"
+import type { Sheet } from "./workbook.js"
 
 export const fixes = {
   repeated: { en: "Review this repeated question and check that it is intentional.", id: "Tinjau soal yang berulang ini dan pastikan pengulangan disengaja." },
@@ -185,7 +185,7 @@ export function validateWorkbook(sheets: Sheet[]) {
   return { errors, warnings, naming }
 }
 
-const letters = [..."ABCDEFGH"]
+export const letters = [..."ABCDEFGH"]
 
 function checkChoice(fields: Record<string, Value>, report: Report, warn: Report) {
   if (!text(fields.Question)) report("Question", "required")

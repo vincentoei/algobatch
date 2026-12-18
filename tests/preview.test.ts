@@ -204,3 +204,17 @@ test("reuse blocks unsupported randomization and freezes only verified assessmen
   live.library[0].type = "SQL"
   expect(check().ready).toBe(false)
 })
+
+test("a reference supports only the observed option count and durations with standalone settings", async () => {
+  const draft = await workbook()
+  const live = workspace()
+  live.limits = {}
+  live.reference = { id: "m1", name: "Synthetic", minutes: [15, 30], options: 2 }
+  expect(previewPlan(draft, live).modules[0].issues).toEqual(["Minutes", "Randomize Questions", "Randomize Options"])
+  draft.edit("Modules", "H4", "15")
+  draft.edit("Modules", "M4", "")
+  draft.edit("Modules", "N4", "")
+  expect(previewPlan(draft, live).ready).toBe(true)
+  live.reference.options = 3
+  expect(previewPlan(draft, live).modules[0].issues).toEqual(["Options"])
+})

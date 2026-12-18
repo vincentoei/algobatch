@@ -79,6 +79,42 @@ changes and starts no Run. Use **Check organization** to refresh after
 external changes. Leaving the preview, changing a choice or losing the
 verified session clears approval.
 
+## Create one Company Module
+
+For early development, designate one recruiter on one laptop. Set
+`ALGOBATCH_OPERATOR` to that recruiter's exact dashboard email before
+launching Algobatch. Without a match, creation stays disabled. This local
+setting provides no coordination across devices. Use only explicitly
+authorized synthetic records for live checks.
+
+If the Dashboard hides editor settings, the designated operator can set
+`ALGOBATCH_REFERENCE_MODULE` to the exact title of an authorized synthetic
+Company Module and `ALGOBATCH_REFERENCE_POSITION` to its visible job title.
+Algobatch opens that existing record read-only during each check. Use the
+observed category, position, duration choice and option count. Leave both
+randomization fields, Description and Instructions blank. This path retains
+the editor defaults and does not establish organization-wide maxima.
+
+Leave Assessment blank and prepare one new Multiple Choice Module with one
+Single question. After approval, **Create and verify module** rechecks the
+plan and starts the remote write. Keep Chromium open and leave the editor
+alone until verification ends. The result links to the captured Module in
+the same isolated Chromium session.
+
+If the editor notification goes missing when using a reference, Algobatch
+checks the Company library for one matching title and the captured ID.
+It reopens that ID and compares the saved content and settings with the
+approved plan. To check again later, open the original workbook and choose
+**Check organization** on the same laptop. This read-only check requires
+the same operator, workspace evidence and approved plan fingerprint.
+
+A difference shows the field and approved → observed values. A missing
+confirmation or unavailable field leaves the Module unverified. Inspect
+the linked record, or check the Company library if no ID was captured.
+Algobatch keeps the attempt in local SQLite and blocks another creation
+for the same organization, type and normalized name, even after restart.
+It never retries an uncertain save or deletes an unfinished Module.
+
 ## Reuse Module settings
 
 In Presets, save a named preset on this device. Each Level has an editable

@@ -1,3 +1,5 @@
+import type { Sheet } from "./workbook.js"
+import type { Decisions } from "./preview.js"
 import type { Workspace } from "./workspace.cjs"
 import type { ExistingModule } from "./library.cjs"
 import type { Identity, Status } from "./recruiter.cjs"
@@ -40,7 +42,20 @@ contextBridge.exposeInMainWorld("workbook", workbook)
 
 export type Selection = Pick<ExistingModule, "source" | "id" | "name">
 
+export type CreationResult =
+  | { state: "operator" | "changed" | "error" }
+  | { state: "verified", url: string }
+  | { state: "pending", stage: string, url?: string }
+  | { state: "missing", field: string, url?: string }
+  | { state: "difference", field: string, url?: string, expected: string, observed: string }
+
 const recruiter = {
+  openModule: (name: string, url: string): Promise<boolean> => ipcRenderer.invoke("recruiter", "openModule", { name, url }),
+  reconcile: (name: string, snapshot: string): Promise<CreationResult | null> =>
+    ipcRenderer.invoke("recruiter", "reconcile", { name, snapshot }),
+  attempt: (name: string): Promise<CreationResult | null> => ipcRenderer.invoke("recruiter", "attempt", name),
+  createModule: (approval: { sheets: Sheet[], decisions: Decisions, fingerprint: string }): Promise<CreationResult> =>
+    ipcRenderer.invoke("recruiter", "createModule", approval),
   workspace: (): Promise<Workspace | null> => ipcRenderer.invoke("recruiter", "workspace"),
   selection: (): Promise<Selection | undefined | null> => ipcRenderer.invoke("recruiter", "selection"),
   select: (source: ExistingModule["source"], id: string, acknowledged: boolean): Promise<Selection | null> =>
