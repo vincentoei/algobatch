@@ -25,7 +25,7 @@ const groups = {
 }
 const timeout = 8000
 
-async function readPage(page: Page, verify: () => Promise<void>, target: URL, source: ExistingModule["source"]) {
+export async function readPage(page: Page, verify: () => Promise<void>, target: URL, source: ExistingModule["source"]) {
   // Use the dashboard's own shareable filter URLs. A fresh document prevents
   // the preceding query's cards or empty message surviving a debounced search.
   await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 15000 })

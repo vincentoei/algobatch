@@ -1019,6 +1019,12 @@ if (loading) {
 }
 setTimeout(() => {
   results.setAttribute("aria-busy", "false")
+  if (sessionStorage.mode === "reference" && company) {
+    results.innerHTML = '<div><div><div title="Pilihan Ganda"></div><a href="'+location.search+'&show=m1"><p title="Synthetic">Synthetic</p></a></div></div>' +
+      '<button onclick="this.nextSibling.hidden=!this.nextSibling.hidden">Module Baru</button><a hidden href="/modules/edit/weighted">Pilihan Ganda</a>' +
+      (params.get("show") ? '<a href="/modules/edit/weighted?moduleId='+(sessionStorage.wrongLink ? "m2" : "m1")+'">Edit</a>' : '')
+    return
+  }
   if (query === null || !'Untitled Module'.includes(query)) {
     results.innerHTML = '<p>Maaf, kami tidak dapat menemukan modul Anda!</p>'
     return
@@ -1271,6 +1277,56 @@ test("Bahasa Indonesia preview offers verified reuse, revision and confirmed rem
   })
 })
 
+for (const outcome of ["wrong link", "verified", "wrong key"]) {
+  test("Single Module uses a read-only Company reference and checks " + outcome, async ({}, info) => {
+    test.setTimeout(45000)
+    const book = new ExcelJS.Workbook()
+    await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+    book.getWorksheet("Modules")!.getRow(4).values =
+      ["M", "Logic 12", "New", "Multiple Choice", "", "", "", 15, "English", "Easy", "Logic", "BA"]
+    book.getWorksheet("Multiple Choice")!.getRow(4).values = ["M", "Choose", "Single", "One", "Two", "Three", "", "", "", "", "", "B"]
+    const path = info.outputPath("reference.xlsx")
+    await book.xlsx.writeFile(path)
+    await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+      await desktop.evaluate(() => {
+        process.env.ALGOBATCH_OPERATOR = "ada@example.test"
+        process.env.ALGOBATCH_REFERENCE_MODULE = "Synthetic"
+        process.env.ALGOBATCH_REFERENCE_POSITION = "BA"
+      })
+      await connectPreview(page, desktop)
+      await changeDashboard(desktop, 'sessionStorage.mode = "reference"')
+      const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 6000 })
+      await click("New Import")
+      await page.locator('input[type=file]').setInputFiles(path)
+      await click("Continue")
+      await click("Check organization")
+      await expect(page.getByText(/Read-only reference/)).toContainText("15, 30", { timeout: 12000 })
+      await expect(page.getByRole("button", { name: "Approve automation plan" })).toBeEnabled()
+      await desktop.evaluate(async () => {
+        const { recruiterPage, writes } = globalThis as unknown as { recruiterPage: Page, writes: string[] }
+        if (await recruiterPage.evaluate(() => sessionStorage.touched) ||
+          writes.some(url => !url.endsWith("/edit/weighted?moduleId=m1"))) throw Error("Unexpected write")
+      })
+      if (outcome !== "wrong link") {
+        if (outcome === "wrong key") await changeDashboard(desktop, 'sessionStorage.wrongKey = "yes"')
+        await click("Approve automation plan")
+        await click("Create and verify module")
+        if (outcome === "verified") await expect(page.getByText("Verified module")).toBeVisible({ timeout: 15000 })
+        else await expect(page.getByRole("alert")).toContainText("Answer · B → A", { timeout: 15000 })
+        expect(await desktop.evaluate(async () => {
+          const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+          return recruiterPage.evaluate(() => [sessionStorage.creates, sessionStorage.touched])
+        })).toEqual(["1", undefined])
+        return
+      }
+      await changeDashboard(desktop, 'sessionStorage.wrongLink = "yes"')
+      await click("Approve automation plan")
+      await expect(page.getByRole("alert")).toContainText("Could not verify", { timeout: 12000 })
+      await expect(page.getByText(/Approved locally/)).toHaveCount(0)
+    })
+  })
+}
+
 async function singleModule(info: import("@playwright/test").TestInfo,
   run: (page: Page, desktop: ElectronApplication) => Promise<void>, id = false) {
   const book = new ExcelJS.Workbook()
@@ -1311,6 +1367,69 @@ test("Single Module blocks workspace drift after approval before any creation", 
 })
 
 const editorFixture = `<script>
+if (sessionStorage.mode === "reference") {
+  document.querySelector('[aria-label=Organization]').remove()
+  if (location.pathname === "/modules/edit/weighted" && !location.search) {
+    sessionStorage.creates = Number(sessionStorage.creates || 0) + 1
+    location.replace("?moduleId=fresh")
+  } else if (location.search === "?moduleId=fresh") {
+    const account = document.querySelector("header span")
+    account.hidden = true
+    account.parentElement.setAttribute("role", "banner")
+    account.insertAdjacentHTML("afterend", '<button aria-label="Account menu" aria-expanded="false">Menu</button>')
+    account.nextSibling.onclick = () => {
+      account.hidden = !account.hidden
+      account.nextSibling.setAttribute("aria-expanded", String(!account.hidden))
+    }
+    const saved = JSON.parse(sessionStorage.weighted || "null")
+    document.body.insertAdjacentHTML("beforeend",
+      '<input id="title" type=text aria-disabled=false value="Untitled Module">' +
+      '<input type=text placeholder="Pilih Kategori" value="Logic">' +
+      '<button id="job">Pilih Pekerjaan</button>' +
+      '<div hidden role=dialog aria-modal=true id=picker><input placeholder="Cari"><button id=choose>BA</button><button id=pick>Simpan</button></div>' +
+      '<button aria-selected=true>EN</button><button aria-selected=false>ID</button><button>1</button>' +
+      '<button disabled>1 Jawaban Benar</button><button>15m</button><button>Mudah</button>' +
+      '<iframe title="Rich Text Area" srcdoc="<body contenteditable=true></body>"></iframe>' +
+      '<table><tbody></tbody></table><button id=add>Tambahkan Opsi</button><button id=save>Simpan</button>')
+    const find = selector => document.querySelector(selector)
+    const frame = find("iframe")
+    find("#job").onclick = () => find("#picker").hidden=false
+    find("#choose").onclick = () => find("#pick").onclick = () => {
+      find("#picker").hidden = true
+      find("#job").innerText="BA"
+      sessionStorage.picked = "yes"
+    }
+    const add = () => find("tbody").insertAdjacentHTML("beforeend", '<tr><td>'+"ABC"[find("tbody").rows.length]+'.</td><td><input type=text></td><td><input type=radio name=key></td></tr>')
+    find("#add").onclick = add
+    find("#save").onclick = () => {
+      if (!sessionStorage.picked) throw Error()
+      sessionStorage.weighted = JSON.stringify({name:find("#title").value, question:frame.contentDocument.body.innerText,
+        options:Array.from(document.querySelectorAll("td input[type=text]"), o=>o.value),
+        key:Array.from(document.querySelectorAll("td input[type=radio]")).findIndex(o=>o.checked)})
+      document.body.insertAdjacentHTML("beforeend",'<div role=status>Modul berhasil disimpan</div>')
+    }
+    if (saved) {
+      find("#title").value=saved.name
+      find("#job").innerText="BA"
+      frame.onload=()=>frame.contentDocument.body.innerText=saved.question
+      saved.options.forEach((v,i)=>{
+        add()
+        find("tbody").rows[i].querySelector("input").value=v
+        find("tbody").rows[i].querySelector("input[type=radio]").checked=i===(sessionStorage.wrongKey?0:saved.key)
+      })
+    }
+  } else if (location.pathname === "/modules/edit/weighted") {
+    document.addEventListener("input", () => sessionStorage.touched = "yes")
+    document.body.insertAdjacentHTML("beforeend",
+      '<input type=text aria-disabled=false value="Synthetic">' +
+      '<input type=text placeholder="Pilih Kategori" value="Logic">' +
+      '<button>BA</button><button aria-selected=true>EN</button><button aria-selected=false>ID</button><button>1</button>' +
+      '<button disabled>1 Jawaban Benar</button><button onclick="this.nextSibling.hidden=false">15m</button><div hidden><button>15m</button><button>30m</button></div>' +
+      '<button onclick="this.nextSibling.hidden=false">Tidak Ada</button><div hidden><button>Mudah</button><button>Medium</button></div>' +
+      '<table>'+["A","B","C"].map(letter => '<tr><td>'+letter+'.</td><td><input type=text></td><td><input type=radio '+(letter==="B"?"checked":"")+'></td></tr>').join("")+'</table>' +
+      '<button onclick="sessionStorage.touched=1">Simpan</button>')
+  } else dashboard()
+}
 if (sessionStorage.mode === "preview") {
   const choice = document.querySelector("button + input[aria-label=Minutes]").previousElementSibling
   if (sessionStorage.fault === "menu") {

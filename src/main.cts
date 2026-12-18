@@ -253,7 +253,7 @@ function registerRecruiter() {
             if (db.prepare("UPDATE module_creation SET stage = ?, url = ? WHERE target = ? AND fingerprint = ?")
               .run(stage, url, key, fingerprint).changes !== 1) throw Error()
           })
-        })
+        }, !!live.reference)
       }
       if (command === "workspace") return recruiter.workspace()
       if (command === "search") {

@@ -23,6 +23,7 @@ const copy = {
     acknowledge: "I understand that matching content could not be verified.",
     exclude: "I confirm exclusion of imported questions", identity: "Choose an exact identity",
     collision: "Name already in use", empty: "No new modules or assessment remain",
+    reference: "Read-only reference. Only the observed choices and option count are supported. Description and instructions keep their defaults.",
     local: "Expected Minutes and Passing Score are local only.", limits: "Organization limits", unknown: "Unknown",
     help: "Resolve missing or unsupported values in the workbook. Unverified controls block approval.",
   },
@@ -42,6 +43,7 @@ const copy = {
     acknowledge: "Saya memahami bahwa kesamaan isi tidak dapat diverifikasi.",
     exclude: "Saya menyetujui pengecualian soal impor", identity: "Pilih identitas yang tepat",
     collision: "Nama sudah digunakan", empty: "Tidak ada modul baru atau asesmen yang tersisa",
+    reference: "Referensi hanya baca. Hanya pilihan dan jumlah opsi yang terlihat yang didukung. Deskripsi dan instruksi tetap menggunakan nilai bawaan.",
     local: "Expected Minutes dan Passing Score hanya berlaku secara lokal.", limits: "Batas organisasi", unknown: "Tidak diketahui",
     help: "Perbaiki nilai yang kosong atau tidak didukung di buku kerja. Kontrol yang belum diverifikasi menghalangi persetujuan.",
   },
@@ -119,6 +121,7 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
     {notice && <p role="alert">{t[notice]}</p>}
     {plan && <fieldset disabled={busy} className="min-w-0 space-y-3">
       <strong>{plan.workspace.identity.organization} · {plan.workspace.identity.account}</strong>
+      {plan.workspace.reference && <p>{t.reference} {plan.workspace.reference.name} · {label("Minutes", language)} {plan.workspace.reference.minutes.join(", ")} · {label("Options", language)} {plan.workspace.reference.options}</p>}
       <p>{t.limits} · {(["Minutes", "Questions", "Options", "Modules"] as const)
         .map(key => {
           const { limits, minimum, step } = plan.workspace

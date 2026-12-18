@@ -87,6 +87,14 @@ launching Algobatch. Without a match, creation stays disabled. This local
 setting provides no coordination across devices. Use only explicitly
 authorized synthetic records for live checks.
 
+If the Dashboard hides editor settings, the designated operator can set
+`ALGOBATCH_REFERENCE_MODULE` to the exact title of an authorized synthetic
+Company Module and `ALGOBATCH_REFERENCE_POSITION` to its visible job title.
+Algobatch opens that existing record read-only during each check. Use the
+observed category, position, duration choice and option count. Leave both
+randomization fields, Description and Instructions blank. This path retains
+the editor defaults and does not establish organization-wide maxima.
+
 Leave Assessment blank and prepare one new Multiple Choice Module with one
 Single question. After approval, **Create and verify module** rechecks the
 plan and starts the remote write. Keep Chromium open and leave the editor

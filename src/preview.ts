@@ -17,6 +17,11 @@ function rows(draft: Draft, name: string) {
 }
 
 function withinLimits(live: Workspace, field: keyof Workspace["limits"], value: number) {
+  if (live.reference) {
+    if (field === "Minutes") return live.reference.minutes.includes(value)
+    if (field === "Options") return value === live.reference.options
+    return field === "Questions" && value === 1
+  }
   const min = live.minimum[field] ?? 0
   return value >= min && value <= (live.limits[field] ?? 0) && (value - min) % (live.step[field] ?? 1) === 0
 }
@@ -41,7 +46,11 @@ function creationIssues(live: Workspace, settings: Fields, questions: Fields[]) 
   if (positions.length > 1 && !live.multiplePositions) issues.add("Positions")
   for (const position of positions) check("Positions", position)
   if (type === "Multiple Choice") {
-    for (const key of randomization) check(key, settings[key])
+    if (live.reference) {
+      for (const key of [...randomization, "Description", "Instructions"]) {
+        if (settings[key].trim()) issues.add(key)
+      }
+    } else for (const key of randomization) check(key, settings[key])
     for (const question of questions) {
       check("Scoring", question.Scoring)
       const count = [..."ABCDEFGH"].filter(letter => question[letter].trim()).length
