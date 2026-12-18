@@ -721,7 +721,14 @@ async function dashboardFixture(desktop: ElectronApplication) {
                 document.querySelector("nav a:last-child").innerText = "Asesmen"
               }
               if (document.cookie.includes("sid=synthetic-session")) dashboard()
-              if (location.pathname === "/modules") dashboard()
+              if (location.pathname === "/modules") {
+                sessionStorage.librarySession = "active"
+                dashboard()
+                document.querySelector("[aria-label=Organization]").remove()
+              } else if (sessionStorage.librarySession) {
+                dashboard()
+                if (sessionStorage.mode === "switch") document.querySelector("[aria-label=Organization]").textContent = "Other"
+              }
               </script>${url.pathname === "/modules" ? library : ""}</body></html>`,
           })
         })
@@ -965,9 +972,9 @@ test("Chromium rejects a recruiter redirect before requesting the participant de
 
 const libraryFixture = `
 <main>
-  <input placeholder="Cari" value="stale" oninput="render(1)">
-  <select aria-label="Grup" onchange="render(1)"><option>Perusahaan</option><option>Semua Grup</option><option>Algobash</option></select>
-  <select aria-label="Level" onchange="render(1)"><option>Mudah</option><option>Semua Level</option></select>
+  <input placeholder="Cari" value="stale">
+  <input placeholder="Semua Jenis"><input placeholder="Filter Kategori"><input placeholder="Filter Pekerjaan">
+  <button id="group">Semua Grup</button><button>Semua Level</button>
   <section aria-label="Modul"></section>
   <nav aria-label="Pagination"></nav>
 </main>
@@ -981,40 +988,38 @@ if (sessionStorage.mode === "menu") {
   account.nextSibling.onclick = () => { account.hidden = false }
   document.querySelector("main").onclick = () => { account.hidden = true }
 }
-const visit = Number(sessionStorage.visit || 0)
-sessionStorage.visit = visit + 1
-let timer
-function render(n) {
-  const results = document.querySelector('section')
-  const query = document.querySelector('input').value
-  const both = document.querySelectorAll('select')[0].value === 'Semua Grup'
-  const all = document.querySelectorAll('select')[1].value === 'Semua Level'
-  setTimeout(() => results.setAttribute('aria-busy', 'true'), 60)
-  clearTimeout(timer)
-  timer = setTimeout(() => {
-    const found = both && all && 'Untitled Module'.includes(query)
-    results.innerHTML = found ? '<article data-demo><a href="?show=fake">Untitled Module</a> Algobash</article>' +
-      Array.from({length: 4}, (_, i) => {
-        const id = 4*(n-1)+i+1
-        const route = visit === 0 ? "?show=" : visit === 2 ? "/modules/view?moduleId=" : "/modules/edit?questionId=q1&moduleId="
-        return '<article><a href="'+route+'m'+id+'">Untitled Module</a><div>'+(i%2?'Algobash':'Perusahaan')+
-          '</div><p>SQL · 3 questions · 20 min</p><button onclick="localStorage.write=1">Edit</button></article>'
-      }).join('') : '<p>Tidak ada modul</p>'
-    if (found && (sessionStorage.mode === "demo" || sessionStorage.mode === "menu" && n === 2)) {
-      results.querySelectorAll("article").forEach(row => row.setAttribute("data-demo", ""))
-    }
-    if (found && sessionStorage.mode === "conflict") results.querySelector("article:last-child a").href += "&moduleId=other"
-    document.querySelector('main nav').innerHTML = found ? [1,2,3].map(p =>
-      '<button aria-current="'+(p===n?'page':'false')+'" onclick="render('+p+')">'+p+'</button>').join('') : ''
-    if (found && sessionStorage.mode === "menu") {
-      results.querySelector("article:nth-child(2) a").textContent = "Algobash"
-      document.querySelector('main nav').innerHTML = '<span aria-current="page">'+n+'</span>' +
-        (n < 3 ? '<a href="?page='+(n+1)+'" onclick="render('+(n+1)+');return false">Next</a>' : '')
-    }
-    results.setAttribute('aria-busy', 'false')
-  }, 100)
-}
-render(1)
+const params = new URLSearchParams(location.search)
+const n = Number(params.get("pageIndex"))
+const company = params.get("group") === "company"
+if (company && n === 1) sessionStorage.visit = Number(sessionStorage.visit || 0) + 1
+const visit = Number(sessionStorage.visit)
+const query = params.get("search")
+const results = document.querySelector("section")
+if (query !== null) document.querySelector("input").value = query
+if (sessionStorage.mode === "stale") document.querySelector("input").value = "previous"
+document.querySelector("#group").textContent = company ? "Perusahaan" : "Algobash"
+setTimeout(() => {
+  if (query === null || !'Untitled Module'.includes(query)) {
+    results.innerHTML = '<p>Maaf, kami tidak dapat menemukan modul Anda!</p>'
+    return
+  }
+  results.innerHTML = '<div data-demo><a href="?show=fake"><p title="Demo">Demo</p></a></div>' +
+    Array.from({length: 2}, (_, i) => {
+      const id = 'm'+(4*(n-1)+i*2+(company?1:2))
+      const route = visit === 4 ? '/modules/edit/sql?questionId=q1&moduleId=' : '/modules/view/sql?moduleId='
+      const name = sessionStorage.mode === "menu" ? "Algobash" : "Untitled Module"
+      const target = sessionStorage.mode === "conflict" ? "other" : id
+      return '<div><div><div title="SQL"></div><a href="'+location.search+'&show='+id+'"><p title="'+name+'">'+name+'</p></a></div>'+
+        '<p>3 questions · 20 min</p><button onclick="localStorage.write=1">Edit</button>'+
+        '<a href="'+route+target+'">Preview</a><a href="'+location.search+'&show='+id+'">Detail</a></div>'
+    }).join('')
+  if (sessionStorage.mode === "demo" || sessionStorage.mode === "menu" && n === 2) {
+    results.setAttribute("data-demo", "")
+  }
+  document.querySelector('main nav').innerHTML = sessionStorage.mode === "menu"
+    ? (n < 3 ? '<a href="?page='+(n+1)+'">Next</a>' : '')
+    : '<button>1</button><button>2</button><button>3</button>'
+}, 100)
 </script>`
 
 test("Module Library clears persisted filters and searches both groups through numbered pages", async ({}, info) => {
@@ -1088,7 +1093,7 @@ test("Module Library stops on onboarding or conflicting identities and rechecks 
     await expect(page.getByText(/Verified.*Example Labs/)).toBeVisible()
     await page.getByRole("button", { name: "Module Library" }).click()
     const search = page.getByRole("button", { name: "Search modules" })
-    for (const mode of ["tutorial", "conflict"]) {
+    for (const mode of ["tutorial", "conflict", "stale"]) {
       await changeDashboard(desktop, `sessionStorage.mode = "${mode}"`)
       await search.click()
       await expect(page.getByText(/Could not confirm/)).toBeVisible()
@@ -1105,5 +1110,9 @@ test("Module Library stops on onboarding or conflicting identities and rechecks 
     expect(await page.evaluate(() => window.recruiter.select("algobash", "m10", false))).toBeNull()
     await expect(page.getByRole("article").filter({ hasText: "Company · m9" }).getByRole("heading")).toHaveText("Algobash")
     expect(await page.evaluate(() => window.recruiter.selection())).toBeUndefined()
+    await changeDashboard(desktop, 'sessionStorage.mode = "switch"')
+    await search.click()
+    await expect(page.getByText(/Stopped/)).toBeVisible()
+    await expect(page.getByRole("article")).toHaveCount(0)
   })
 })

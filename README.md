@@ -30,7 +30,9 @@ controlled fixtures in tests. No live login is required for the suite.
 
 After connecting, open **Module Library**. Enter a Module name or leave it
 blank to browse. **Search modules** resets the library filters and searches
-both Company and Algobash results. Compare the source, ID and visible details
+both Company and Algobash results. Chromium returns to the Dashboard to
+confirm your organization before Algobatch displays results. Leave that
+window open during the search. Compare the source, ID and visible details
 when names repeat. Questions and Answer Keys remain unverified in this view.
 Acknowledge this on the intended result, then choose **Select**.
 

@@ -19,7 +19,7 @@ function allowed(url: string) {
     && !/participant|invitation|invite|candidate/i.test(target.search + target.hash)
 }
 
-async function inspect(page: Page, identity: Identity, openMenu: boolean): Promise<Status> {
+async function inspect(page: Page, identity: Identity, openMenu: boolean, library = false): Promise<Status> {
   if (!allowed(page.url())) return { state: "blocked" }
   const snapshot = await page.evaluate(allowMenu => {
     const visible = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector))
@@ -41,7 +41,7 @@ async function inspect(page: Page, identity: Identity, openMenu: boolean): Promi
     const accounts = visible('[aria-label="Account"],[aria-label="Akun"],[itemprop="email"],[role="banner"] a[href="/profile"] p')
       .map(node => node.innerText.trim()).filter(value => /^[^@\s]+@[^@\s]+$/.test(value))
     const menu = visible('[role="banner"] button:is([aria-label="Menu akun"],[aria-label="Account menu"])[aria-expanded="false"]')
-    if (allowMenu && !expired && !login && !challenge && !overlay && ["/", "/modules"].includes(location.pathname) && organization
+    if (allowMenu && !expired && !login && !challenge && !overlay && (location.pathname === "/" && organization || location.pathname === "/modules")
       && modules && assessments && accounts.length === 0 && menu.length === 1) {
       menu[0].click()
       return { opened: true, url: location.href }
@@ -52,13 +52,14 @@ async function inspect(page: Page, identity: Identity, openMenu: boolean): Promi
     }
   }, openMenu)
   if (!allowed(snapshot.url) || page.url() !== snapshot.url) return { state: "blocked" }
-  if (snapshot.opened) return inspect(page, identity, false)
+  if (snapshot.opened) return inspect(page, identity, false, library)
   if (snapshot.challenge) return { state: "challenge" }
   if (snapshot.login) return { state: "login" }
   if (snapshot.expired || authentication.test(new URL(snapshot.url).pathname)) return { state: "paused" }
   const moduleLanguage = modules.get(snapshot.modules ?? "")
   const assessmentLanguage = assessments.get(snapshot.assessments ?? "")
-  if (snapshot.overlay || snapshot.account !== identity.account || snapshot.organization !== identity.organization
+  const absentOnLibrary = library && new URL(snapshot.url).pathname === "/modules" && snapshot.organization === undefined
+  if (snapshot.overlay || snapshot.account !== identity.account || (!absentOnLibrary && snapshot.organization !== identity.organization)
     || !moduleLanguage || !assessmentLanguage) return { state: "blocked" }
   return { state: "verified", identity, locale: moduleLanguage === assessmentLanguage ? moduleLanguage : "mixed" }
 }
@@ -118,11 +119,11 @@ export class Recruiter {
     await this.page.goto(origin, { waitUntil: "domcontentloaded" })
   }
 
-  async check(library = false): Promise<Status> {
+  async check(): Promise<Status> {
     if (this.cleanup) return { state: "cleanup" }
     if (!this.identity) return { state: "offline" }
     if (!this.page || this.page.isClosed()) return { state: "failed" }
-    let status: Status = this.denied ? { state: "blocked" } : await inspect(this.page, this.identity, (library || this.openMenu) && !this.needsLogin)
+    let status: Status = this.denied ? { state: "blocked" } : await inspect(this.page, this.identity, this.openMenu && !this.needsLogin)
     if (status.state === "login" || status.state === "challenge") {
       this.openMenu = true
       this.needsLogin = false
@@ -149,12 +150,27 @@ export class Recruiter {
   }
 
   async search(query: string) {
+    const { page, identity } = this
+    if (!page || !identity || typeof query !== "string" || query.length > 250 ||
+      (await this.check()).state !== "verified") throw Error("Invalid search")
+    // The library omits the workspace heading. Check the signed-in account on
+    // every page and require full Dashboard verification before releasing results.
     const verify = async () => {
-      if ((await this.check(true)).state !== "verified") throw Error("Unverified session")
+      if (this.denied || this.needsLogin || (await inspect(page, identity, true, true)).state !== "verified") {
+        throw Error("Unverified library")
+      }
     }
-    await verify()
-    if (!this.page || typeof query !== "string" || query.length > 250) throw Error("Invalid search")
-    return searchLibrary(this.page, verify, query)
+    try {
+      return await searchLibrary(page, verify, query)
+    } finally {
+      if (new URL(page.url()).pathname === "/modules" && !this.needsLogin && !this.denied) {
+        await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 15000 })
+        await page.locator('[aria-label="Organization"],[aria-label="Organisasi"],[itemprop="organization"],img[alt="Logo"] + div h1')
+          .first().waitFor({ timeout: 8000 })
+        this.openMenu = true
+      }
+      if ((await this.check()).state !== "verified") throw Error("Unverified workspace")
+    }
   }
 
   async signOut() {
