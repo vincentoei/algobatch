@@ -224,6 +224,30 @@ function registerRecruiter() {
           typeof input !== "string") return null
         return previousAttempt(creationKey(status.identity.organization, input)) ?? null
       }
+      if (command === "reconcile") {
+        const status = await recruiter.check()
+        if (status.state !== "verified" || status.identity.account !== process.env.ALGOBATCH_OPERATOR ||
+          typeof input.snapshot !== "string" || typeof input.name !== "string") return null
+        const key = creationKey(status.identity.organization, input.name)
+        const fingerprint = createHash("sha256").update(input.snapshot).digest("hex")
+        const row = withDatabase(db => db.prepare(
+          "SELECT url FROM module_creation WHERE target = ? AND fingerprint = ? AND stage IN ('saving','verified')"
+        ).get(key, fingerprint))
+        if (typeof row?.url !== "string" || !editorId(row.url)) return null
+        // Only an exact replay of the locally approved plan can verify the checkpoint.
+        const plan: ReturnType<typeof previewPlan> = JSON.parse(input.snapshot)
+        const creation = singleCreation(plan)
+        if (!creation || !plan.workspace.reference || creation.settings.Name !== input.name ||
+          plan.workspace.identity.account !== status.identity.account ||
+          plan.workspace.identity.organization !== status.identity.organization) return null
+        return recruiter.run(creation, { kind: "reconcile", url: row.url }, (stage, url) => {
+          if (stage !== "verified" || url !== row.url) throw Error()
+          withDatabase(db => {
+            if (db.prepare("UPDATE module_creation SET stage = 'verified' WHERE target = ? AND fingerprint = ? AND url = ?")
+              .run(key, fingerprint, url).changes !== 1) throw Error()
+          })
+        })
+      }
       if (command === "createModule") {
         const { sheets, decisions, fingerprint } = input
         const { errors, warnings, naming } = validateWorkbook(sheets)
@@ -248,12 +272,14 @@ function registerRecruiter() {
         const key = creationKey(live.identity.organization, creation.settings.Name)
         const previous = previousAttempt(key, fingerprint)
         if (previous) return previous
-        return recruiter.create(creation, new Set(live.library.map(item => item.id)), (stage, url) => {
+        return recruiter.run(creation, {
+          kind: "create", existing: new Set(live.library.map(item => item.id)), weighted: !!live.reference,
+        }, (stage, url) => {
           withDatabase(db => {
             if (db.prepare("UPDATE module_creation SET stage = ?, url = ? WHERE target = ? AND fingerprint = ?")
               .run(stage, url, key, fingerprint).changes !== 1) throw Error()
           })
-        }, !!live.reference)
+        })
       }
       if (command === "workspace") return recruiter.workspace()
       if (command === "search") {
@@ -286,7 +312,7 @@ function registerRecruiter() {
     }).catch(() => {
       results = []
       if (command === "openModule") return false
-      if (command === "attempt") return null
+      if (command === "attempt" || command === "reconcile") return null
       if (command === "createModule") return { state: "error" }
       return ["workspace", "search", "selection", "select"].includes(command) ? null : { state: "failed" }
     })

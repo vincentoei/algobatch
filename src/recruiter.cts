@@ -1,5 +1,5 @@
 import { allocation, categoryField, companyMenu, closeAccount, readReference, referenceLink } from "./weighted.cjs"
-import { createModule, editorId, type Creation, type Checkpoint } from "./editor.cjs"
+import { runModule, editorId, type Creation, type Checkpoint } from "./editor.cjs"
 import { readControls } from "./workspace.cjs"
 import { searchLibrary } from "./library.cjs"
 import type { SessionStore } from "./session.js"
@@ -247,7 +247,10 @@ export class Recruiter {
     return { identity: this.identity, library, ...controls }
   }
 
-  async create(creation: Creation, existing: Set<string>, checkpoint: Checkpoint, weighted = false) {
+  async run(creation: Creation, operation:
+    | { kind: "create", existing: Set<string>, weighted: boolean }
+    | { kind: "reconcile", url: string }, checkpoint: Checkpoint) {
+    const weighted = operation.kind === "reconcile" || operation.weighted
     const { page, identity } = this
     if (!page || !identity) throw Error()
     let pickerMenu: ElementHandle | null = null
@@ -284,10 +287,12 @@ export class Recruiter {
           node.click()
         }, allocation)
       }
-      return await createModule(page, creation, existing, verify, (stage, url) => {
+      const task = operation.kind === "reconcile" ? operation :
+        { ...operation, allocate: weighted ? allocate : undefined }
+      return await runModule(page, creation, task, verify, (stage, url) => {
         this.allocating = false
         checkpoint(stage, url)
-      }, weighted ? allocate : undefined)
+      })
     } finally {
       this.allocating = false
       this.editing = false

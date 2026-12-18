@@ -1025,7 +1025,11 @@ if (loading) {
 setTimeout(() => {
   results.setAttribute("aria-busy", "false")
   if (sessionStorage.mode === "reference" && company) {
-    results.innerHTML = '<div><div><div title="Pilihan Ganda"></div><a href="'+location.search+'&show=m1"><p title="Synthetic">Synthetic</p></a></div></div>' +
+    if (sessionStorage.weighted && (query === "Logic 12" || query === "")) {
+      results.innerHTML = '<div><div><div title="Pilihan Ganda"></div><a href="'+location.search+'&show='+(sessionStorage.staleCard ? "other" : "fresh")+'"><p title="Logic 12">Logic 12</p></a></div></div>'
+      if (query) return
+    }
+    results.innerHTML += '<div><div><div title="Pilihan Ganda"></div><a href="'+location.search+'&show=m1"><p title="Synthetic">Synthetic</p></a></div></div>' +
       '<button onclick="this.nextSibling.hidden=!this.nextSibling.hidden">Module Baru</button><a hidden href="/modules/edit/weighted">Pilihan Ganda</a>' +
       (params.get("show") ? '<a href="/modules/edit/weighted?moduleId='+(sessionStorage.wrongLink ? "m2" : "m1")+'">Edit</a>' : '')
     return
@@ -1282,9 +1286,9 @@ test("Bahasa Indonesia preview offers verified reuse, revision and confirmed rem
   })
 })
 
-for (const outcome of ["wrong link", "verified", "wrong key", "extra question", "unexpected A", "unexpected B"]) {
+for (const outcome of ["wrong link", "verified", "saved without toast", "unrecognized notice", "late confirmation", "wrong key", "extra question", "unexpected A", "unexpected B"]) {
   test("Single Module uses a read-only Company reference and checks " + outcome, async ({}, info) => {
-    test.setTimeout(45000)
+    test.setTimeout(65000)
     const book = new ExcelJS.Workbook()
     await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
     book.getWorksheet("Modules")!.getRow(4).values =
@@ -1315,14 +1319,28 @@ for (const outcome of ["wrong link", "verified", "wrong key", "extra question", 
       if (outcome !== "wrong link") {
         if (outcome.startsWith("unexpected")) await changeDashboard(desktop, `sessionStorage.unexpected = "${outcome.at(-1)}"`)
         if (outcome === "extra question") await changeDashboard(desktop, 'sessionStorage.extra = "yes"')
+        if (outcome === "unrecognized notice") await changeDashboard(desktop, 'sessionStorage.otherNotice = "yes"')
+        if (outcome === "late confirmation") await changeDashboard(desktop, 'sessionStorage.staleCard = sessionStorage.noToast = "yes"')
+        if (outcome === "saved without toast" || outcome === "wrong key") await changeDashboard(desktop, 'sessionStorage.noToast = "yes"')
         if (outcome === "wrong key") await changeDashboard(desktop, 'sessionStorage.wrongKey = "yes"')
         await click("Approve automation plan")
         await click("Create and verify module")
-        if (outcome === "verified") await expect(page.getByText("Verified module")).toBeVisible({ timeout: 15000 })
-        else if (outcome.startsWith("unexpected") || outcome === "extra question") {
+        if (outcome === "late confirmation") {
+          await expect(page.getByRole("alert")).toContainText("Save confirmation", { timeout: 26000 })
+          await expect(page.getByRole("link", { name: "Verified module" })).toHaveCount(0)
+          await changeDashboard(desktop, 'delete sessionStorage.staleCard; sessionStorage.changedMinutes = "yes"')
+          await click("Check organization")
+          await expect(page.getByRole("link", { name: /Creation already attempted/ })).toBeVisible({ timeout: 12000 })
+          await changeDashboard(desktop, 'delete sessionStorage.changedMinutes')
+          await click("Check organization")
+        }
+        if (["verified", "saved without toast", "unrecognized notice", "late confirmation"].includes(outcome)) {
+          await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href", /moduleId=fresh$/, { timeout: 26000 })
+          await changeDashboard(desktop, 'if (sessionStorage.saves !== "1") throw Error("Unexpected save count")')
+        } else if (outcome.startsWith("unexpected") || outcome === "extra question") {
           await expect(page.getByRole("alert")).toContainText(outcome === "extra question" ? "· Questions" : "· Options", { timeout: 15000 })
           await changeDashboard(desktop, 'if (sessionStorage.picked || sessionStorage.weighted || sessionStorage.input) throw Error("Touched unexpected content")')
-        } else await expect(page.getByRole("alert")).toContainText("Answer · B → A", { timeout: 15000 })
+        } else await expect(page.getByRole("alert")).toContainText("Answer · B → A", { timeout: 26000 })
         expect(await desktop.evaluate(async () => {
           const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
           return recruiterPage.evaluate(() => [sessionStorage.creates, sessionStorage.touched])
@@ -1427,11 +1445,12 @@ if (sessionStorage.mode === "reference") {
     find("#add").onclick = add
     find("#save").onclick = () => {
       if (!sessionStorage.picked) throw Error()
+      sessionStorage.saves = Number(sessionStorage.saves || 0) + 1
       sessionStorage.weighted = JSON.stringify({category:find("#category").value, level:find("#level").innerText,
         name:find("#title").value, question:frame.contentDocument.body.innerText,
         options:Array.from(document.querySelectorAll("td input[type=text]"), o=>o.value),
         key:Array.from(document.querySelectorAll("td input[type=radio]")).findIndex(o=>o.checked)})
-      document.body.insertAdjacentHTML("beforeend",'<div role=status>Modul berhasil disimpan</div>')
+      if (!sessionStorage.noToast) document.body.insertAdjacentHTML("beforeend",'<div role=status>'+(sessionStorage.otherNotice ? "Operation completed" : "Modul berhasil disimpan")+'</div>')
     }
     if (saved) {
       find("#category").value=saved.category
@@ -1461,6 +1480,7 @@ if (sessionStorage.mode === "reference") {
       '<button onclick="this.nextSibling.hidden=false">Tidak Ada</button><div hidden><button>Mudah</button><button>Medium</button></div>' +
       '<table>'+["A","B","C"].map(letter => '<tr><td>'+letter+'.</td><td><input type=text></td><td><input type=radio '+(letter==="B"?"checked":"")+'></td></tr>').join("")+'</table>' +
       '<button onclick="sessionStorage.touched=1">Simpan</button>')
+    if (sessionStorage.changedMinutes) document.querySelector("div[hidden] button:last-child").textContent = "45m"
   } else dashboard()
 }
 if (sessionStorage.mode === "preview") {

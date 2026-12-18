@@ -101,6 +101,13 @@ plan and starts the remote write. Keep Chromium open and leave the editor
 alone until verification ends. The result links to the captured Module in
 the same isolated Chromium session.
 
+If the editor notification goes missing when using a reference, Algobatch
+checks the Company library for one matching title and the captured ID.
+It reopens that ID and compares the saved content and settings with the
+approved plan. To check again later, open the original workbook and choose
+**Check organization** on the same laptop. This read-only check requires
+the same operator, workspace evidence and approved plan fingerprint.
+
 A difference shows the field and approved → observed values. A missing
 confirmation or unavailable field leaves the Module unverified. Inspect
 the linked record, or check the Company library if no ID was captured.

@@ -95,7 +95,17 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
       // An allocated but unsaved Module can still have its default title.
       const target = singleCreation(next)?.settings.Name ??
         (next.modules.length === 1 && next.modules[0].issues.includes("collision") ? next.modules[0].name : undefined)
-      const previous = target && await window.recruiter.attempt(target)
+      const previous = target ? await window.recruiter.attempt(target) : null
+      if (target && previous?.state === "pending" && previous.url && fresh.reference &&
+        ["saving", "verified"].includes(previous.stage)) {
+        // Rebuild the pre-creation plan without only the captured Company record.
+        const id = new URL(previous.url).searchParams.get("moduleId")
+        const library = fresh.library.filter(item => item.source !== "company" || item.id !== id)
+        const original = previewPlan(draft, { ...fresh, library }, choices)
+        const recovered = await window.recruiter.reconcile(target, JSON.stringify(original))
+        setResult(recovered ?? previous)
+        return
+      }
       if (previous) setResult(previous)
       if (plan) {
         if (!samePlan(plan, next)) {
@@ -131,7 +141,7 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
           const increment = (step[key] ?? 1) > 1 ? " (+" + step[key] + ")" : ""
           return label(key, language) + " " + range + increment
         }).join(" · ")}</p>
-      {plan.modules.map((item, index) => {
+      {result?.state !== "verified" && plan.modules.map((item, index) => {
         const choice = choices[item.number]
         function choose(next?: Decision) {
           setApproval(undefined)
@@ -181,8 +191,8 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
       </>}
       {plan.warnings.map((warning, i) => <p key={i}>{warning.sheet} · {warning.row} · {fixes[warning.fix][language]}</p>)}
       {!!plan.issues.length && status(plan.issues)}
-      {!plan.ready && <p>{t.help}</p>}
-      <Button disabled={!plan.ready || busy || !!approval || result?.state === "pending"} onClick={() => check(true)}>{t.approve}</Button>
+      {!plan.ready && result?.state !== "verified" && <p>{t.help}</p>}
+      <Button disabled={!plan.ready || busy || !!approval || !!result} onClick={() => check(true)}>{t.approve}</Button>
       {approval && <p role="status" className="break-all text-teal-800">{t.approved} · {approval.fingerprint}</p>}
       {approval && singleCreation(plan) && !result && <Button disabled={busy} onClick={async () => {
         setBusy(true)

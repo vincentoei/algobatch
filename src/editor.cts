@@ -1,3 +1,5 @@
+import { errors } from "playwright-core"
+import { searchLibrary } from "./library.cjs"
 import { weightedEditor } from "./weighted.cjs"
 import { letters } from "./workbook-validation.js"
 import type { Locator, Page } from "playwright-core"
@@ -31,12 +33,16 @@ export function approvedFields({ settings, question }: Creation) {
   return { options, answer, jobs: settings.Positions.split("|").map(job => job.trim()) }
 }
 
-export async function createModule(page: Page, creation: Creation, existing: Set<string>,
-  verify: (picker?: boolean) => Promise<void>, checkpoint: Checkpoint, allocate?: () => Promise<void>): Promise<CreationResult> {
+type Operation =
+  | { kind: "create", existing: Set<string>, allocate?: () => Promise<void> }
+  | { kind: "reconcile", url: string }
+
+export async function runModule(page: Page, creation: Creation, operation: Operation,
+  verify: (picker?: boolean) => Promise<void>, checkpoint: Checkpoint): Promise<CreationResult> {
   const { settings, question } = creation
   const { options, answer, jobs } = approvedFields(creation)
   const expected: Record<string, string> = { ...settings, Minutes: String(Number(settings.Minutes)), Scoring: "Single" }
-  const weighted = allocate && weightedEditor(page)
+  const weighted = operation.kind === "reconcile" || operation.allocate ? weightedEditor(page) : undefined
   const form = weighted ? page.locator("body") : page.getByRole("form", { name: type })
   const field = (key: string) => form.getByLabel(key, { exact: true }).filter({ visible: true })
   const frame = form.locator('iframe[title*="Rich Text Area" i]:visible').contentFrame().locator("body")
@@ -49,18 +55,26 @@ export async function createModule(page: Page, creation: Creation, existing: Set
   let url: string | undefined
   try {
     await verify()
-    if (allocate) await allocate()
+    const ready = weighted?.title ?? form
+    if (operation.kind === "reconcile") {
+      url = operation.url
+      const captured = editorId(url)
+      if (!captured) throw Error()
+      await confirmCompany(captured)
+      return await reloadAndCompare(url)
+    }
+    if (operation.allocate) await operation.allocate()
     else await page.getByRole("button", { name: type }).click({ noWaitAfter: true })
     await page.waitForURL(target => !!editorId(target.href), { waitUntil: "commit" })
     url = page.url()
     const id = editorId(url)
-    if (!id || existing.has(id)) return { state: "changed" }
+    if (!id || operation.existing.has(id)) return { state: "changed" }
     checkpoint("created", url)
     async function checkIdentity(picker = false) {
       evidence = "moduleId"
       await verify(picker)
       const current = page.url()
-      if (editorId(current) !== id) throw Error()
+      if (!url || editorId(current) !== editorId(url)) throw Error()
       return current
     }
     async function saveOnce(scope: Locator, stage: "picker" | "saving", captured: string) {
@@ -77,7 +91,6 @@ export async function createModule(page: Page, creation: Creation, existing: Set
         element.click()
       }, current)
     }
-    const ready = weighted?.title ?? form
     await ready.waitFor()
     await weighted?.waitForStarter(field => { evidence = field })
     await checkIdentity()
@@ -183,14 +196,39 @@ export async function createModule(page: Page, creation: Creation, existing: Set
     if (await confirmation.count()) throw Error()
     await saveOnce(form, "saving", url)
     evidence = "confirmation"
-    await confirmation.waitFor()
-    evidence = "moduleId"
-    await page.goto(url, { waitUntil: "domcontentloaded" })
-    await ready.waitFor()
-    const persisted = await compare()
-    if (persisted) return persisted
-    checkpoint("verified", url)
-    return { state: "verified", url }
+    try {
+      await confirmation.waitFor()
+    } catch (error) {
+      if (!weighted || !(error instanceof errors.TimeoutError)) throw error
+      await checkIdentity()
+      await confirmCompany(id)
+    }
+    return await reloadAndCompare(url)
+
+    async function confirmCompany(captured: string) {
+      evidence = "confirmation"
+      // A transient notification can be missed. Require an independent
+      // Company listing for this exact ID before checking the saved fields.
+      const cards = await searchLibrary(page, verify, settings.Name, ["company"])
+      const matches = cards.filter(card => card.name === settings.Name)
+      if (matches.length !== 1 || matches[0].id !== captured) throw Error()
+    }
+
+    async function reloadAndCompare(captured: string): Promise<CreationResult> {
+      evidence = "moduleId"
+      await page.goto(captured, { waitUntil: "domcontentloaded" })
+      await ready.waitFor()
+      if (weighted) {
+        evidence = "Questions"
+        await weighted.waitForQuestion()
+        evidence = "Question"
+        await frame.waitFor()
+      }
+      const persisted = await compare()
+      if (persisted) return persisted
+      checkpoint("verified", captured)
+      return { state: "verified", url: captured }
+    }
   } catch {
     return { state: "missing", field: evidence, url }
   }

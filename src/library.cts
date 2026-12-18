@@ -90,10 +90,11 @@ export async function readPage(page: Page, verify: () => Promise<void>, target: 
   })
 }
 
-export async function searchLibrary(page: Page, verify: () => Promise<void>, query: string) {
+export async function searchLibrary(page: Page, verify: () => Promise<void>, query: string,
+  sources: ExistingModule["source"][] = ["company", "algobash"]) {
   const target = new URL("/modules", page.url())
   const found = new Map<string, ExistingModule>()
-  for (const source of ["company", "algobash"] as const) {
+  for (const source of sources) {
     for (let number = 1; ; number++) {
       target.search = new URLSearchParams({ pageIndex: String(number), search: query, group: source }).toString()
       const cards = await readPage(page, verify, target, source)

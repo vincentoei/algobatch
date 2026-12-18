@@ -51,6 +51,8 @@ export type CreationResult =
 
 const recruiter = {
   openModule: (name: string, url: string): Promise<boolean> => ipcRenderer.invoke("recruiter", "openModule", { name, url }),
+  reconcile: (name: string, snapshot: string): Promise<CreationResult | null> =>
+    ipcRenderer.invoke("recruiter", "reconcile", { name, snapshot }),
   attempt: (name: string): Promise<CreationResult | null> => ipcRenderer.invoke("recruiter", "attempt", name),
   createModule: (approval: { sheets: Sheet[], decisions: Decisions, fingerprint: string }): Promise<CreationResult> =>
     ipcRenderer.invoke("recruiter", "createModule", approval),
