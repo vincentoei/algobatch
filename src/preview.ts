@@ -1,0 +1,165 @@
+import { moduleKey } from "./module-key"
+import type { Workspace } from "./workspace.cjs"
+import type { ExistingModule } from "./library.cjs"
+import type { WorkbookDraft } from "./workbook"
+import { availableRevision, moduleNameKey } from "./workbook-validation"
+
+export type { Workspace } from "./workspace.cjs"
+
+type Fields = Record<string, string>
+function rows(draft: WorkbookDraft, name: string) {
+  const sheet = draft.sheets.find(sheet => sheet.name === name)!
+  return sheet.rows.map(({ number, values }) => {
+    const fields: Fields = Object.fromEntries(sheet.headers.map((key, i) => [key, String(values[i] ?? "")]))
+    return { number, fields, ref: moduleNameKey(fields.Ref ?? "") }
+  })
+}
+
+function withinLimits(live: Workspace, field: keyof Workspace["limits"], value: number) {
+  const min = live.minimum[field] ?? 0
+  return value >= min && value <= (live.limits[field] ?? 0) && (value - min) % (live.step[field] ?? 1) === 0
+}
+
+function uniqueChoice(live: Workspace, key: string, value: string) {
+  return !!value.trim() && live.choices[key]?.filter(label => label === value.trim()).length === 1
+}
+
+const randomization = ["Randomize Questions", "Randomize Options"]
+
+function creationIssues(live: Workspace, settings: Fields, questions: Fields[]) {
+  const issues = new Set<string>()
+  function check(field: string, value: string) {
+    if (!uniqueChoice(live, field, value)) issues.add(field)
+  }
+  const type = settings.Type.trim()
+  if (!live.operations.includes(type)) issues.add(type)
+  if (!withinLimits(live, "Minutes", Number(settings.Minutes))) issues.add("Minutes")
+  if (!questions.length || !withinLimits(live, "Questions", questions.length)) issues.add("Questions")
+  for (const key of ["Language", "Category", "Difficulty"]) check(key, settings[key])
+  const positions = settings.Positions.split("|")
+  if (positions.length > 1 && !live.multiplePositions) issues.add("Positions")
+  for (const position of positions) check("Positions", position)
+  if (type === "Multiple Choice") {
+    for (const key of randomization) check(key, settings[key])
+    for (const question of questions) {
+      check("Scoring", question.Scoring)
+      const count = [..."ABCDEFGH"].filter(letter => question[letter].trim()).length
+      if (!withinLimits(live, "Options", count)) issues.add("Options")
+    }
+  } else {
+    if (questions.length !== 1 || !questions[0]?.Question.trim()) issues.add("Question")
+    for (const key of randomization) {
+      if (settings[key].trim()) issues.add(key)
+    }
+    for (const question of questions) {
+      check("Format", question.Format)
+      const mode = question["AI Scoring"].trim() || "None"
+      check("AI Scoring", mode)
+      // AI credit and language prerequisites cannot yet be verified read-only.
+      if (mode !== "None" || question["AI Guidance"].trim()) issues.add("AI Scoring")
+    }
+  }
+  return [...issues]
+}
+
+export type Decision = {
+  action: "reuse" | "remove" | "revision"
+  key?: string
+  name?: string
+  exclude?: boolean
+  acknowledged?: boolean
+}
+export type Decisions = Record<number, Decision>
+
+function identical(item: ExistingModule, type: string, questions: Fields[]) {
+  const content = item.content
+  return !!content && content.type === type && questions.length > 0 && content.questions.length === questions.length &&
+    questions.every((question, index) => {
+      const actual = content.questions[index]
+      return Object.keys(actual).every(key => Object.hasOwn(question, key)) &&
+        Object.entries(question).every(([key, value]) => key === "Ref" || actual[key] === value)
+    })
+}
+
+export function previewPlan(draft: WorkbookDraft, live: Workspace, decisions: Decisions = {}) {
+  if (!draft.preview.ok) throw Error("Invalid workbook")
+  const assessment = rows(draft, "Assessment")[0]?.fields
+  const entries = rows(draft, "Modules")
+  const imported = [...rows(draft, "Multiple Choice"), ...rows(draft, "Essay")]
+  const taken = new Set([...live.library.map(item => item.name), ...entries.map(row => draft.moduleNaming(row.number)!.name)]
+    .map(moduleNameKey))
+  const modules = entries.map(({ number, fields, ref }) => {
+    const { name, isNew } = draft.moduleNaming(number)!
+    const questions = imported.filter(row => row.ref === ref).map(row => row.fields)
+    if (fields.Type.trim() === "Essay") {
+      for (const question of questions) {
+        if (!question["AI Scoring"].trim()) question["AI Scoring"] = "None"
+      }
+    }
+    const matches = live.library.filter(item => moduleNameKey(item.name) === moduleNameKey(name)
+      && (isNew || item.source === moduleNameKey(fields.Source)))
+      .map(item => ({ ...item, recommended: identical(item, fields.Type.trim(), questions) }))
+    const collision = isNew && matches.length > 0
+    const revision = collision ? availableRevision(name, taken) : undefined
+    const decision = decisions[number]
+    const action = decision?.action ?? (isNew ? "create" : "reuse")
+    const settings: Fields = action === "reuse" ? {} : { ...fields, Name: name }
+    const issues: string[] = []
+    const selected = action === "reuse" ? matches.find(item => moduleKey(item) === decision?.key) : undefined
+    const exclude = action === "reuse" || action === "remove"
+    if (revision && !exclude) taken.add(moduleNameKey(revision))
+    if (exclude && questions.length && !decision?.exclude) issues.push("exclude")
+    if (action === "reuse") {
+      if (!live.operations.includes("Reuse")) issues.push("reuse")
+      if (!selected) issues.push("identity")
+      else if (!selected.recommended && !decision?.acknowledged) issues.push("acknowledge")
+      // Reuse can change Assessment settings only. Verify the selected card's
+      // type independently of the workbook, including after a name collision.
+      const compatible = selected?.type === "Multiple Choice" || selected?.type === "Pilihan Ganda"
+      if (assessment && selected) {
+        for (const key of randomization) {
+          const value = fields[key].trim()
+          if (!compatible && !value) continue
+          if (!compatible || !uniqueChoice(live, key, value)) issues.push(key)
+          else settings[key] = value
+        }
+      }
+    } else if (action !== "remove") {
+      if (action === "revision" && revision && revision === decision?.name) settings.Name = revision
+      else if (collision || action === "revision") issues.push("collision")
+      issues.push(...creationIssues(live, settings, questions))
+    }
+    return { number, name, ref, action, matches, revision, selected, issues,
+      exclusion: exclude ? { fields, questions } : undefined,
+      settings: action === "remove" ? undefined : settings, questions: exclude ? [] : questions,
+      excluded: exclude && decision?.exclude ? questions.length : 0, imported: questions.length }
+  })
+  const issues: string[] = []
+  const active = modules.filter(module => module.action !== "remove")
+  if (!active.length || (assessment && !withinLimits(live, "Modules", active.length))) issues.push("Modules")
+  if (assessment) {
+    if (!live.operations.includes("Assessment")) issues.push("Assessment")
+    for (const key of ["Webcam", "Screen"]) {
+      if (!uniqueChoice(live, key, assessment[key])) issues.push(key)
+    }
+    if (assessment.Deadline.trim()) issues.push("Deadline")
+  } else if (!active.some(module => module.action !== "reuse")) issues.push("empty")
+  const { library, ...workspace } = live
+  return structuredClone({
+    workspace, manual: assessment ? ["review"] : [], decisions, warnings: draft.preview.warnings,
+    modules, assessment, issues, ready: !issues.length && modules.every(module => !module.issues.length),
+  })
+}
+
+type Plan = ReturnType<typeof previewPlan>
+export function samePlan(reviewed: Plan, fresh: Plan) {
+  return JSON.stringify(reviewed) === JSON.stringify(fresh)
+}
+
+export async function approvePlan(reviewed: Plan, fresh: Plan) {
+  if (!reviewed.ready || !samePlan(reviewed, fresh)) return
+  const snapshot = JSON.stringify(reviewed)
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(snapshot))
+  const fingerprint = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")
+  return Object.freeze({ snapshot, fingerprint })
+}

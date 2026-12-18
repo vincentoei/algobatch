@@ -6,6 +6,8 @@ export type ExistingModule = {
   id: string
   name: string
   metadata: string
+  type?: string
+  content?: { type: string, questions: Record<string, string>[] }
 }
 
 function moduleId(href: string, origin: string) {
@@ -53,20 +55,37 @@ async function readPage(page: Page, verify: () => Promise<void>, target: URL, so
     const header = link.parentElement!
     const card = header.parentElement!
     const name = (title as HTMLElement).innerText.trim()
-    const type = header.querySelector("div[title]")?.getAttribute("title")
+    const type = header.querySelector("div[title]")?.getAttribute("title")?.trim()
     const urls = Array.from(card.querySelectorAll<HTMLAnchorElement>('a[href*="show="],a[href*="moduleId="]'))
       .filter(node => node.checkVisibility({ visibilityProperty: true, opacityProperty: true })).map(node => node.href)
-    const lines = card.innerText.split("\n").map(text => text.trim())
+    // A partial or redacted preview cannot establish content equality.
+    const tables = card.querySelectorAll<HTMLTableElement>('table[aria-label="Questions"],table[aria-label="Soal"]')
+    const table = tables[0]
+    const summary = card.innerText.replace(table?.innerText ?? "", "")
+    const count = summary.match(/\b(\d+) (?:questions?|soal)\b/i)
+    let content: ExistingModule["content"]
+    if (type && tables.length === 1 && table.tHead?.rows.length === 1 && table.tBodies.length === 1 &&
+      Number(count?.[1]) === table.tBodies[0].rows.length && Array.from(table.querySelectorAll("th,td")).every(cell =>
+        cell.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+        !cell.closest('[aria-hidden=true],[data-demo],[aria-busy=true]') && !cell.childElementCount)) {
+      const keys = Array.from(table.tHead.rows[0].cells, cell => cell.textContent.trim())
+      const rows = Array.from(table.tBodies[0].rows)
+      if (new Set(keys).size === keys.length && rows.every(row => row.cells.length === keys.length)) {
+        content = { type, questions: rows.map(row =>
+          Object.fromEntries(Array.from(row.cells, (cell, i) => [keys[i], cell.textContent]))) }
+      }
+    }
+    const lines = summary.split("\n").map(text => text.trim())
       .filter(text => text && text !== name && !/^(Detail|Preview|Edit|Ubah)$/i.test(text))
-    return [{ name, urls, metadata: [type, ...lines].filter(Boolean).join(" · ") }]
+    return [{ name, urls, type, content, metadata: [type, ...lines].filter(Boolean).join(" · ") }]
   }))
   const isEmpty = await empty.isVisible()
   if (isEmpty === Boolean(await titles.count())) throw Error("Ambiguous results")
-  return cards.map(({ name, urls, metadata }) => {
+  return cards.map(({ name, urls, type, content, metadata }) => {
     const ids = new Set(urls.map(url => moduleId(url, target.origin)))
     if (!name || ids.size !== 1) throw Error("Ambiguous module")
     const [id] = ids
-    return { source, id, name, metadata }
+    return { source, id, name, type, metadata, content }
   })
 }
 

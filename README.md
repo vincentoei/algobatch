@@ -55,6 +55,30 @@ with an Algobatch note. Changing Role, Paket or Level in Algobatch starts a
 fresh name without the previous version suffix. Typed names and names without
 the note stay fixed. Choose **Use generated name** to resume automatic naming.
 
+## Approve an Automation Preview
+
+Connect from Dashboard, then open a valid workbook and choose **Continue**
+and **Check organization**. Keep Chromium open while Algobatch reads both
+libraries and checks visible workspace controls. **Approve workbook** covers
+offline values only.
+
+Check the account, organization and module order. For a matching name,
+select the exact source and ID, create the suggested revision, or remove
+the new Module from the plan. Confirm any excluded questions. These
+choices leave the workbook and Existing Modules unchanged.
+
+Approval requires visible evidence for the requested operations, limits
+and choices. Some organizations may expose these only inside editors.
+Algobatch leaves those operations blocked because opening an editor can
+create a Module. Deadlines and AI grading remain blocked until their
+prerequisites can be verified.
+
+**Approve automation plan** checks the workspace again and freezes the
+reviewed plan with a SHA-256 fingerprint in memory. It makes no remote
+changes and starts no Run. Use **Check organization** to refresh after
+external changes. Leaving the preview, changing a choice or losing the
+verified session clears approval.
+
 ## Reuse Module settings
 
 In Presets, save a named preset on this device. Each Level has an editable
@@ -99,7 +123,7 @@ Use Node.js 24 and npm. Run `npm ci` and
 and launch. The first build needs internet access to download build tools.
 
 - `npm run typecheck` checks the main process, renderer and Playwright tests.
-- `npm run test:workbook` runs the offline reader and session storage tests with Vitest.
+- `npm run test:workbook` runs the workbook, automation preview and session storage tests with Vitest.
 - `npm test` runs the reader tests, builds the unpacked native package and drives its executable with
   Playwright in a fresh profile. On headless Linux use `xvfb-run -a npm test`.
 - `npm run package` bundles the matching Playwright Chromium build (downloaded if missing) and creates the native distribution in `release/`. The Desktop

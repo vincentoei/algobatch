@@ -1,3 +1,4 @@
+import type { Workspace } from "./workspace.cjs"
 import type { ExistingModule } from "./library.cjs"
 import type { Identity, Status } from "./recruiter.cjs"
 
@@ -37,9 +38,10 @@ const workbook = {
 
 contextBridge.exposeInMainWorld("workbook", workbook)
 
-export type Selection = Omit<ExistingModule, "metadata">
+export type Selection = Pick<ExistingModule, "source" | "id" | "name">
 
 const recruiter = {
+  workspace: (): Promise<Workspace | null> => ipcRenderer.invoke("recruiter", "workspace"),
   selection: (): Promise<Selection | undefined | null> => ipcRenderer.invoke("recruiter", "selection"),
   select: (source: ExistingModule["source"], id: string, acknowledged: boolean): Promise<Selection | null> =>
     ipcRenderer.invoke("recruiter", "select", { source, id, acknowledged }),

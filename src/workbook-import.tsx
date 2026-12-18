@@ -1,3 +1,4 @@
+import { AutomationPreview } from "./automation-preview"
 import { PresetPicker } from "./presets"
 import { RolePicker } from "./roles"
 import { fixes } from "./workbook-validation"
@@ -79,7 +80,7 @@ const messages = {
   },
 }
 
-export function WorkbookImport({ active, language, action }: { active: boolean, language: Language, action: string }) {
+export function WorkbookImport({ active, language, action, verified }: { verified: boolean, active: boolean, language: Language, action: string }) {
   const t = messages[language]
   const picker = useRef<HTMLInputElement>(null)
   const [loading, setLoading] = useState(false)
@@ -319,7 +320,8 @@ export function WorkbookImport({ active, language, action }: { active: boolean, 
             <PresetPicker language={language} disabled={loading || !!editing || !!repair || save === "saving"} apply={preset => change({ kind: "preset", preset })} />
           )}
           <p>{review ? t.review : t.help}</p>
-          {review && draft.canApplyPreset && <p className="text-sm text-amber-900">{t.availability}</p>}
+          {review && active && <AutomationPreview key={String(verified)} verified={verified} draft={draft} language={language} />}
+          {review && !verified && draft.canApplyPreset && <p className="text-sm text-amber-900">{t.availability}</p>}
           {assessment && (
             <p className="font-medium">
               {language === "en" ? "Proctoring" : "Pengawasan"} · Webcam · {String(assessment.values[2] ?? "—")}　Screen · {String(assessment.values[3] ?? "—")}

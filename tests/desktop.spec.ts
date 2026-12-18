@@ -695,6 +695,11 @@ async function dashboardFixture(desktop: ElectronApplication) {
       if (!options?.executablePath?.startsWith(process.resourcesPath)) throw Error("Expected bundled Chromium")
       const browser = await launch({ ...options, args: ["--host-resolver-rules=MAP * ~NOTFOUND"] })
       browser.on("context", context => {
+        const writes: string[] = []
+        Object.assign(globalThis, { writes })
+        context.on("request", request => {
+          if (request.method() !== "GET" || !["/", "/modules"].includes(new URL(request.url()).pathname)) writes.push(request.url())
+        })
         void context.route("**/*", route => {
           const url = new URL(route.request().url())
           if (url.pathname === "/session") return route.fulfill({
@@ -727,6 +732,15 @@ async function dashboardFixture(desktop: ElectronApplication) {
                 document.querySelector("[aria-label=Organization]").remove()
               } else if (sessionStorage.librarySession) {
                 dashboard()
+                if (sessionStorage.mode === "preview") document.body.insertAdjacentHTML("beforeend",
+                  '<input type="number" aria-label="Modules" max="' + (sessionStorage.capacity || 3) + '">' +
+                  '<button>Pilihan Ganda</button><input type="number" aria-label="Minutes" max="25">' +
+                  '<input type="number" aria-label="Questions" max="10"><input type="number" aria-label="Options" max="3">' +
+                  Object.entries({Language:"English", Difficulty:"Easy", Category:"Logic", Positions:"BA",
+                    "Randomize Questions":"No", "Randomize Options":"Yes", Scoring:"Single"})
+                    .map(([key,value]) => '<select aria-label="'+key+'"><option>'+value+'</option></select>').join("") +
+                  '<button>Asesmen Baru</button><button>Gunakan modul</button>' +
+                  '<select aria-label="Webcam"><option>Yes</option></select><select aria-label="Screen"><option>No</option></select>')
                 if (sessionStorage.mode === "switch") document.querySelector("[aria-label=Organization]").textContent = "Other"
               }
               </script>${url.pathname === "/modules" ? library : ""}</body></html>`,
@@ -1014,6 +1028,13 @@ setTimeout(() => {
       const id = 'm'+(4*(n-1)+i*2+(company?1:2))
       const route = visit === 4 ? '/modules/edit/sql?questionId=q1&moduleId=' : '/modules/view/sql?moduleId='
       const name = sessionStorage.mode === "menu" ? "Algobash" : "Untitled Module"
+      if (sessionStorage.mode === "preview" && id === "m1") {
+        const headers = ["Question","Scoring",..."ABCDEFGH","Answer",...[..."ABCDEFGH"].map(key => "Score "+key)]
+        const values = ["Test?","Single","Yes","No","","","","","","","A"]
+        return '<div><div><div title="Multiple Choice"></div><a href="'+location.search+'&show=m1"><p title="'+name+'">'+name+'</p></a></div>'+
+          '<p>1 question · 20 min</p><table aria-label="Questions"><thead><tr>'+headers.map(h => '<th>'+h+'</th>').join("")+
+          '</tr></thead><tbody><tr>'+headers.map((_,i) => '<td>'+(values[i] || "")+'</td>').join("")+'</tr></tbody></table></div>'
+      }
       const target = sessionStorage.mode === "conflict" ? "other" : id
       return '<div><div><div title="SQL"></div><a href="'+location.search+'&show='+id+'"><p title="'+name+'">'+name+'</p></a></div>'+
         '<p>3 questions · 20 min</p><button onclick="localStorage.write=1">Edit</button>'+
@@ -1146,3 +1167,98 @@ for (const [mode, scenario] of [
     })
   })
 }
+
+async function connectPreview(page: Page, desktop: ElectronApplication) {
+  await connectFixture(page, desktop)
+  await recruiterClick(desktop, "Log in")
+  await recruiterClick(desktop, "Verify")
+  await expect(page.getByText(/Verified.*Example Labs/)).toBeVisible()
+  await changeDashboard(desktop, 'sessionStorage.mode = "preview"')
+}
+
+test("Automation Preview rechecks before approval, invalidates drift and never writes to Algobash", async ({}, info) => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  const modules = book.getWorksheet("Modules")!
+  modules.getRow(4).values = ["M", "Untitled Module", "Company"]
+  modules.getCell("M4").value = "No"
+  modules.getCell("N4").value = "Yes"
+  book.getWorksheet("Assessment")!.getRow(4).values = ["Exam", "", "Yes", "No"]
+  const path = info.outputPath("plan.xlsx")
+  await book.xlsx.writeFile(path)
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await connectPreview(page, desktop)
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 5000 })
+    await click("New Import")
+    await page.locator('input[type=file]').setInputFiles(path)
+    await click("Continue")
+    await click("Check organization")
+    const approve = page.getByRole("button", { name: "Approve automation plan" })
+    await expect(approve).toBeDisabled()
+    await expect(page.getByText(/Assisted.*review/i)).toBeVisible()
+    await page.getByLabel("Existing module").selectOption("company:m1")
+    await page.getByLabel(/content could not be verified/).check()
+    await expect(page.locator("article dl")).toContainText("Randomize Questions · No")
+    await expect(page.locator("article dl")).toContainText("Randomize Options · Yes")
+    await expect(approve).toBeEnabled()
+    await changeDashboard(desktop, 'sessionStorage.capacity = "2"')
+    await approve.click()
+    await expect(page.getByText(/Workspace changed/)).toBeVisible()
+    await expect(approve).toBeDisabled()
+    await page.getByLabel("Existing module").selectOption("company:m1")
+    await page.getByLabel(/content could not be verified/).check()
+    await approve.click()
+    await expect(page.getByText(/Approved locally.*[a-f0-9]{64}/)).toBeVisible()
+    await changeDashboard(desktop, 'sessionStorage.capacity = "1"')
+    await click("Check organization")
+    await expect(page.getByText(/Workspace changed/)).toBeVisible()
+    await expect(page.getByText(/Approved locally/)).toHaveCount(0)
+    await expect(approve).toBeDisabled()
+    await click("Back to validation")
+    await click("Continue")
+    await expect(page.getByText(/Approved locally/)).toHaveCount(0)
+    expect(await desktop.evaluate(() => (globalThis as typeof globalThis & { writes: string[] }).writes)).toEqual([])
+    await changeDashboard(desktop, 'if (localStorage.write) throw Error("Unexpected edit")')
+  })
+})
+
+test("Bahasa Indonesia preview offers verified reuse, revision and confirmed removal", async ({}, info) => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Modules")!.getRow(4).values =
+    ["M", "Untitled Module", "New", "Multiple Choice", "", "", "", 20, "English", "Easy", "Logic", "BA", "No", "Yes"]
+  book.getWorksheet("Multiple Choice")!.getRow(4).values = ["M", "Test?", "Single", "Yes", "No", "", "", "", "", "", "", "A"]
+  book.getWorksheet("Assessment")!.getRow(4).values = ["Exam", "", "Yes", "No"]
+  const path = info.outputPath("plan.xlsx")
+  await book.xlsx.writeFile(path)
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await connectPreview(page, desktop)
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 5000 })
+    await click("Settings")
+    await page.getByLabel("Display language").selectOption("id")
+    await click("Kembali")
+    await click("Impor Baru")
+    await page.locator("input[type=file]").setInputFiles(path)
+    await click("Lanjutkan")
+    await click("Periksa organisasi")
+    const approve = page.getByRole("button", { name: "Setujui rencana otomatisasi" })
+    await expect(approve).toBeDisabled()
+    await expect(page.getByText(/Batas organisasi · Menit 1–25/)).toBeVisible()
+    await expect(page.getByRole("heading", { name: "Asesmen", exact: true })).toBeVisible()
+    await click("Buat revisi · Untitled Module v2")
+    await expect(approve).toBeEnabled()
+    await click("Hapus dari rencana")
+    await page.getByLabel(/pengecualian soal/).check()
+    await expect(approve).toBeDisabled()
+    await expect(page.getByRole("option", { name: /Disarankan/ })).toHaveCount(1)
+    await page.getByLabel("Modul yang tersedia").selectOption("company:m3")
+    await page.getByLabel(/kesamaan isi/).check()
+    await page.getByLabel(/pengecualian soal/).check()
+    await expect(page.getByText(/Tidak didukung.*Acak soal.*Acak pilihan/)).toBeVisible()
+    await expect(approve).toBeDisabled()
+    await page.getByLabel("Modul yang tersedia").selectOption("company:m1")
+    await expect(approve).toBeDisabled()
+    await page.getByLabel(/pengecualian soal/).check()
+    await expect(approve).toBeEnabled()
+  })
+})

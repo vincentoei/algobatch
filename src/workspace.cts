@@ -1,0 +1,67 @@
+import type { Page } from "playwright-core"
+import type { ExistingModule } from "./library.cjs"
+import type { Identity } from "./recruiter.cjs"
+
+type Limits = Partial<Record<"Minutes" | "Questions" | "Options" | "Modules", number>>
+
+export type Workspace = {
+  identity: Identity
+  library: ExistingModule[]
+  limits: Limits
+  minimum: Limits
+  step: Limits
+  multiplePositions: boolean
+  choices: Record<string, string[]>
+  operations: string[]
+}
+
+// Only use visible evidence. Opening an editor to discover its controls can
+// allocate an identity, so missing or ambiguous limits must stay unknown.
+export async function readControls(page: Page): Promise<Omit<Workspace, "library" | "identity">> {
+  return page.evaluate(() => {
+    const visible = (node: HTMLElement) => node.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+      && !node.closest('[hidden],[aria-hidden=true],[inert],[data-demo],[aria-busy=true]')
+    if (Array.from(document.querySelectorAll<HTMLElement>("[data-tutorial],[data-onboarding]")).some(visible)) {
+      throw Error("Tutorial")
+    }
+    const controls = Array.from(document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input,select"))
+      .filter(node => visible(node) && !node.matches(':disabled,[aria-disabled=true]'))
+    function control(key: string) {
+      const matches = controls.filter(node => (node.getAttribute("aria-label") ?? node.labels?.[0]?.firstChild?.textContent)?.trim() === key)
+      return matches.length === 1 ? matches[0] : undefined
+    }
+    const limits: Limits = {}
+    const minimum: Limits = {}
+    const step: Limits = {}
+    for (const key of ["Minutes", "Questions", "Options", "Modules"] as const) {
+      const input = control(key)
+      if (input instanceof HTMLInputElement && input.type === "number" && Number.isSafeInteger(+input.max) && +input.max > 0) {
+        if (input.min && !Number.isSafeInteger(+input.min)) continue
+        if (input.step && input.step !== "any" && (!Number.isSafeInteger(+input.step) || +input.step < 1)) continue
+        limits[key] = +input.max
+        minimum[key] = Number(input.min)
+        step[key] = input.step === "any" ? 1 : Number(input.step || 1)
+      }
+    }
+    const choices: Workspace["choices"] = {}
+    for (const key of ["Category", "Positions", "Language", "Difficulty", "Randomize Questions", "Randomize Options",
+      "Scoring", "Format", "AI Scoring", "Webcam", "Screen"]) {
+      const select = control(key)
+      if (select instanceof HTMLSelectElement) {
+        choices[key] = Array.from(select.options).filter(option => option.value && !option.matches(":disabled,[hidden]"))
+          .map(option => option.label.trim()).sort()
+      }
+    }
+    const buttons = Array.from(document.querySelectorAll<HTMLElement>('button:enabled,[role=button]'))
+      .filter(node => visible(node) && !node.matches(':disabled,[aria-disabled=true]'))
+      .map(node => node.innerText.trim())
+    const labels = {
+      "Multiple Choice": ["Multiple Choice", "Pilihan Ganda"], Essay: ["Essay", "Esai dan Papan Tulis"],
+      Assessment: ["New Assessment", "Asesmen Baru"], Reuse: ["Use module", "Gunakan modul"],
+    }
+    const operations = Object.entries(labels).filter(([, names]) => names.some(name => buttons.includes(name))).map(([key]) => key)
+    const positions = control("Positions")
+    const multiplePositions = positions instanceof HTMLSelectElement && positions.multiple
+    return { limits, minimum, step, multiplePositions, choices, operations }
+  })
+}
