@@ -7,7 +7,7 @@ export type ExistingModule = {
   id: string
   name: string
   metadata: string
-  unverifiedCreation?: boolean
+  creationStage?: "verified" | "unverified"
   type?: string
   content?: { type: string, questions: Record<string, string>[] }
 }

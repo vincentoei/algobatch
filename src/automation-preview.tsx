@@ -5,7 +5,7 @@ import type { Review } from "./assessment-settings"
 import { useEffect, useState } from "react"
 import { Button } from "./components/ui/button"
 import { moduleKey } from "./module-key"
-import { moduleCreations, singleCreation, approvePlan, previewPlan, samePlan, type Decision, type Decisions, type Workspace } from "./preview"
+import { assessmentNames, moduleCreations, singleCreation, approvePlan, previewPlan, samePlan, type Decision, type Decisions, type Workspace } from "./preview"
 import type { BatchProgress, CreationResult, Language } from "./preload.cjs"
 import type { WorkbookDraft } from "./workbook"
 import { fixes } from "./workbook-validation"
@@ -16,7 +16,7 @@ const copy = {
     quota: "Quota reached. Ask your administrator to check available capacity.",
     subscription: "Subscription expired or unavailable. Contact your administrator.",
     throttled: "Rate limited. Wait before checking the saved record. Do not repeat the save.",
-    mixed: "Create modules and assemble assessment",
+    assemble: "Assemble assessment", mixed: "Create modules and assemble assessment",
     batch: "Create and verify modules", progress: "Module progress", elapsed: "Elapsed", count: "Verified modules",
     writing: "Entering", checking: "Checking", skipped: "Not started", expected: "Expected", observed: "Observed",
     revise: "Review the saved module. Create a revision with the corrected values before using it.",
@@ -46,7 +46,7 @@ const copy = {
     quota: "Kuota habis. Minta administrator memeriksa kapasitas yang tersedia.",
     subscription: "Langganan berakhir atau tidak tersedia. Hubungi administrator.",
     throttled: "Terlalu banyak permintaan. Tunggu sebelum memeriksa modul tersimpan. Jangan ulangi penyimpanan.",
-    mixed: "Buat modul dan susun asesmen",
+    assemble: "Susun asesmen", mixed: "Buat modul dan susun asesmen",
     batch: "Buat dan verifikasi semua modul", progress: "Progres modul", elapsed: "Waktu berjalan", count: "Modul terverifikasi",
     writing: "Mengisi", checking: "Memeriksa", skipped: "Belum dimulai", expected: "Diharapkan", observed: "Teramati",
     revise: "Periksa modul tersimpan. Buat revisi dengan nilai yang benar sebelum menggunakannya.",
@@ -106,8 +106,10 @@ function RunProgress({ progress, language, open, elapsed }: {
   const total = modules.reduce((n, item) => n + item.total, 0)
   return <section aria-label={t.progress} className="space-y-2 rounded-lg bg-slate-50 p-4">
     <h3 className="font-semibold">{t.progress} · {t.elapsed} {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}</h3>
-    <progress className="w-full accent-teal-700" aria-label={label("Questions", language)} value={verified} max={total} />
-    <p>{t.count} {count}/{modules.length} · {label("Questions", language)} {verified}/{total}</p>
+    {total > 0 && <>
+      <progress className="w-full accent-teal-700" aria-label={label("Questions", language)} value={verified} max={total} />
+      <p>{t.count} {count}/{modules.length} · {label("Questions", language)} {verified}/{total}</p>
+    </>}
     {current && <p role="status">{t[current.phase]} · {modules[current.index].name} · {label("Question", language)} {current.question}/{modules[current.index].total}</p>}
     {modules.map(({ name, outcome }, index) => {
       if (!outcome) return current ? null : <p key={index}>{name} · {t.skipped}</p>
@@ -131,7 +133,7 @@ function RunProgress({ progress, language, open, elapsed }: {
       </div>
     })}
     {progress.assembly && <p role={progress.assembly === "ready" ? "status" : "alert"}>
-      {assessmentCopy[language][progress.assembly]}
+      {assessmentCopy[language][progress.assembly]} {progress.block && t[progress.block]}
     </p>}
     {progress.stopped && <p>{t.stopped}</p>}
   </section>
@@ -168,6 +170,8 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
   }, [verified, busy])
   const plan = progress || !live ? undefined : previewPlan(draft, live, choices, review)
 
+  const creations = plan && moduleCreations(plan)
+
   function change(value: Review) {
     setApproval(undefined)
     setNotice(undefined)
@@ -181,7 +185,7 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
     setApproval(undefined)
     setNotice(undefined)
     try {
-      const fresh = await window.recruiter.workspace()
+      const fresh = await window.recruiter.workspace(assessmentNames(draft, choices))
       if (!fresh) throw Error()
       setLive(fresh)
       const next = previewPlan(draft, fresh, choices, review)
@@ -286,6 +290,7 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
         <h3 className="border-t border-slate-200 pt-3 font-semibold">{label("Assessment", language)}</h3>
         <Settings language={language} fields={{ Title: plan.assessment.Title }} />
         <AssessmentSettingsForm {...{ language, review, change }} live={plan.workspace} input={plan.input!} report={plan.report!} />
+        {plan.workspace.picker && <p>{assessmentCopy[language].picker}</p>}
         <p>{t.local}</p>
         <p className="text-amber-900">{t.assisted} · {t.review}</p>
       </>}
@@ -294,7 +299,7 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
       {!plan.ready && result?.state !== "verified" && <p>{t.help}</p>}
       <Button disabled={!plan.ready || busy || !!approval || !!result} onClick={() => check(true)}>{t.approve}</Button>
       {approval && <p role="status" className="break-all text-teal-800">{t.approved} · {approval.fingerprint}</p>}
-      {approval && moduleCreations(plan) && !result && <Button disabled={busy} onClick={async () => {
+      {approval && creations && !result && <Button disabled={busy} onClick={async () => {
         setBusy(true)
         try {
           if (JSON.stringify(plan) !== approval.snapshot) {
@@ -322,7 +327,7 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
           setBusy(false)
           setStarted(undefined)
         }
-      }}>{plan.assessment ? t.mixed : plan.modules.length > 1 ? t.batch : t.execute}</Button>}
+      }}>{!creations.length ? t.assemble : plan.assessment ? t.mixed : plan.modules.length > 1 ? t.batch : t.execute}</Button>}
       {result && <p role={result.state === "verified" ? "status" : "alert"}>
         {"url" in result && result.url ? <a href={result.url} className="underline" onClick={async event => {
           event.preventDefault()

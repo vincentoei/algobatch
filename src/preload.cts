@@ -58,6 +58,7 @@ export type CreationResult =
 
 export type BatchProgress = {
   modules: { name: string, total: number, outcome?: CreationResult }[]
+  block?: import("./recruiter.cjs").WorkspaceBlock["state"]
   assembly?: import("./assembly.cjs").AssemblyResult | "blocked"
   stopped?: boolean
   verified: number
@@ -79,7 +80,7 @@ const recruiter = {
       ipcRenderer.off("module-progress", receive)
     }
   },
-  workspace: (): Promise<Workspace | null> => ipcRenderer.invoke("recruiter", "workspace"),
+  workspace: (names?: string[]): Promise<Workspace | null> => ipcRenderer.invoke("recruiter", "workspace", names),
   assemble: (input: AssemblyInput, fingerprint: string): Promise<import("./assembly.cjs").AssemblyResult | "blocked" | "operator"> =>
     ipcRenderer.invoke("recruiter", "assemble", { ...input, fingerprint }),
   assessment: (): Promise<AssessmentEvidence | null> => ipcRenderer.invoke("recruiter", "assessment"),

@@ -713,13 +713,14 @@ document.body.insertAdjacentHTML("beforeend",
   '<div><button id="source"><span>Semua Grup</span></button><div hidden id="groups"><button>Semua Grup</button><button id="company">Perusahaan</button><button>Algobash</button></div></div>' +
   '<input placeholder="Cari"><section id="cards"></section>')
 const picked = []
+const pickerName = id => id === "fresh" ? "Logic 12" : "Pair"
 const search = document.querySelector("[placeholder=Cari]")
 const url = new URL(location.href)
 function render() {
   const order = problem === "wrong order" && picked.length === 2 ? [...picked].reverse() : picked
-  rows.innerHTML = order.map(id=>'<div><button type=button><p>Pair</p></button><p>15m</p><p>'+(id==="mc"?2:1)+' Soal</p>' +
+  rows.innerHTML = order.map(id=>'<div><button type=button><p>'+pickerName(id)+'</p></button><p>15m</p><p>'+(id==="mc"?2:1)+' Soal</p>' +
     '<button aria-label="Pengaturan" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden"></button>' +
-    '<div hidden>'+(id==="mc"?flags(["Acak urutan pertanyaan","Acak urutan pilihan","Izinkan jawaban kosong"]):"")+'</div></div>').join("") +
+    '<div hidden>'+(id!=="essay"?flags(["Acak urutan pertanyaan","Acak urutan pilihan","Izinkan jawaban kosong"]):"")+'</div></div>').join("") +
     Array.from({length:size},(_,i)=>'<div '+(i<picked.length?"hidden":"")+'><div>#'+(i+1)+' Slot modul</div></div>').join("")
   if(problem==="proctoring" && picked.length===2) config.querySelector("input").checked=true
 }
@@ -742,9 +743,9 @@ search.oninput=()=>{
   url.searchParams.set("search",search.value)
   history.replaceState({}, "", url)
   cards.innerHTML=""
-  for(const id of ["essay","mc"]) {
+  for(const id of sessionStorage.combined ? ["essay","fresh"] : ["essay","mc"]) {
     const row=document.createElement("div")
-    row.innerHTML='<div><a href="'+location.search+'&show='+id+'"><p title="Pair">Pair</p></a></div><div><button aria-label="Gunakan modul"></button></div>'
+    row.innerHTML='<div><a href="'+location.search+'&show='+id+'"><p title="'+pickerName(id)+'">'+pickerName(id)+'</p></a></div><div><button aria-label="Gunakan modul"></button></div>'
     cards.append(row)
     row.querySelector("button").onclick=()=>{
       picked.push(id)
@@ -1137,7 +1138,22 @@ setTimeout(() => {
     results.innerHTML = '<div><div><div title="Multiple Choice"></div><a href="'+location.search+'&show=new-1"><p title="Batch 2">Batch 2</p></a></div></div>'
     return
   }
+  if (sessionStorage.combined && company && (query === "Pair" || query === "Logic 12" && sessionStorage.weighted)) {
+    const id = query === "Pair" ? "essay" : "fresh"
+    const type = id === "essay" ? "Esai dan Papan Tulis" : "Pilihan Ganda"
+    results.innerHTML = '<div><div><div title="'+type+'"></div><a href="'+location.search+'&show='+id+'"><p title="'+query+'">'+query+'</p></a></div><p>15m</p></div>'
+    results.querySelector("a").onclick = event => {
+      event.preventDefault()
+      history.pushState({}, "", event.currentTarget.href)
+      results.insertAdjacentHTML("afterend", '<div role="dialog"><h1>'+query+'</h1><a href="/modules/view/weighted?moduleId='+id+'">Preview</a>' +
+        '<table><tr><td>DURASI</td><td>15m</td></tr><tr><td># SOAL</td><td>1 Soal</td></tr></table></div>')
+    }
+    return
+  }
   if (sessionStorage.mode === "reference" && company) {
+    if (sessionStorage.combined && !query) {
+      results.innerHTML = '<div><div><div title="Esai dan Papan Tulis"></div><a href="'+location.search+'&show=essay"><p title="Pair">Pair</p></a></div><p>15m</p></div>'
+    }
     if (sessionStorage.menuAlert && query === "Logic 12") {
       results.addEventListener("click", event => {
         if (event.target.textContent === "Module Baru") {
@@ -1147,7 +1163,7 @@ setTimeout(() => {
       })
     }
     if (sessionStorage.weighted && (query === "Logic 12" || query === "")) {
-      results.innerHTML = '<div><div><div title="Pilihan Ganda"></div><a href="'+location.search+'&show='+(sessionStorage.staleCard ? "other" : "fresh")+'"><p title="Logic 12">Logic 12</p></a></div></div>'
+      results.innerHTML += '<div><div><div title="Pilihan Ganda"></div><a href="'+location.search+'&show='+(sessionStorage.staleCard ? "other" : "fresh")+'"><p title="Logic 12">Logic 12</p></a></div></div>'
       if (query) return
     }
     results.innerHTML += '<div><div><div title="Pilihan Ganda"></div><a href="'+location.search+'&show=m1"><p title="Synthetic">Synthetic</p></a></div></div>' +
@@ -1929,7 +1945,10 @@ if (sessionStorage.mode === "reference") {
       '<button onclick="sessionStorage.touched=1">Simpan</button>')
     if (sessionStorage.mixed) document.body.insertAdjacentHTML("beforeend", "<button>2</button><button>" + scoringLabel + "</button>")
     if (sessionStorage.changedMinutes) document.querySelector("div[hidden] button:last-child").textContent = "45m"
-  } else dashboard()
+  } else {
+    dashboard()
+    if (sessionStorage.combined) document.body.insertAdjacentHTML("beforeend", '<a href="/modules?ca=create">Asesmen Baru</a>')
+  }
 }
 if (sessionStorage.mode === "preview") {
   const choice = document.querySelector("button + input[aria-label=Minutes]").previousElementSibling
@@ -1937,6 +1956,9 @@ if (sessionStorage.mode === "preview") {
     choice.hidden = true
     choice.insertAdjacentHTML("beforebegin", '<button aria-haspopup="menu" aria-expanded="false">Module Baru</button>')
     choice.previousElementSibling.onclick = () => { choice.hidden = false }
+  }
+  if (sessionStorage.problem === "quota after verification" && sessionStorage.creates === "2" && location.pathname === "/") {
+    document.body.insertAdjacentHTML("afterbegin", '<p role=alert>Quota exceeded</p>')
   }
   if (sessionStorage.batch === "dashboard alert" && sessionStorage.creates && location.pathname === "/") {
     document.body.insertAdjacentHTML("afterbegin", '<p role=alert>Unexpected dashboard change</p>')
@@ -2716,23 +2738,23 @@ async function mixedWorkbook(info: import("@playwright/test").TestInfo, problem:
     await connectPreview(page, desktop)
     await changeDashboard(desktop, `sessionStorage.assembly = "workbook"; sessionStorage.capacity = "15"; sessionStorage.problem = ${JSON.stringify(problem)}`)
     const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 8000 })
-    const id = problem === "replacement"
-    if (id) {
+    const useIndonesian = problem === "replacement"
+    if (useIndonesian) {
       await click("Settings")
       await page.getByLabel("Display language").selectOption("id")
       await click("Kembali")
     }
-    await click(id ? "Impor Baru" : "New Import")
+    await click(useIndonesian ? "Impor Baru" : "New Import")
     await page.locator('input[type=file]').setInputFiles(path)
-    await click(id ? "Lanjutkan" : "Continue")
-    await click(id ? "Periksa organisasi" : "Check organization")
+    await click(useIndonesian ? "Lanjutkan" : "Continue")
+    await click(useIndonesian ? "Periksa organisasi" : "Check organization")
     for (const [index, key] of ["company:m1", "algobash:m10"].entries()) {
-      await page.getByLabel(id ? "Modul yang tersedia" : "Existing module").nth(index).selectOption(key)
+      await page.getByLabel(useIndonesian ? "Modul yang tersedia" : "Existing module").nth(index).selectOption(key)
       await page.getByLabel(/content could not be verified|kesamaan isi/).nth(index).check()
     }
-    await page.getByLabel(id ? "Kamera" : "Webcam", { exact: true }).selectOption("No")
-    await click(id ? "Setujui rencana otomatisasi" : "Approve automation plan")
-    await click(id ? "Buat modul dan susun asesmen" : "Create modules and assemble assessment")
+    await page.getByLabel(useIndonesian ? "Kamera" : "Webcam", { exact: true }).selectOption("No")
+    await click(useIndonesian ? "Setujui rencana otomatisasi" : "Approve automation plan")
+    await click(useIndonesian ? "Buat modul dan susun asesmen" : "Create modules and assemble assessment")
     await check(page, desktop)
   })
 }
@@ -2793,6 +2815,71 @@ test("mixed workbook keeps independent work and reuses it after a corrected revi
       if (sessionStorage.creates !== "3" || sessionStorage.opened !== "1" || sessionStorage.published ||
         sessionStorage.added !== "m1,new-3,m10,new-2" || JSON.parse(sessionStorage["saved:new-3"]).Name !== "First v2")
         throw Error("Verified work was not reused")
+    `)
+  })
+})
+
+test("mixed workbook verifies a reference-based creation before compact picker handoff", async ({}, info) => {
+  test.setTimeout(75000)
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Assessment")!.getRow(4).values = ["Mixed", "", "No", "No"]
+  book.getWorksheet("Modules")!.getRow(4).values = ["E", "Pair", "Company"]
+  book.getWorksheet("Modules")!.getRow(5).values =
+    ["M", "Logic 12", "New", "Multiple Choice", "", "", "", 15, "English", "Easy", "Logic", "BA"]
+  book.getWorksheet("Multiple Choice")!.getRow(4).values =
+    ["M", "Choose", "Single", "One", "Two", "Three", "", "", "", "", "", "B"]
+  const path = info.outputPath("combined.xlsx")
+  await book.xlsx.writeFile(path)
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await desktop.evaluate(() => {
+      process.env.ALGOBATCH_OPERATOR = "ada@example.test"
+      process.env.ALGOBATCH_REFERENCE_MODULE = "Synthetic"
+      process.env.ALGOBATCH_REFERENCE_POSITION = "BA"
+    })
+    await connectPreview(page, desktop)
+    await changeDashboard(desktop, 'sessionStorage.mode = "reference"; sessionStorage.combined = "yes"')
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 16000 })
+    await click("New Import")
+    await page.locator('input[type=file]').setInputFiles(path)
+    await click("Continue")
+    await click("Check organization")
+    await page.getByLabel("Existing module").selectOption("company:essay", { timeout: 15000 })
+    await page.getByLabel(/content could not be verified/).check()
+    await click("Approve automation plan")
+    await click("Create modules and assemble assessment")
+    const progress = page.getByRole("region", { name: "Module progress" })
+    await expect(progress.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 30000 })
+    await changeDashboard(desktop, `
+      if (sessionStorage.creates !== "1" || sessionStorage.opened !== "1" || sessionStorage.published ||
+        sessionStorage.added !== "essay,fresh" || sessionStorage.touched) throw Error("Wrong picker handoff")
+    `)
+  })
+})
+
+test("mixed workbook resumes after a final quota block without creating any more Modules", async ({}, info) => {
+  test.setTimeout(60000)
+  await mixedWorkbook(info, "quota after verification", async (page, desktop) => {
+    await expect(page.getByText(/Quota reached/)).toBeVisible({ timeout: 20000 })
+    await changeDashboard(desktop, `
+      if (sessionStorage.creates !== "2" || sessionStorage.opened) throw Error("Premature assembly")
+      delete sessionStorage.problem
+      document.querySelector("[role=alert]").remove()
+    `)
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    await button("Check organization").click()
+    for (const [index, name] of ["First", "Last"].entries()) {
+      const row = page.getByRole("article").filter({ hasText: name })
+      await row.getByLabel("Existing module").selectOption("company:new-" + (index + 1))
+      await row.getByLabel(/content could not be verified/).check()
+      await row.getByLabel(/exclusion of imported questions/).check()
+    }
+    await button("Approve automation plan").click()
+    await button("Assemble assessment").click()
+    await expect(page.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 15000 })
+    await changeDashboard(desktop, `
+      if (sessionStorage.creates !== "2" || sessionStorage.opened !== "1" || sessionStorage.published ||
+        sessionStorage.added !== "m1,new-1,m10,new-2") throw Error("Duplicate creation or wrong order")
     `)
   })
 })

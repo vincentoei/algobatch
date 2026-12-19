@@ -1,5 +1,5 @@
 import { randomization, selectionControls } from "./assessment-controls.js"
-import { assemblyPlan, moduleMinutes, moduleTotals } from "./assessment.js"
+import { orderedAssembly, pickerReview, moduleMinutes, moduleTotals } from "./assessment.js"
 import { multipleChoice, assessmentSettings, assessmentReport, selectionSettings, type Review, uniqueChoice } from "./assessment-settings.js"
 import { moduleKey } from "./module-key.js"
 import type { Workspace } from "./workspace.cjs"
@@ -9,7 +9,9 @@ import { availableRevision, moduleNameKey } from "./workbook-validation.js"
 
 export type { Workspace } from "./workspace.cjs"
 
-type Draft = Pick<WorkbookDraft, "sheets" | "preview" | "moduleNaming">
+type Draft = Pick<WorkbookDraft, "sheets" | "moduleNaming"> & {
+  preview: Pick<WorkbookDraft["preview"], "ok" | "warnings">
+}
 type Fields = Record<string, string>
 function rows(draft: Draft, name: string) {
   const sheet = draft.sheets.find(sheet => sheet.name === name)!
@@ -91,11 +93,18 @@ function identical(item: ExistingModule, type: string, questions: Fields[]) {
     })
 }
 
+export function assessmentNames(draft: Pick<Draft, "sheets" | "moduleNaming">, decisions: Decisions) {
+  if (!draft.sheets.find(sheet => sheet.name === "Assessment")?.rows.length) return
+  return draft.sheets.find(sheet => sheet.name === "Modules")!.rows.map(({ number }) =>
+    decisions[number]?.name ?? draft.moduleNaming(number)!.name)
+}
+
 export function previewPlan(draft: Draft, live: Workspace, decisions: Decisions = {}, review: Review = {}) {
   if (!draft.preview.ok) throw Error("Invalid workbook")
   const row = rows(draft, "Assessment")[0]?.fields
   const { selections, ...toggles } = review
-  const input: Fields | undefined = row && { ...row, ...toggles }
+  const { selections: _, ...requested } = live.picker ? pickerReview(live, {}) : {}
+  const input: Fields | undefined = row && { ...requested, ...row, ...toggles }
   const checked = input && assessmentSettings(input, live)
   const assessment = checked?.settings
   const entries = rows(draft, "Modules")
@@ -132,11 +141,14 @@ export function previewPlan(draft: Draft, live: Workspace, decisions: Decisions 
     if (action === "reuse") {
       if (!live.operations.includes("Reuse")) issues.push("reuse")
       if (!selected) issues.push("identity")
-      else if (assessment && selected.unverifiedCreation) issues.push("revise")
+      else if (assessment && selected.creationStage === "unverified") issues.push("revise")
       else if (!selected.recommended && !decision?.acknowledged) issues.push("acknowledge")
     } else if (action !== "remove") {
       if (action === "revision" && revision && revision === decision?.name) settings.Name = revision
       else if (collision || action === "revision") issues.push("collision")
+    }
+    if (selection && live.picker && multipleChoice(selection.type)) {
+      for (const key of selectionControls) if (!selection.fields[key].trim()) selection.fields[key] = "No"
     }
     if (selection) {
       const result = selectionSettings(selection.type, selection.fields, live, selections?.[selection.id])
@@ -144,7 +156,7 @@ export function previewPlan(draft: Draft, live: Workspace, decisions: Decisions 
       Object.assign(settings, result.settings)
     }
     if (!exclude) {
-      for (const issue of creationIssues(live, settings, questions)) {
+      for (const issue of creationIssues(live, live.picker && live.reference ? fields : settings, questions)) {
         if (!issues.includes(issue)) issues.push(issue)
       }
     }
@@ -155,7 +167,7 @@ export function previewPlan(draft: Draft, live: Workspace, decisions: Decisions 
   })
   const issues: string[] = []
   const active = modules.filter(module => module.action !== "remove")
-  if (!active.length || (assessment && !withinLimits(live, "Modules", active.length))) issues.push("Modules")
+  if (!active.length || (assessment && !live.picker && !withinLimits(live, "Modules", active.length))) issues.push("Modules")
   if (assessment) {
     if (!live.operations.includes("Assessment")) issues.push("Assessment")
     issues.push(...checked!.issues)
@@ -165,7 +177,7 @@ export function previewPlan(draft: Draft, live: Workspace, decisions: Decisions 
   const report = input && assessmentReport(input, minutes, reused.partial)
   const { library, ...workspace } = live
   return structuredClone({
-    workspace, manual: assessment ? ["review"] : [], decisions, warnings: draft.preview.warnings,
+    workspace, manual: assessment ? ["review"] : [], decisions, warnings: draft.preview.warnings ?? [],
     modules, input, assessment, report, issues, ready: !issues.length && modules.every(module => !module.issues.length),
   })
 }
@@ -190,13 +202,17 @@ export function moduleCreations(plan: Plan) {
   if (!plan.ready) return
   if (plan.assessment && (!plan.input || !plan.modules.some(item => item.selected))) return
   const creations = []
-  for (const { number, action, settings, questions } of plan.modules) {
+  for (const { number, action, settings, questions, selection } of plan.modules) {
     if (action === "remove" || action === "reuse") continue
     if (!["create", "revision"].includes(action) || settings?.Type.trim() !== "Multiple Choice" ||
       !questions.length || questions.some(q => !["Single", "Weighted"].includes(q.Scoring.trim()))) return
-    creations.push({ number, settings, questions })
+    const editor = plan.workspace.picker && plan.workspace.reference && selection
+      ? { ...settings, ...Object.fromEntries(selectionControls.map(key => [key, ""])) } : settings
+    creations.push({ number, settings: editor, questions })
   }
-  if (creations.length) return creations
+  // A corrected mixed plan can reuse every creation from the previous attempt.
+  if (creations.length || plan.assessment && plan.modules.some(row =>
+    row.imported && row.selected?.creationStage === "verified")) return creations
 }
 
 export function singleCreation(plan: Plan) {
@@ -206,12 +222,13 @@ export function singleCreation(plan: Plan) {
 // Row numbers survive revision names and keep interleaved selections in the approved order.
 export function workbookAssembly(plan: Plan, verified: Map<number, string>, live: Workspace) {
   if (!plan.ready || !plan.input || !plan.assessment) return
-  const selected: ExistingModule[] = []
-  const selections: Record<string, Fields> = {}
+  const selected = []
   for (const row of plan.modules) {
     if (row.action === "remove") continue
     const settings = row.settings!
-    const key = row.selected ? moduleKey(row.selected) : "company:" + verified.get(row.number)
+    const id = verified.get(row.number)
+    if (!row.selected && !id) return
+    const key = moduleKey(row.selected ?? { source: "company", id: id! })
     const matches = live.library.filter(item => moduleKey(item) === key)
     if (matches.length !== 1) return
     const item = matches[0]
@@ -219,11 +236,10 @@ export function workbookAssembly(plan: Plan, verified: Map<number, string>, live
       if (item.name !== row.selected.name || item.metadata !== row.selected.metadata || item.type !== row.selected.type) return
     } else {
       const totals = moduleTotals([item])
-      if (!verified.has(row.number) || item.name !== settings.Name || !multipleChoice(item.type) ||
+      if (item.name !== settings.Name || !multipleChoice(item.type) ||
         totals.questions !== row.questions.length || totals.minutes !== Number(settings.Minutes)) return
     }
-    selected.push(item)
-    selections[key] = settings
+    selected.push({ item, settings })
   }
-  return assemblyPlan({ fields: plan.input, selections }, selected, live)
+  return orderedAssembly(plan.input, selected, live)
 }

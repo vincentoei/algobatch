@@ -429,17 +429,22 @@ test("Indonesian card hours contribute to the whole duration, including a traili
   }
 })
 
-test("mixed assembly binds the verified Company ID in workbook order and rejects a same-name replacement", async () => {
+async function mixedPlan(existing: Workspace["library"][number]) {
   const draft = await workbook()
   draft.edit("Assessment", "A4", "Campaign")
   draft.edit("Modules", "A5", "existing")
   draft.edit("Modules", "B5", "SQL")
-  draft.edit("Modules", "C5", "Algobash")
+  draft.edit("Modules", "C5", existing.source === "company" ? "Company" : "Algobash")
   const live = workspace()
-  live.library = [second]
+  live.library = [existing]
   live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
-  const plan = previewPlan(draft, live, { 5: { action: "reuse", key: "algobash:1", acknowledged: true } },
-    { Webcam: "No", Screen: "Yes" })
+  const choices = { 5: { action: "reuse", key: existing.source + ":1", acknowledged: true } } as const
+  const review = { Webcam: "No", Screen: "Yes" }
+  return { draft, live, choices, review, plan: previewPlan(draft, live, choices, review) }
+}
+
+test("mixed assembly binds the verified Company ID in workbook order and rejects a same-name replacement", async () => {
+  const { live, plan } = await mixedPlan(second)
   expect(moduleCreations(plan)?.map(item => item.settings.Name)).toEqual(["Logic"])
   live.library.push({ source: "company", id: "42", name: "Logic", type: "Multiple Choice", metadata: "1 question · 20 min" })
   const verified = new Map([[4, "42"]])
@@ -453,16 +458,53 @@ test("mixed assembly binds the verified Company ID in workbook order and rejects
 })
 
 test("a failed Company verification cannot be waived as inaccessible content on reapproval", async () => {
-  const draft = await workbook()
-  draft.edit("Assessment", "A4", "Campaign")
-  draft.edit("Modules", "A5", "existing")
-  draft.edit("Modules", "B5", "SQL")
-  draft.edit("Modules", "C5", "Company")
-  const live = workspace()
-  live.library = [{ ...first, unverifiedCreation: true }]
-  live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
-  const plan = previewPlan(draft, live, { 5: { action: "reuse", key: "company:1", acknowledged: true } },
-    { Webcam: "No", Screen: "Yes" })
+  const { plan, live } = await mixedPlan({ ...first, creationStage: "unverified" })
   expect(plan.ready).toBe(false)
   expect(plan.modules[1].issues).toContain("revise")
+  const request = { fields: { Title: "Campaign", Webcam: "No", Screen: "Yes" } }
+  expect(assemblyPlan(request, live.library, live)).toBeUndefined()
+})
+
+test("a corrected assessment can finish without recreating any verified Company Modules", async () => {
+  const { draft, live, choices, review } = await mixedPlan(second)
+  live.library.push({ ...first, id: "42", name: "Logic", type: "Multiple Choice", creationStage: "verified" })
+  const plan = previewPlan(draft, live, {
+    ...choices, 4: { action: "reuse", key: "company:42", acknowledged: true, exclude: true },
+  }, review)
+  expect(moduleCreations(plan)).toEqual([])
+  expect(workbookAssembly(plan, new Map(), live)?.modules.map(row => row.item.id)).toEqual(["42", "1"])
+})
+
+test("an interleaved repeat keeps the selection settings of each approved row", async () => {
+  const { draft, live, choices, review } = await mixedPlan({ ...first, type: "Multiple Choice" })
+  live.limits.Modules = 3
+  live.defaults = { "Randomize Questions": "No", "Randomize Options": "No" }
+  draft.edit("Modules", "A6", "repeat")
+  draft.edit("Modules", "B6", "SQL")
+  draft.edit("Modules", "C6", "Company")
+  const plan = previewPlan(draft, live, { ...choices, 6: choices[5] }, {
+    ...review, selections: { "5:company:1": { "Randomize Questions": "Yes" } },
+  })
+  live.library.push({ ...first, id: "42", name: "Logic", type: "Multiple Choice", metadata: "1 question · 20 min" })
+  const assembled = workbookAssembly(plan, new Map([[4, "42"]]), live)
+  expect(assembled?.modules.map(row => row.settings["Randomize Questions"])).toEqual(["No", "Yes", "No"])
+})
+
+test("a reference editor and compact picker keep requested selection toggles separate from editor defaults", async () => {
+  const { draft, live, choices, review } = await mixedPlan(second)
+  draft.edit("Modules", "M4", "")
+  draft.edit("Modules", "N4", "")
+  live.reference = { id: "ref", name: "Reference", minutes: [20], options: 2 }
+  live.picker = true
+  live.limits = {}
+  for (const key of ["Allow blank answers", "Sequential completion", "Fullscreen", "Unique links",
+    "Desktop restriction", "Score visibility", "AI summarization"]) live.choices[key] = ["Yes", "No"]
+  const plan = previewPlan(draft, live, choices, review)
+  expect(plan.ready).toBe(true)
+  expect(moduleCreations(plan)?.[0].settings["Randomize Questions"]).toBe("")
+  live.library.push({ ...first, id: "42", name: "Logic", type: "Pilihan Ganda", metadata: "1 soal · 20m" })
+  expect(workbookAssembly(plan, new Map([[4, "42"]]), live)).toMatchObject({
+    workspace: { picker: true }, settings: { "Sequential completion": "Yes" },
+    modules: [{ settings: { "Randomize Questions": "No", "Allow blank answers": "No" } }, { item: second }],
+  })
 })

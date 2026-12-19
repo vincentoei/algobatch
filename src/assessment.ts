@@ -70,15 +70,19 @@ export function pickerReview(live: AssessmentEvidence, review: Review): Review {
 export type AssemblyInput = { fields: Fields, selections?: Review["selections"] }
 
 export function assemblyPlan({ fields, selections }: AssemblyInput, selected: ExistingModule[], live: AssessmentEvidence) {
-  const plan = assessmentPlan(fields.Title, selected, live)
+  if (new Set(selected.map(moduleKey)).size !== selected.length) return
+  return orderedAssembly(fields, selected.map(item => ({ item, settings: selections?.[moduleKey(item)] })), live)
+}
+
+export function orderedAssembly(fields: Fields, rows: { item: ExistingModule, settings?: Fields }[], live: AssessmentEvidence) {
+  const plan = assessmentPlan(fields.Title, rows.map(row => row.item), live)
   const checked = assessmentSettings(fields, live)
   if (!plan.ready || plan.partialMinutes || plan.partialQuestions || checked.issues.length ||
-    !live.operations.includes("Assessment") || (!live.picker && !live.operations.includes("Reuse")) ||
-    new Set(selected.map(moduleKey)).size !== selected.length) return
+    !live.operations.includes("Assessment") || (!live.picker && !live.operations.includes("Reuse"))) return
   const modules = []
-  for (const item of plan.modules) {
-    if (!item) return
-    const choice = selectionSettings(item.type, {}, live, selections?.[moduleKey(item)])
+  for (const [index, item] of plan.modules.entries()) {
+    if (!item || item.creationStage === "unverified") return
+    const choice = selectionSettings(item.type, {}, live, rows[index].settings)
     if (choice.issues.length) return
     const { questions, minutes } = moduleTotals([item])
     modules.push({ item, questions, minutes, settings: choice.settings })

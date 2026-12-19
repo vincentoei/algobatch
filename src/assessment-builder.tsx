@@ -10,6 +10,7 @@ import type { Language, Selection } from "./preload.cjs"
 export const assessmentCopy = {
   en: {
     picker: "Count available slots after approval, before editing. These are requested settings. Assembly stops if the form differs or has a scheduled start or deadline.",
+    failedCreation: "This module did not pass verification. Choose a verified revision.",
     approve: "Approve and assemble", ready: "Ready for review in Algobash. Only you can save the assessment.",
     blocked: "Assembly stopped. Recheck the workspace, permissions and selection.",
     form: "Assembly stopped. Could not verify the form or capacity.",
@@ -30,6 +31,7 @@ export const assessmentCopy = {
   },
   id: {
     picker: "Hitung slot yang tersedia setelah persetujuan, sebelum mengisi formulir. Penyusunan berhenti jika pengaturan berbeda, waktu mulai dijadwalkan, atau ada tenggat.",
+    failedCreation: "Modul ini belum lolos verifikasi. Pilih revisi yang sudah terverifikasi.",
     approve: "Setujui dan susun", ready: "Siap ditinjau di Algobash. Hanya Anda yang dapat menyimpan asesmen.",
     blocked: "Penyusunan dihentikan. Periksa kembali ruang kerja, izin, dan pilihan modul.",
     form: "Penyusunan dihentikan. Formulir atau kapasitas tidak dapat diverifikasi.",
@@ -147,6 +149,7 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
           <p>{t.selected} · {t[item.source]} · {item.id}</p>
           <strong>{i + 1}. {plan.modules[i]?.name ?? item.name}</strong>
           <p>{plan.modules[i]?.metadata || "—"} · {t.unverified}</p>
+          {plan.modules[i]?.creationStage === "unverified" && <p role="alert">{t.failedCreation}</p>}
           {!plan.modules[i] && <p role="alert">{t.missing}</p>}
         </div>
         {live && plan.modules[i] && <SelectionReview {...{ language, live, review, change }}

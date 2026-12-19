@@ -145,6 +145,8 @@ the workbook if needed and choose **Check organization** again. Select a
 new revision for the failed Module. For each verified creation, select its
 Company ID, confirm the exclusion of its imported questions and review any
 unavailable comparisons. Approve the corrected plan before continuing.
+If every new Module already verified, choose **Assemble assessment** to
+finish without creating any more Modules.
 
 ## Create Company Modules
 
