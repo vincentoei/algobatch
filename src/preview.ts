@@ -47,7 +47,10 @@ function creationIssues(live: Workspace, settings: Fields, questions: Fields[]) 
       for (const key of [...randomization, "Description", "Instructions"]) {
         if (settings[key].trim()) issues.add(key)
       }
-    } else for (const key of randomization) check(key, settings[key])
+    } else for (const key of randomization) {
+      check(key, settings[key])
+      if (live.moduleRandomization?.[key]?.filter(label => label === settings[key].trim()).length !== 1) issues.add(key)
+    }
     for (const question of questions) {
       check("Scoring", question.Scoring)
       const count = [..."ABCDEFGH"].filter(letter => question[letter].trim()).length

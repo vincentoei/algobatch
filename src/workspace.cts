@@ -1,4 +1,4 @@
-import { assessmentControls, selectionControls, indonesianControls } from "./assessment-controls.js"
+import { assessmentControls, selectionControls, randomization, indonesianControls } from "./assessment-controls.js"
 import type { Page } from "playwright-core"
 import type { ExistingModule } from "./library.cjs"
 import type { Identity } from "./recruiter.cjs"
@@ -14,6 +14,7 @@ export type Workspace = {
   step: Limits
   multiplePositions: boolean
   defaults?: Record<string, string>
+  moduleRandomization?: Record<string, string[]>
   choices: Record<string, string[]>
   operations: string[]
 }
@@ -21,7 +22,7 @@ export type Workspace = {
 // Only use visible evidence. Opening an editor to discover its controls can
 // allocate an identity, so missing or ambiguous limits must stay unknown.
 export async function readControls(page: Page): Promise<Omit<Workspace, "library" | "identity">> {
-  return page.evaluate(({ toggles, localized }) => {
+  return page.evaluate(({ toggles, localized, randomization }) => {
     const visible = (node: HTMLElement) => node.checkVisibility({ opacityProperty: true, visibilityProperty: true })
       && !node.closest('[hidden],[aria-hidden=true],[inert],[data-demo],[aria-busy=true]')
     if (Array.from(document.querySelectorAll<HTMLElement>("[data-tutorial],[data-onboarding]")).some(visible)) {
@@ -29,9 +30,12 @@ export async function readControls(page: Page): Promise<Omit<Workspace, "library
     }
     const controls = Array.from(document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input,select"))
       .filter(node => visible(node) && !node.matches(':disabled,[aria-disabled=true]'))
+    function controlLabel(node: HTMLInputElement | HTMLSelectElement) {
+      return (node.getAttribute("aria-label") ?? node.labels?.[0]?.firstChild?.textContent)?.trim()
+    }
     function control(key: string) {
       const matches = controls.filter(node => {
-        const label = (node.getAttribute("aria-label") ?? node.labels?.[0]?.firstChild?.textContent)?.trim()
+        const label = controlLabel(node)
         return label === key || (localized[key] && label === localized[key])
       })
       return matches.length === 1 ? matches[0] : undefined
@@ -60,6 +64,7 @@ export async function readControls(page: Page): Promise<Omit<Workspace, "library
         defaults[key] = (timing ? input.selectedOptions[0].label : input.value).trim()
       }
     }
+    const moduleRandomization: Record<string, string[]> = {}
     const choices: Workspace["choices"] = {}
     for (const key of ["Category", "Positions", "Language", "Difficulty", ...toggles,
       "Scoring", "Format", "AI Scoring"]) {
@@ -67,6 +72,11 @@ export async function readControls(page: Page): Promise<Omit<Workspace, "library
       const toggle = toggles.includes(key)
       if (select instanceof HTMLSelectElement && (!toggle || !select.multiple)) {
         const options = Array.from(select.options).filter(option => option.value && !option.matches(":disabled,[hidden]"))
+        // The Module editor selects and verifies exact labels. Assessment
+        // checkboxes and translated options are only evidence for selection settings.
+        if (randomization.includes(key) && controlLabel(select) === key) {
+          moduleRandomization[key] = options.map(option => option.label).sort()
+        }
         const label = (option: HTMLOptionElement) => {
           const text = option.label.trim()
           return toggle && text === "Ya" ? "Yes" : toggle && text === "Tidak" ? "No" : text
@@ -89,6 +99,6 @@ export async function readControls(page: Page): Promise<Omit<Workspace, "library
     const operations = Object.entries(labels).filter(([, names]) => names.some(name => buttons.includes(name))).map(([key]) => key)
     const positions = control("Positions")
     const multiplePositions = positions instanceof HTMLSelectElement && positions.multiple
-    return { limits, minimum, step, multiplePositions, choices, defaults, operations }
-  }, { toggles: [...assessmentControls, ...selectionControls], localized: { Modules: "Modul", ...indonesianControls } as Record<string, string> })
+    return { limits, minimum, step, multiplePositions, choices, defaults, moduleRandomization, operations }
+  }, { randomization, toggles: [...assessmentControls, ...selectionControls], localized: { Modules: "Modul", ...indonesianControls } as Record<string, string> })
 }

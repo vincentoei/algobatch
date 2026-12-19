@@ -18,6 +18,7 @@ function workspace(): Workspace {
     identity: { account: "ada@example.test", organization: "Example" }, library: [],
     minimum: {}, step: {}, multiplePositions: true,
     limits: { Minutes: 30, Questions: 5, Options: 4, Modules: 2 },
+    moduleRandomization: { "Randomize Questions": ["Yes", "No"], "Randomize Options": ["Yes", "No"] },
     choices: { Category: ["Logic"], Positions: ["BA", "QA"], Difficulty: ["Easy"], Language: ["English"],
       "Randomize Questions": ["Yes", "No"], "Randomize Options": ["Yes", "No"], Scoring: ["Single"] },
     operations: ["Multiple Choice", "Reuse", "Assessment"],

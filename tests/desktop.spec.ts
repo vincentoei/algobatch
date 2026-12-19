@@ -739,7 +739,15 @@ async function dashboardFixture(desktop: ElectronApplication) {
                   '<input type="number" aria-label="Questions" max="' + (sessionStorage.batch ? 32 : 10) + '"><input type="number" aria-label="Options" max="3">' +
                   Object.entries({Language:"English", Difficulty:"Easy", Category:"Logic", Positions:"BA",
                     "Randomize Questions":"No", "Randomize Options":"Yes", Scoring:"Single"})
-                    .map(([key,value]) => '<select aria-label="'+key+'"><option>'+value+'</option></select>').join("") +
+                    .map(([key,value]) => {
+                      if (sessionStorage.assessmentToggles && key === "Randomize Questions") {
+                        return '<input type="checkbox" aria-label="Randomize Questions">'
+                      }
+                      if (sessionStorage.assessmentToggles && key === "Randomize Options") {
+                        return '<select aria-label="Randomize Options"><option>Ya</option></select>'
+                      }
+                      return '<select aria-label="'+key+'"><option>'+value+'</option></select>'
+                    }).join("") +
                   '<button>Asesmen Baru</button><button>Gunakan modul</button>' +
                   '<select aria-label="Webcam"><option>Yes</option><option>No</option></select><select aria-label="Screen"><option>No</option></select>' +
                   '<select aria-label="Start"><option>Immediate</option></select><input type="date" aria-label="Deadline" value="2028-04-15">' +
@@ -1416,6 +1424,19 @@ async function singleModule(info: import("@playwright/test").TestInfo,
     await run(page, desktop)
   })
 }
+
+test("Assessment toggles cannot authorize Module creation", async ({}, info) => {
+  await singleModule(info, async (page, desktop) => {
+    const approve = page.getByRole("button", { name: "Approve automation plan" })
+    await expect(approve).toBeEnabled()
+    await changeDashboard(desktop, 'sessionStorage.assessmentToggles = "1"')
+    await approve.click()
+    await expect(page.getByText(/Workspace changed/)).toBeVisible()
+    await expect(approve).toBeDisabled()
+    await expect(page.getByText(/Unsupported or unresolved.*Randomize Questions.*Randomize Options/)).toBeVisible()
+    await changeDashboard(desktop, 'if (sessionStorage.creates) throw Error("Unexpected allocation")')
+  }, false, true)
+})
 
 test("Single Module blocks workspace drift after approval before any creation", async ({}, info) => {
   await singleModule(info, async (page, desktop) => {
@@ -2249,6 +2270,7 @@ test("assessment settings require review and recheck tenant defaults before appr
   await book.xlsx.writeFile(path)
   await withDesktop(info.outputPath("profile"), async (page, desktop) => {
     await connectPreview(page, desktop)
+    await changeDashboard(desktop, 'sessionStorage.assessmentToggles = "1"')
     const button = (name: string) => page.getByRole("button", { name, exact: true })
     await button("New Import").click()
     await page.locator('input[type=file]').setInputFiles(path)
@@ -2260,6 +2282,8 @@ test("assessment settings require review and recheck tenant defaults before appr
     await expect(approve).toBeDisabled()
     const toggle = (name: string) => page.getByLabel(name, { exact: true })
     await expect(toggle("Randomize Questions")).toHaveValue("No")
+    await toggle("Randomize Questions").selectOption("Yes")
+    await expect(toggle("Randomize Options")).toHaveValue("Yes")
     await expect(toggle("Webcam")).toHaveValue("")
     await toggle("Webcam").selectOption("No")
     await expect(approve).toBeDisabled()
