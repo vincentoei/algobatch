@@ -11,6 +11,7 @@ const copy = {
     acknowledge: "I understand that the content could not be verified.",
     name: "Module name", search: "Search modules", loading: "Searching…", empty: "No modules found",
     connect: "Connect to Algobash to search.", company: "Company", algobash: "Algobash",
+    saveError: "Selection unchanged. Check the connection and retry your edit.",
     error: "Could not confirm the results. Check the dashboard and try again.",
   },
   id: {
@@ -18,6 +19,7 @@ const copy = {
     acknowledge: "Saya memahami bahwa isi modul tidak dapat diverifikasi.",
     name: "Nama modul", search: "Cari modul", loading: "Mencari…", empty: "Tidak ada modul",
     connect: "Hubungkan ke Algobash untuk mencari.", company: "Perusahaan", algobash: "Algobash",
+    saveError: "Pilihan tidak berubah. Periksa koneksi lalu coba ubah lagi.",
     error: "Hasil tidak dapat dikonfirmasi. Periksa dasbor lalu coba lagi.",
   },
 }
@@ -27,25 +29,25 @@ export function ModuleLibrary({ language, verified }: { language: Language, veri
   const [busy, setBusy] = useState(false)
   const [results, setResults] = useState<ExistingModule[] | null>()
   const [selection, setSelection] = useState<Selection[]>([])
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<"error" | "saveError">()
   useEffect(() => {
     if (!verified) return
     void window.recruiter.selection().then(value => {
-      if (value === null) setFailed(true)
+      if (value === null) setFailed("error")
       else setSelection(value ?? [])
     })
   }, [verified])
   async function save(request: Promise<Selection[] | null>) {
     setBusy(true)
     const saved = await request.catch(() => null)
-    setFailed(!saved)
+    setFailed(saved ? undefined : "saveError")
     if (saved) setSelection(saved)
     setBusy(false)
   }
   return <div className="mt-6 border-t border-slate-200 pt-5">
     {verified && <AssessmentBuilder language={language} selected={selection} busy={busy}
       arrange={keys => save(window.recruiter.arrange(keys))} />}
-    {failed && <p role="alert">{t.error}</p>}
+    {failed && <p role="alert">{t[failed]}</p>}
     <form className="flex items-end gap-3" onSubmit={async event => {
       event.preventDefault()
       const query = String(new FormData(event.currentTarget).get("query")).trim()

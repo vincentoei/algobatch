@@ -1,3 +1,4 @@
+import type { AssessmentEvidence } from "./assessment.js"
 import type { Sheet } from "./workbook.js"
 import type { Decisions } from "./preview.js"
 import type { Workspace } from "./workspace.cjs"
@@ -27,6 +28,7 @@ const roles = {
 contextBridge.exposeInMainWorld("roles", roles)
 
 const preferences = {
+  durationThreshold: (minutes?: number | null): Promise<number | null> => ipcRenderer.invoke("duration:threshold", minutes),
   readLanguage: (): Promise<Language> => ipcRenderer.invoke("language:read"),
   saveLanguage: (language: Language): Promise<void> => ipcRenderer.invoke("language:save", language),
 }
@@ -77,7 +79,7 @@ const recruiter = {
     }
   },
   workspace: (): Promise<Workspace | null> => ipcRenderer.invoke("recruiter", "workspace"),
-  assessment: (): Promise<Pick<Workspace, "library" | "limits"> | null> => ipcRenderer.invoke("recruiter", "assessment"),
+  assessment: (): Promise<AssessmentEvidence | null> => ipcRenderer.invoke("recruiter", "assessment"),
   arrange: (keys: string[]): Promise<Selection[] | null> => ipcRenderer.invoke("recruiter", "arrange", keys),
   selection: (): Promise<Selection[] | undefined | null> => ipcRenderer.invoke("recruiter", "selection"),
   select: (source: ExistingModule["source"], id: string, acknowledged: boolean): Promise<Selection[] | null> =>

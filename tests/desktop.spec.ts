@@ -734,7 +734,7 @@ async function dashboardFixture(desktop: ElectronApplication) {
               } else if (sessionStorage.librarySession) {
                 dashboard()
                 if (sessionStorage.mode === "preview") document.body.insertAdjacentHTML("beforeend",
-                  '<input type="number" aria-label="Modules" max="' + (sessionStorage.capacity || 3) + '">' +
+                  '<input type="number" aria-label="' + (sessionStorage.capacityLabel || "Modules") + '" max="' + (sessionStorage.capacity || 3) + '">' +
                   '<button>Pilihan Ganda</button><input type="number" aria-label="Minutes" max="25">' +
                   '<input type="number" aria-label="Questions" max="' + (sessionStorage.batch ? 32 : 10) + '"><input type="number" aria-label="Options" max="3">' +
                   Object.entries({Language:"English", Difficulty:"Easy", Category:"Logic", Positions:"BA",
@@ -2100,6 +2100,7 @@ test("configure an Assessment from repeated library names without a workbook", a
       await card.getByRole("button").click()
       await expect(page.getByText("Selected · " + label)).toBeVisible()
     }
+    await expect(page.getByText("0 new · 2 reused (1 Company, 1 Algobash)")).toBeVisible()
     await expect(page.getByText("6 questions · 40 min")).toBeVisible()
     await page.getByLabel("Warn above (minutes)").fill("30")
     await expect(page.getByText("Duration exceeds 30 min")).toBeVisible()
@@ -2114,13 +2115,17 @@ test("configure an Assessment from repeated library names without a workbook", a
     await rows.first().getByRole("button", { name: "Remove" }).click()
     await expect(rows).toHaveCount(1)
     await expect(rows.first()).toContainText("m10")
-    await expect(page.locator("strong").filter({ hasText: "3 questions · 20 min" })).toBeVisible()
+    await expect(page.getByText("0 new · 1 reused (0 Company, 1 Algobash)")).toBeVisible()
+    await expect(page.getByText("3 questions · 20 min", { exact: true })).toBeVisible()
     await expect(page.getByText("Duration exceeds 30 min")).toHaveCount(0)
     await page.getByLabel("Assessment title").fill("  ")
     await expect(check).toBeDisabled()
     await page.getByLabel("Assessment title").fill("Hiring / April")
     await check.click()
     await expect(page.getByText("Assessment preview · Hiring / April")).toBeVisible()
+    await button("Back").click()
+    await button("Settings").click()
+    await expect(page.getByRole("spinbutton", { name: "Warn above (minutes)" })).toHaveValue("30")
   })
 })
 
@@ -2142,9 +2147,22 @@ test("Bahasa Indonesia keeps the draft on Back and flags incomplete or missing M
     await card.getByRole("checkbox").check()
     await card.getByRole("button").click()
     await expect(page.getByText("0 soal (sebagian) · 0 menit (sebagian)")).toBeVisible()
+    const other = page.getByRole("article").filter({ hasText: "Algobash · m10" })
+    await other.getByRole("checkbox").check()
+    await other.getByRole("button").click()
+    await expect(page.getByText("Dipilih · Algobash · m10")).toBeVisible()
     await changeDashboard(desktop, 'sessionStorage.mode = "demo"')
     await button("Periksa asesmen").click()
-    await expect(page.getByText("Tidak ditemukan di pustaka")).toBeVisible()
+    const missing = page.getByText("Tidak ditemukan di pustaka")
+    await expect(missing).toHaveCount(2)
+    await button("Turunkan").first().click()
+    await expect(page.getByRole("listitem").first()).toContainText("m10")
+    await page.getByLabel("Judul asesmen").fill("Rekrutmen 2")
+    await expect(missing).toHaveCount(2)
+    await expect(page.getByText("0 soal (sebagian) · 0 menit (sebagian)")).toBeVisible()
     await expect(page.getByText(/Pratinjau asesmen/)).toHaveCount(0)
+    await changeDashboard(desktop, 'sessionStorage.mode = "preview"; sessionStorage.capacityLabel = "Modul"')
+    await button("Periksa asesmen").click()
+    await expect(page.getByText("Pratinjau asesmen · Rekrutmen 2")).toBeVisible()
   })
 })

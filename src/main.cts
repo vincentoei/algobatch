@@ -74,6 +74,21 @@ function registerRecovery() {
 }
 
 function registerPreferences() {
+  ipcMain.handle("duration:threshold", (event, minutes?: number | null) => {
+    if (event.senderFrame !== event.sender.mainFrame) throw Error("Invalid threshold request")
+    return withDatabase(db => {
+      if (minutes === undefined) {
+        const saved = db.prepare("SELECT value FROM preferences WHERE key = 'durationThreshold'").get()
+        return saved ? Number(saved.value) : null
+      }
+      if (minutes === null) db.exec("DELETE FROM preferences WHERE key = 'durationThreshold'")
+      else {
+        if (!Number.isSafeInteger(minutes) || minutes < 1) throw Error("Invalid threshold")
+        db.prepare("INSERT OR REPLACE INTO preferences VALUES ('durationThreshold', ?)").run(String(minutes))
+      }
+      return minutes
+    })
+  })
   ipcMain.handle("language:read", (): Language => withDatabase(db => {
     const row = db.prepare("SELECT value FROM preferences WHERE key = 'displayLanguage'").get()
     return row?.value === "id" ? "id" : "en"
@@ -206,6 +221,7 @@ function registerRecruiter() {
   const recruiter = new Recruiter(executable, new SessionStore(join(app.getPath("userData"), "recruiter.bin"), safeStorage))
   let pending: Promise<unknown> = Promise.resolve()
   let results: ExistingModule[] = []
+  const selectionCommands = ["selection", "select", "arrange"]
   ipcMain.handle("recruiter", (event, command, input) => {
     if (event.senderFrame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender)) {
       throw new Error("Invalid recruiter request")
@@ -335,10 +351,10 @@ function registerRecruiter() {
       }
       if (command === "connect") await recruiter.connect(input)
       else if (command === "signOut") await recruiter.signOut()
-      else if (!["check", "selection", "select", "arrange"].includes(command)) throw Error()
+      else if (command !== "check" && !selectionCommands.includes(command)) throw Error()
       const status = await recruiter.check()
       if (status.state !== "verified") results = []
-      if (!["selection", "select", "arrange"].includes(command)) return status
+      if (!selectionCommands.includes(command)) return status
       if (status.state !== "verified") throw Error()
       const { account, organization } = status.identity
       return withDatabase(db => {
@@ -367,7 +383,10 @@ function registerRecruiter() {
             return item
           })
         }
+        db.exec("BEGIN")
         db.prepare("INSERT OR REPLACE INTO preferences VALUES (?, ?)").run(key, JSON.stringify(selected))
+        if (legacy) db.prepare("DELETE FROM module_selection WHERE account = ? AND organization = ?").run(account, organization)
+        db.exec("COMMIT")
         return selected
       })
     }).catch(error => {
@@ -375,7 +394,7 @@ function registerRecruiter() {
       if (command === "openModule") return false
       if (command === "attempt" || command === "reconcile") return null
       if (command === "createModule") return { state: error instanceof WorkspaceBlock ? error.state : "error" }
-      return ["workspace", "assessment", "search", "selection", "select", "arrange"].includes(command) ? null : { state: "failed" }
+      return ["workspace", "assessment", "search", ...selectionCommands].includes(command) ? null : { state: "failed" }
     })
     return pending
   })

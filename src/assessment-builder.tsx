@@ -1,5 +1,5 @@
-import { useState } from "react"
-import { assessmentPlan } from "./assessment"
+import { useEffect, useState } from "react"
+import { assessmentPlan, type AssessmentEvidence } from "./assessment"
 import { moduleKey } from "./module-key"
 import { Button } from "./components/ui/button"
 import type { Language, Selection } from "./preload.cjs"
@@ -11,6 +11,8 @@ const copy = {
     up: "Move up", down: "Move down", remove: "Remove", partial: "partial", questions: "questions", min: "min",
     reused: "reused", fresh: "new", warning: "Duration exceeds", missing: "Missing from library",
     unknown: "Workspace capacity unknown", exceeded: "Workspace limit exceeded", error: "Could not check the workspace. Try again.",
+    preferenceError: "Could not access the saved warning. Enter a positive whole number to retry.",
+    unverified: "Content unverified", retry: "Keep your selection and check again, or remove unavailable or excess modules.",
     drag: "Drag to reorder", local: "Local preview only. No changes made in Algobash.",
   },
   id: {
@@ -19,8 +21,36 @@ const copy = {
     up: "Naikkan", down: "Turunkan", remove: "Hapus", partial: "sebagian", questions: "soal", min: "menit",
     reused: "digunakan kembali", fresh: "baru", warning: "Durasi melebihi", missing: "Tidak ditemukan di pustaka",
     unknown: "Kapasitas ruang kerja tidak diketahui", exceeded: "Melebihi batas ruang kerja", error: "Ruang kerja tidak dapat diperiksa. Coba lagi.",
+    preferenceError: "Pengaturan peringatan tidak dapat diakses. Masukkan bilangan bulat positif untuk mencoba lagi.",
+    unverified: "Isi belum diperiksa", retry: "Periksa lagi dengan pilihan ini atau hapus modul yang tidak tersedia atau melebihi batas.",
     drag: "Seret untuk mengurutkan", local: "Hanya pratinjau lokal. Tidak ada perubahan di Algobash.",
   },
+}
+
+export function DurationThreshold({ language, onChange }: { language: Language, onChange?: (value?: number) => void }) {
+  const [value, setValue] = useState("")
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let active = true
+    void window.preferences.durationThreshold().then(saved => {
+      if (!active) return
+      setValue(saved?.toString() ?? "")
+      onChange?.(saved ?? undefined)
+    }).catch(() => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [onChange])
+  return <label className="grid w-fit gap-1 font-medium">{copy[language].threshold}
+    <input className="rounded-lg border border-slate-400 bg-white p-2" type="number" min="1" value={value}
+      onChange={event => {
+        const input = event.currentTarget
+        if (!input.validity.valid || (input.value && !Number.isSafeInteger(input.valueAsNumber))) return
+        const minutes = input.value ? input.valueAsNumber : undefined
+        setValue(input.value)
+        onChange?.(minutes)
+        void window.preferences.durationThreshold(minutes ?? null).then(() => setFailed(false)).catch(() => setFailed(true))
+      }} />
+    {failed && <span role="alert">{copy[language].preferenceError}</span>}
+  </label>
 }
 
 export function AssessmentBuilder({ language, selected, busy, arrange }: {
@@ -28,16 +58,22 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
 }) {
   const t = copy[language]
   const [title, setTitle] = useState("")
-  const [threshold, setThreshold] = useState("")
+  const [threshold, setThreshold] = useState<number>()
   const [checking, setChecking] = useState(false)
+  const [failed, setFailed] = useState(false)
   const [check, setCheck] = useState<{
-    selection: Selection[], evidence: Awaited<ReturnType<typeof window.recruiter.assessment>>
+    selection?: Selection[], evidence: AssessmentEvidence
   }>()
-  const live = check?.selection === selected ? check.evidence : undefined
+  const live = check?.evidence
+  const current = check?.selection === selected
   const keys = selected.map(moduleKey)
-  const plan = assessmentPlan(title, selected, live ?? undefined, threshold ? Number(threshold) : undefined)
+  const plan = assessmentPlan(title, selected, live, threshold)
   const partial = (value: boolean) => value ? ' (' + t.partial + ')' : ''
   const company = selected.filter(item => item.source === "company").length
+  function invalidate() {
+    // Keep refreshed metadata and missing identities when edits invalidate a preview.
+    setCheck(previous => previous && { evidence: previous.evidence })
+  }
   function move(from: number, to: number) {
     if (busy || checking || from < 0 || from === to) return
     const order = [...keys]
@@ -48,14 +84,11 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
     <div className="flex flex-wrap gap-3 font-medium">
       <label className="grid flex-1 gap-1">{t.title}
         <input className="rounded-lg border border-slate-400 bg-white p-2" value={title}
-          onChange={event => { setTitle(event.target.value); setCheck(undefined) }} />
+          onChange={event => { setTitle(event.target.value); invalidate() }} />
       </label>
-      <label className="grid gap-1">{t.threshold}
-        <input className="rounded-lg border border-slate-400 bg-white p-2" type="number" min="1" value={threshold}
-          onChange={event => setThreshold(event.target.value)} />
-      </label>
+      <DurationThreshold language={language} onChange={setThreshold} />
     </div>
-    {plan.ready && <h2 className="mt-4 text-base font-semibold break-words">{t.preview} · {plan.title}</h2>}
+    {current && plan.ready && <h2 className="mt-4 text-base font-semibold break-words">{t.preview} · {plan.title}</h2>}
     <ol className="my-3 divide-y divide-teal-200">
       {selected.map((item, i) => <li key={keys[i]} draggable={!busy && !checking} title={t.drag}
         onDragStart={event => event.dataTransfer.setData("application/x-module", keys[i])}
@@ -65,7 +98,7 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
         <div className="min-w-0 break-words">
           <p>{t.selected} · {t[item.source]} · {item.id}</p>
           <strong>{i + 1}. {plan.modules[i]?.name ?? item.name}</strong>
-          <p>{plan.details[i].questions ?? "?"} {t.questions} · {plan.details[i].minutes ?? "?"} {t.min}</p>
+          <p>{plan.modules[i]?.metadata || "—"} · {t.unverified}</p>
           {!plan.modules[i] && <p role="alert">{t.missing}</p>}
         </div>
         <div>
@@ -79,15 +112,20 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
       <p>0 {t.fresh} · {keys.length} {t.reused} ({company} {t.company}, {keys.length - company} {t.algobash})</p>
       <strong>{plan.questions} {t.questions}{partial(plan.partialQuestions)} · {plan.minutes} {t.min}{partial(plan.partialMinutes)}</strong>
       {plan.warning && <p className="text-amber-900">{t.warning} {threshold} {t.min}</p>}
-      {live === null && <p role="alert">{t.error}</p>}
+      {failed && <p role="alert">{t.error}</p>}
       {live && plan.capacity === undefined && <p role="alert">{t.unknown}</p>}
       {plan.capacity !== undefined && keys.length > plan.capacity && <p role="alert">{t.exceeded} ({plan.capacity})</p>}
-      {plan.ready && <p>{t.local}</p>}
+      {live && !plan.ready && keys.length > 0 && (plan.modules.includes(undefined) || !plan.capacity || keys.length > plan.capacity) &&
+        <p>{t.retry}</p>}
+      {current && plan.ready && <p>{t.local}</p>}
     </div>
     <Button className="mt-3" disabled={!plan.title || !keys.length} onClick={async () => {
       setChecking(true)
-      setCheck(undefined)
-      setCheck({ selection: selected, evidence: await window.recruiter.assessment().catch(() => null) })
+      invalidate()
+      setFailed(false)
+      const evidence = await window.recruiter.assessment().catch(() => null)
+      if (evidence) setCheck({ selection: selected, evidence })
+      else setFailed(true)
       setChecking(false)
     }}>{checking ? t.checking : t.check}</Button>
   </fieldset>
