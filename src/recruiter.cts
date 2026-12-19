@@ -1,7 +1,8 @@
 import { allocation, categoryField, companyMenu, closeAccount, readReference, referenceLink } from "./weighted.cjs"
-import { runModule, editorId, type Creation, type Checkpoint } from "./editor.cjs"
+import { runModule, editorId, type Creation, type Checkpoint, type Progress } from "./editor.cjs"
 import { readControls } from "./workspace.cjs"
 import { searchLibrary } from "./library.cjs"
+import type { CreationResult } from "./preload.cjs"
 import type { SessionStore } from "./session.js"
 import { chromium, type Browser, type ElementHandle, type Page } from "playwright-core"
 
@@ -87,6 +88,23 @@ export class Recruiter {
   private allocating = false
   private editing = false
   private reviewUrl?: string
+  private retryAt = 0
+  private paymentRequired = false
+  private throttled = false
+
+  private async checkLimits(page: Page) {
+    if (this.throttled || Date.now() < this.retryAt) return "throttled"
+    if (this.paymentRequired) return "subscription"
+    const notices = await page.locator('[role=alert]:visible,[role=alertdialog]:visible,[role=status]:visible,h1:visible,h2:visible').allInnerTexts()
+    for (const text of notices) {
+      if (/quota (?:exceeded|reached)|kuota (?:habis|terlampaui)/i.test(text)) return "quota"
+      if (/subscription (?:required|expired|inactive)|langganan (?:berakhir|tidak aktif)/i.test(text)) return "subscription"
+      if (/too many requests|rate limit|terlalu banyak permintaan/i.test(text)) {
+        this.retryAt = Date.now() + 5000
+        return "throttled"
+      }
+    }
+  }
 
   private permitted(url: string) {
     return this.allocating && url === allocation || allowed(url, this.editing || url === this.reviewUrl)
@@ -114,8 +132,19 @@ export class Recruiter {
     this.page = await context.newPage()
     const page = this.page
     page.on("response", response => {
-      if (this.page !== page || response.status() !== 401 || new URL(response.url()).origin !== origin) return
+      if (this.page !== page || ![401, 402, 429].includes(response.status()) || new URL(response.url()).origin !== origin) return
       if (response.frame() !== page.mainFrame() || !["document", "xhr", "fetch"].includes(response.request().resourceType())) return
+      if (response.status() === 429) {
+        if (this.editing) this.throttled = true
+        const retry = response.headers()["retry-after"] ?? ""
+        const until = /^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry)
+        this.retryAt = Math.max(this.retryAt, Date.now() + 1000, until || Date.now() + 5000)
+        return
+      }
+      if (response.status() === 402) {
+        this.paymentRequired = true
+        return
+      }
       this.needsLogin = true
       // A stale header can outlive the authenticated session, even across a restart.
       try { this.store.clear() } catch { this.cleanup = true }
@@ -203,7 +232,9 @@ export class Recruiter {
   async workspace() {
     const page = this.page
     if (!page || !this.identity) throw Error("Offline")
+    if (await this.checkLimits(page)) throw Error("Workspace unavailable")
     const library = await this.search("")
+    if (await this.checkLimits(page)) throw Error("Workspace unavailable")
     const name = process.env.ALGOBATCH_REFERENCE_MODULE
     const position = process.env.ALGOBATCH_REFERENCE_POSITION
     if (name && position && this.identity.account === process.env.ALGOBATCH_OPERATOR) {
@@ -249,12 +280,15 @@ export class Recruiter {
 
   async run(creation: Creation, operation:
     | { kind: "create", existing: Set<string>, weighted: boolean }
-    | { kind: "reconcile", url: string }, checkpoint: Checkpoint) {
+    | { kind: "reconcile", url: string }, checkpoint: Checkpoint, progress?: Progress): Promise<CreationResult> {
     const weighted = operation.kind === "reconcile" || operation.weighted
     const { page, identity } = this
     if (!page || !identity) throw Error()
+    let limit: "quota" | "subscription" | "throttled" | undefined
     let pickerMenu: ElementHandle | null = null
     const verify = async (picker = false) => {
+      limit = await this.checkLimits(page)
+      if (limit) throw Error("Workspace unavailable")
       const status = await inspect(page, identity, {
         editor: true, picker, weighted, openMenu: weighted, library: weighted,
         pickerMenu: picker ? pickerMenu ?? undefined : undefined,
@@ -289,15 +323,24 @@ export class Recruiter {
       }
       const task = operation.kind === "reconcile" ? operation :
         { ...operation, allocate: weighted ? allocate : undefined }
-      return await runModule(page, creation, task, verify, (stage, url) => {
+      const outcome = await runModule(page, creation, task, verify, (stage, url) => {
         this.allocating = false
         checkpoint(stage, url)
-      })
+      }, progress)
+      limit ??= await this.checkLimits(page)
+      if (limit) return { state: limit, url: "url" in outcome ? outcome.url : undefined }
+      return outcome
     } finally {
       this.allocating = false
       this.editing = false
+      this.throttled = false
       page.setDefaultTimeout(30000)
-      if (!this.denied && !this.needsLogin) {
+      // Never replay an uncertain write. Respect Retry-After even for navigation.
+      if (this.retryAt > Date.now()) {
+        const wait = this.retryAt - Date.now()
+        if (wait <= 5000) await new Promise(resolve => setTimeout(resolve, wait))
+      }
+      if (!this.denied && !this.needsLogin && Date.now() >= this.retryAt) {
         await this.returnToDashboard(page).catch(() => {})
       }
     }
@@ -328,6 +371,7 @@ export class Recruiter {
   async close() {
     await this.browser?.close()
     this.reviewUrl = undefined
+    this.paymentRequired = false
     this.browser = this.page = this.identity = undefined
     this.verified = this.paused = this.needsLogin = this.denied = false
     this.openMenu = true

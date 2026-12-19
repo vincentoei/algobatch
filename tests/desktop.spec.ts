@@ -702,6 +702,7 @@ async function dashboardFixture(desktop: ElectronApplication) {
         })
         void context.route("**/*", route => {
           const url = new URL(route.request().url())
+          if (url.pathname === "/throttle") return route.fulfill({ status: 429, headers: { "retry-after": "2" } })
           if (url.pathname === "/session") return route.fulfill({
             status: 401, headers: { "access-control-allow-origin": "*" },
           })
@@ -735,7 +736,7 @@ async function dashboardFixture(desktop: ElectronApplication) {
                 if (sessionStorage.mode === "preview") document.body.insertAdjacentHTML("beforeend",
                   '<input type="number" aria-label="Modules" max="' + (sessionStorage.capacity || 3) + '">' +
                   '<button>Pilihan Ganda</button><input type="number" aria-label="Minutes" max="25">' +
-                  '<input type="number" aria-label="Questions" max="10"><input type="number" aria-label="Options" max="3">' +
+                  '<input type="number" aria-label="Questions" max="' + (sessionStorage.batch ? 32 : 10) + '"><input type="number" aria-label="Options" max="3">' +
                   Object.entries({Language:"English", Difficulty:"Easy", Category:"Logic", Positions:"BA",
                     "Randomize Questions":"No", "Randomize Options":"Yes", Scoring:"Single"})
                     .map(([key,value]) => '<select aria-label="'+key+'"><option>'+value+'</option></select>').join("") +
@@ -1775,6 +1776,75 @@ if (sessionStorage.mode === "preview") {
       if (fault === "silent") return
       form.insertAdjacentHTML("afterend", '<p role=status>Modul berhasil disimpan</p>')
     }
+    if (sessionStorage.batch) {
+      const nav = form.querySelector("nav")
+      const options = [...form.querySelectorAll("fieldset input[aria-label]")]
+      const scoring = form.querySelector("[aria-label=Scoring]")
+      const questions = saved.questions || []
+      function capture() {
+        questions.push({ prompt: body.innerText, options: options.map(input => input.value),
+          answer: radios.findIndex(radio => radio.checked), scoring: scoring.value })
+      }
+      function show(index) {
+        const question = questions[index]
+        if (index) history.replaceState({}, "", "?moduleId=" + moduleId() + "&questionId=q" + index)
+        Array.from(nav.children).forEach((button, i) => button.disabled = i === index)
+        body.innerText = question?.prompt || ""
+        options.forEach((input, i) => input.value = question?.options[i] || "")
+        radios.forEach((radio, i) => radio.checked = question?.answer === i)
+        scoring.value = question?.scoring || "Other"
+      }
+      function number() {
+        const index = nav.children.length
+        const button = document.createElement("button")
+        button.type = "button"
+        button.textContent = index + 1
+        button.onclick = () => show(index)
+        nav.append(button)
+      }
+      nav.replaceChildren()
+      number()
+      if (saved.Name) {
+        while (nav.children.length < questions.length) number()
+      } else {
+        nav.insertAdjacentHTML("afterend", '<button type=button id=add>Add question</button>')
+        document.getElementById("add").onclick = () => {
+          const dialog = document.createElement("dialog")
+          dialog.ariaLabel = "Switch Question"
+          dialog.innerHTML = "<button>Yes</button>"
+          document.body.append(dialog)
+          dialog.showModal()
+          dialog.firstChild.onclick = () => {
+            capture()
+            dialog.remove()
+            number()
+            show(questions.length)
+          }
+        }
+        const button = document.getElementById("save")
+        const save = button.onclick
+        button.onclick = () => {
+          if (sessionStorage.batch === "drift") sessionStorage.capacity = "2"
+          if (moduleId() === "new-2" && sessionStorage.batch === "http") {
+            fetch("/throttle").then(() => {
+              sessionStorage.limited = Date.now()
+              form.insertAdjacentHTML("afterend", '<p role=alert>Request failed</p>')
+            })
+            return
+          }
+          if (moduleId() === "new-2" && sessionStorage.batch !== "wrong") {
+            form.insertAdjacentHTML("afterend", '<p role=alert>' + sessionStorage.batch + '</p>')
+            return
+          }
+          capture()
+          save()
+          const key = "saved:" + moduleId()
+          if (sessionStorage.batch === "wrong" && moduleId() === "new-2") questions[16].answer = 0
+          sessionStorage[key] = JSON.stringify({ ...JSON.parse(sessionStorage[key]), questions })
+        }
+      }
+      show(0)
+    }
   }
 }
 </script>`
@@ -1857,5 +1927,100 @@ test("Single Module denies another operator", async ({}, info) => {
     await page.getByRole("button", { name: "Create and verify module" }).click()
     await expect(page.getByRole("alert")).toContainText("designated operator")
     await changeDashboard(desktop, 'if (sessionStorage.creates) throw Error("Unexpected creation")')
+  })
+})
+
+async function batch(info: import("@playwright/test").TestInfo, counts: number[], scenario: string,
+  check: (page: Page, desktop: ElectronApplication) => Promise<void>) {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  let row = 4
+  for (const [index, count] of counts.entries()) {
+    const ref = "Batch " + (index + 1)
+    book.getWorksheet("Modules")!.getRow(4 + index).values =
+      [ref, ref, "New", "Multiple Choice", "", "", "", 20, "English", "Easy", "Logic", "BA", "No", "Yes"]
+    for (let i = 1; i <= count; i++) book.getWorksheet("Multiple Choice")!.getRow(row++).values =
+      [ref, ref + " item " + i, "Single", "One", "Two", "Three", "", "", "", "", "", "B"]
+  }
+  const path = info.outputPath("batch.xlsx")
+  await book.xlsx.writeFile(path)
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await desktop.evaluate(() => { process.env.ALGOBATCH_OPERATOR = "ada@example.test" })
+    await connectPreview(page, desktop)
+    await changeDashboard(desktop, "sessionStorage.batch = " + JSON.stringify(scenario))
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 6000 })
+    const id = scenario === "drift"
+    if (id) {
+      await click("Settings")
+      await page.getByLabel("Display language").selectOption("id")
+      await click("Kembali")
+    }
+    await click(id ? "Impor Baru" : "New Import")
+    await page.locator('input[type=file]').setInputFiles(path)
+    await click(id ? "Lanjutkan" : "Continue")
+    await click(id ? "Periksa organisasi" : "Check organization")
+    await click(id ? "Setujui rencana otomatisasi" : "Approve automation plan")
+    await click(id ? "Buat dan verifikasi semua modul" : "Create and verify modules")
+    await check(page, desktop)
+  })
+}
+
+test("Modules-only batch verifies 127 questions except one wrong key and preserves independent work", async ({}, info) => {
+  test.setTimeout(240000)
+  await batch(info, [32, 32, 32, 31], "wrong", async (page, desktop) => {
+    const run = page.getByRole("region", { name: "Module progress" })
+    await expect(run).toContainText(/Batch 1 · Question \d+\/32/, { timeout: 15000 })
+    await expect(run).toContainText(/Elapsed 0:0[1-9]/)
+    await expect(run).toContainText("Verified modules 3/4 · Questions 126/127", { timeout: 210000 })
+    await expect(run.getByRole("alert")).toContainText("Batch 2 · Question 17 · Answer · Expected B · Observed A")
+    await expect(run.getByRole("alert")).toContainText("Create a revision")
+    await expect(run.getByRole("link", { name: "Verified module" })).toHaveCount(3)
+    const urls = await desktop.evaluate(() => (globalThis as typeof globalThis & { writes: string[] }).writes)
+    expect(urls.map(url => new URL(url).pathname + new URL(url).search)).toEqual(
+      [1, 2, 3, 4].flatMap(i => Array(2).fill("/modules/edit/weighted?moduleId=new-" + i)))
+    await changeDashboard(desktop, `{
+      for (const i of [1,2,3,4]) {
+        const record = JSON.parse(sessionStorage["saved:new-" + i])
+        if (record.Name !== "Batch " + i || record.questions.length !== (i === 4 ? 31 : 32)) throw Error()
+      }
+    }`)
+  })
+})
+
+test("Modules-only continues after an explicit isolated rejection", async ({}, info) => {
+  await batch(info, [2, 1, 1], "Module rejected", async page => {
+    const run = page.getByRole("region", { name: "Module progress" })
+    await expect(run).toContainText("Verified modules 2/3 · Questions 3/4", { timeout: 15000 })
+    await expect(run.getByRole("alert")).toContainText("Batch 2 · Module rejected")
+  })
+})
+
+for (const [notice, message] of [
+  ["Quota exceeded", "Quota reached"],
+  ["Langganan berakhir", "Subscription expired"],
+  ["Unexpected dashboard change", "Could not verify"],
+  ["Too many requests", "Rate limited"],
+  ["http", "Rate limited"],
+]) {
+  test("Modules-only stops on " + notice, async ({}, info) => {
+    await batch(info, [1, 1, 1], notice, async (page, desktop) => {
+      const run = page.getByRole("region", { name: "Module progress" })
+      await expect(run).toContainText("Batch 3 · Not started", { timeout: 15000 })
+      await expect(run).toContainText("Verified modules 1/3 · Questions 1/3")
+      await expect(run).toContainText(message)
+      if (notice === "http") await changeDashboard(desktop,
+        'if (performance.timeOrigin - Number(sessionStorage.limited) < 1900) throw Error("Returned before Retry-After")')
+      await changeDashboard(desktop, 'if (sessionStorage.creates !== "2" || sessionStorage["saved:new-2"]) throw Error()')
+    })
+  })
+}
+
+test("Modules-only stops before allocation on workspace drift and reports in Bahasa Indonesia", async ({}, info) => {
+  await batch(info, [1, 1, 1], "drift", async (page, desktop) => {
+    const run = page.getByRole("region", { name: "Progres modul" })
+    await expect(run).toContainText("Batch 2 · Ruang kerja berubah", { timeout: 15000 })
+    await expect(run).toContainText("Modul terverifikasi 1/3 · Soal 1/3")
+    await expect(run).toContainText("Batch 3 · Belum dimulai")
+    await changeDashboard(desktop, 'if (sessionStorage.creates !== "1") throw Error()')
   })
 })

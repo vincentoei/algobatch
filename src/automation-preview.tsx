@@ -1,13 +1,22 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Button } from "./components/ui/button"
 import { moduleKey } from "./module-key"
-import { singleCreation, approvePlan, previewPlan, samePlan, type Decision, type Decisions, type Workspace } from "./preview"
-import type { Language } from "./preload.cjs"
+import { moduleCreations, singleCreation, approvePlan, previewPlan, samePlan, type Decision, type Decisions, type Workspace } from "./preview"
+import type { BatchProgress, CreationResult, Language } from "./preload.cjs"
 import type { WorkbookDraft } from "./workbook"
 import { fixes } from "./workbook-validation"
 
 const copy = {
   en: {
+    rejected: "Module rejected. Check the record and correct the workbook before creating a revision.",
+    quota: "Quota reached. Ask your administrator to check available capacity.",
+    subscription: "Subscription expired or unavailable. Contact your administrator.",
+    throttled: "Rate limited. Wait before checking the saved record. Do not repeat the save.",
+    batch: "Create and verify modules", progress: "Module progress", elapsed: "Elapsed", count: "Verified modules",
+    writing: "Entering", checking: "Checking", skipped: "Not started", expected: "Expected", observed: "Observed",
+    revise: "Review the saved module. Create a revision with the corrected values before using it.",
+    stopped: "Run stopped. Check the last attempt in Algobash before starting any remaining modules.",
+
     verified: "Verified module", pending: "Creation already attempted. Check the existing record before proceeding.",
     difference: "Value differs from the approved plan", missing: "Could not verify. Check the module in Algobash.",
     execute: "Create and verify module", operator: "Creation is restricted to the designated operator.",
@@ -28,6 +37,15 @@ const copy = {
     help: "Resolve missing or unsupported values in the workbook. Unverified controls block approval.",
   },
   id: {
+    rejected: "Modul ditolak. Periksa modul dan perbaiki buku kerja sebelum membuat revisi.",
+    quota: "Kuota habis. Minta administrator memeriksa kapasitas yang tersedia.",
+    subscription: "Langganan berakhir atau tidak tersedia. Hubungi administrator.",
+    throttled: "Terlalu banyak permintaan. Tunggu sebelum memeriksa modul tersimpan. Jangan ulangi penyimpanan.",
+    batch: "Buat dan verifikasi semua modul", progress: "Progres modul", elapsed: "Waktu berjalan", count: "Modul terverifikasi",
+    writing: "Mengisi", checking: "Memeriksa", skipped: "Belum dimulai", expected: "Diharapkan", observed: "Teramati",
+    revise: "Periksa modul tersimpan. Buat revisi dengan nilai yang benar sebelum menggunakannya.",
+    stopped: "Proses dihentikan. Periksa upaya terakhir di Algobash sebelum memulai modul yang tersisa.",
+
     verified: "Modul terverifikasi", pending: "Pembuatan sudah dicoba. Periksa modul yang ada sebelum melanjutkan.",
     difference: "Nilai berbeda dari rencana yang disetujui", missing: "Tidak dapat memverifikasi. Periksa modul di Algobash.",
     execute: "Buat dan verifikasi modul", operator: "Hanya operator yang ditunjuk yang dapat membuat modul.",
@@ -73,18 +91,69 @@ function Settings({ fields, language }: { fields: Record<string, string>, langua
   </dl>
 }
 
-export function AutomationPreview({ draft, language, verified }: { draft: WorkbookDraft, language: Language, verified: boolean }) {
+function RunProgress({ progress, language, open, elapsed }: {
+  progress: BatchProgress, language: Language, open: (name: string, url: string) => void, elapsed: number
+}) {
+  const t = copy[language]
+  const { current, modules, verified } = progress
+  const count = modules.filter(item => item.outcome?.state === "verified").length
+  const total = modules.reduce((n, item) => n + item.total, 0)
+  return <section aria-label={t.progress} className="space-y-2 rounded-lg bg-slate-50 p-4">
+    <h3 className="font-semibold">{t.progress} · {t.elapsed} {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}</h3>
+    <progress className="w-full accent-teal-700" aria-label={label("Questions", language)} value={verified} max={total} />
+    <p>{t.count} {count}/{modules.length} · {label("Questions", language)} {verified}/{total}</p>
+    {current && <p role="status">{t[current.phase]} · {modules[current.index].name} · {label("Question", language)} {current.question}/{modules[current.index].total}</p>}
+    {modules.map(({ name, outcome }, index) => {
+      if (!outcome) return current ? null : <p key={index}>{name} · {t.skipped}</p>
+      const url = "url" in outcome && outcome.url
+      return <div key={index} role={outcome.state === "verified" ? "status" : "alert"} className="border-t pt-2">
+        {name}
+        {"question" in outcome && outcome.question && " · " + label("Question", language) + " " + outcome.question}
+        {"field" in outcome && " · " + label(outcome.field, language)}
+        {outcome.state === "difference" && <span className="whitespace-pre-wrap"> · {t.expected} {outcome.expected || "∅"} · {t.observed} {outcome.observed || "∅"}</span>}
+        {" · "}{url && !current ? <a className="underline" href={url} onClick={event => {
+          event.preventDefault()
+          open(name, url)
+        }}>{t[outcome.state]}</a> : t[outcome.state]}
+        {outcome.state === "difference" && <p>{t.revise}</p>}
+      </div>
+    })}
+    {!current && modules.some(item => !item.outcome || !["verified", "pending", "difference", "rejected"].includes(item.outcome.state)) && <p>{t.stopped}</p>}
+  </section>
+}
+
+export function AutomationPreview({ draft, language, verified, onRunning }: {
+  draft: WorkbookDraft, language: Language, verified: boolean, onRunning: (running: boolean) => void
+}) {
   const t = copy[language]
   const [live, setLive] = useState<Workspace>()
   const [choices, setChoices] = useState<Decisions>({})
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<"error" | "changed">()
   const [approval, setApproval] = useState<Awaited<ReturnType<typeof approvePlan>>>()
-  const [result, setResult] = useState<Awaited<ReturnType<typeof window.recruiter.createModule>>>()
-  const plan = live && previewPlan(draft, live, choices)
+  const [result, setResult] = useState<CreationResult>()
+  const [progress, setProgress] = useState<BatchProgress>()
+  const [elapsed, setElapsed] = useState(0)
+  const [started, setStarted] = useState<number>()
+  useEffect(() => {
+    if (started === undefined) return
+    const timer = setInterval(() => setElapsed(Math.floor((performance.now() - started) / 1000)), 1000)
+    return () => clearInterval(timer)
+  }, [started])
+  useEffect(() => {
+    // Keep local outcomes visible if session polling loses the workspace.
+    if (!verified && !busy) {
+      setLive(undefined)
+      setChoices({})
+      setApproval(undefined)
+      setResult(undefined)
+    }
+  }, [verified, busy])
+  const plan = progress || !live ? undefined : previewPlan(draft, live, choices)
 
   async function check(approve: boolean) {
     setResult(undefined)
+    setProgress(undefined)
     setBusy(true)
     setApproval(undefined)
     setNotice(undefined)
@@ -129,9 +198,12 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
 
   return <section className="space-y-3 rounded-xl border border-teal-700 p-4 text-sm wrap-anywhere">
     <h2 className="text-lg font-semibold">{t.title}</h2>
-    <p>{verified ? !approval && t.safe : t.offline}</p>
+    {!progress && <p>{verified ? !approval && t.safe : t.offline}</p>}
     {verified && <Button disabled={busy} onClick={() => check(false)}>{busy ? t.busy : t.check}</Button>}
     {notice && <p role="alert">{t[notice]}</p>}
+    {progress && <RunProgress progress={progress} language={language} elapsed={elapsed} open={async (name, url) => {
+      if (!await window.recruiter.openModule(name, url).catch(() => false)) setNotice("error")
+    }} />}
     {plan && <fieldset disabled={busy} className="min-w-0 space-y-3">
       <strong>{plan.workspace.identity.organization} · {plan.workspace.identity.account}</strong>
       {plan.workspace.reference && <p>{t.reference} {plan.workspace.reference.name} · {label("Minutes", language)} {plan.workspace.reference.minutes.join(", ")} · {label("Options", language)} {plan.workspace.reference.options} · {label("Questions", language)} {plan.workspace.reference.questions ?? 1}</p>}
@@ -195,16 +267,21 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
       {!plan.ready && result?.state !== "verified" && <p>{t.help}</p>}
       <Button disabled={!plan.ready || busy || !!approval || !!result} onClick={() => check(true)}>{t.approve}</Button>
       {approval && <p role="status" className="break-all text-teal-800">{t.approved} · {approval.fingerprint}</p>}
-      {approval && singleCreation(plan) && !result && <Button disabled={busy} onClick={async () => {
+      {approval && moduleCreations(plan) && !result && <Button disabled={busy} onClick={async () => {
         setBusy(true)
         try {
           if (JSON.stringify(plan) !== approval.snapshot) {
             setApproval(undefined)
             return setNotice("changed")
           }
+          onRunning(true)
+          setElapsed(0)
+          setStarted(performance.now())
           const outcome = await window.recruiter.createModule({
             sheets: draft.sheets, decisions: choices, fingerprint: approval.fingerprint,
-          })
+          }, setProgress)
+          if (outcome.state === "batch") return setProgress(outcome.progress)
+          setProgress(undefined)
           if (outcome.state === "changed") {
             setApproval(undefined)
             setChoices({})
@@ -212,8 +289,12 @@ export function AutomationPreview({ draft, language, verified }: { draft: Workbo
             setNotice("changed")
           } else setResult(outcome)
         } catch { setNotice("error") }
-        finally { setBusy(false) }
-      }}>{t.execute}</Button>}
+        finally {
+          onRunning(false)
+          setBusy(false)
+          setStarted(undefined)
+        }
+      }}>{plan.modules.length > 1 ? t.batch : t.execute}</Button>}
       {result && <p role={result.state === "verified" ? "status" : "alert"}>
         {"url" in result && result.url ? <a href={result.url} className="underline" onClick={async event => {
           event.preventDefault()

@@ -174,9 +174,18 @@ export async function approvePlan(reviewed: Plan, fresh: Plan) {
   return Object.freeze({ snapshot, fingerprint })
 }
 
+export function moduleCreations(plan: Plan) {
+  if (!plan.ready || plan.assessment) return
+  const creations = []
+  for (const { action, settings, questions } of plan.modules) {
+    if (action === "remove" || action === "reuse") continue
+    if (!["create", "revision"].includes(action) || settings?.Type.trim() !== "Multiple Choice" ||
+      !questions.length || questions.some(q => !["Single", "Weighted"].includes(q.Scoring.trim()))) return
+    creations.push({ settings, questions })
+  }
+  if (creations.length) return creations
+}
+
 export function singleCreation(plan: Plan) {
-  if (!plan.ready || plan.assessment || plan.modules.length !== 1) return
-  const { action, settings, questions } = plan.modules[0]
-  if ((action === "create" || action === "revision") && settings?.Type.trim() === "Multiple Choice" &&
-    questions.length && questions.every(q => ["Single", "Weighted"].includes(q.Scoring.trim()))) return { settings, questions }
+  if (plan.modules.length === 1) return moduleCreations(plan)?.[0]
 }

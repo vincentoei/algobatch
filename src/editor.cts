@@ -7,6 +7,7 @@ import type { CreationResult } from "./preload.cjs"
 import type { singleCreation } from "./preview.js"
 
 export type Creation = NonNullable<ReturnType<typeof singleCreation>>
+export type Progress = (phase: "writing" | "checking" | "verified", question: number) => void
 export type Checkpoint = (stage: "created" | "picker" | "saving" | "verified", url: string) => void
 
 export function editorId(href: string) {
@@ -35,7 +36,7 @@ type Operation =
   | { kind: "reconcile", url: string }
 
 export async function runModule(page: Page, creation: Creation, operation: Operation,
-  verify: (picker?: boolean) => Promise<void>, checkpoint: Checkpoint): Promise<CreationResult> {
+  verify: (picker?: boolean) => Promise<void>, checkpoint: Checkpoint, progress?: Progress): Promise<CreationResult> {
   const { settings } = creation
   const { questions, jobs } = approvedFields(creation)
   const expected: Record<string, string> = { ...settings, Minutes: String(Number(settings.Minutes)) }
@@ -44,6 +45,7 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
   const field = (key: string) => form.getByLabel(key, { exact: true }).filter({ visible: true })
   const saved = /^(Module saved|Module saved successfully|Modul berhasil disimpan|Berhasil menyimpan modul)[.!]?$/i
   const confirmation = weighted ? page.getByText(saved).filter({ visible: true }) : page.getByRole("status").filter({ hasText: saved })
+  const alerts = page.locator('[role=alert]:visible,[role=alertdialog]:visible')
   let question: number | undefined
   let currentQuestionUrl: string | undefined
   let evidence = "moduleId"
@@ -51,6 +53,7 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
   try {
     await verify()
     async function guard() {
+      if (await alerts.count()) throw Error()
       if (page.url() !== currentQuestionUrl) {
         evidence = "moduleId"
         throw Error()
@@ -134,6 +137,7 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
     await checkIdentity()
     for (const [index, q] of questions.entries()) {
       question = questions.length > 1 ? index + 1 : undefined
+      progress?.("writing", index + 1)
       if (index) await advance(index, true)
       await editor.enter(q, index === 0)
       const mismatch = await editor.compare(q)
@@ -203,7 +207,14 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
     await dispatch(form.getByRole("button", { name: save }), "saving")
     evidence = "confirmation"
     try {
-      await confirmation.waitFor()
+      await confirmation.or(alerts).first().waitFor()
+      if (await alerts.count()) {
+        await checkIdentity()
+        const notices = await alerts.allInnerTexts()
+        if (notices.length === 1 && /^(Module rejected|Modul ditolak)[.!]?$/i.test(notices[0].trim()) &&
+          !await confirmation.count()) return { state: "rejected", url }
+        throw Error()
+      }
     } catch (error) {
       if (!weighted || !(error instanceof errors.TimeoutError)) throw error
       await checkIdentity()
@@ -231,15 +242,20 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       currentQuestionUrl = await checkIdentity()
       const persisted = await compare()
       if (persisted) return persisted
+      let discrepancy: CreationResult | undefined
       for (const [index, q] of questions.entries()) {
         question = questions.length > 1 ? index + 1 : undefined
+        progress?.("checking", index + 1)
         if (index) await advance(index, false)
         else if (questions.length > 1) await editor.active(0)
         const mismatch = await editor.compare(q)
-        if (mismatch) return difference(mismatch.expected, mismatch.observed)
+        const issue = mismatch && difference(mismatch.expected, mismatch.observed)
         await checkIdentity()
         await guard()
+        if (issue) discrepancy ??= issue
+        else progress?.("verified", index + 1)
       }
+      if (discrepancy) return discrepancy
       checkpoint("verified", captured)
       return { state: "verified", url: captured }
     }

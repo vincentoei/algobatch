@@ -1,6 +1,6 @@
 import { approvedFields, editorId } from "./editor.cjs"
 import { createHash } from "node:crypto"
-import { singleCreation, previewPlan } from "./preview.js"
+import { moduleCreations, singleCreation, previewPlan, samePlan } from "./preview.js"
 import { moduleNameKey, validateWorkbook } from "./workbook-validation.js"
 import { moduleKey } from "./module-key.js"
 import type { ExistingModule } from "./library.cjs"
@@ -13,7 +13,7 @@ import { chmodSync, readFileSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import type { Language } from "./preload.cjs"
+import type { BatchProgress, CreationResult, Language } from "./preload.cjs"
 
 function withDatabase<T>(operation: (db: DatabaseSync) => T) {
   const path = join(app.getPath("userData"), "algobatch.sqlite")
@@ -187,7 +187,7 @@ function creationKey(organization: string, name: string) {
   return JSON.stringify([organization, "Multiple Choice", moduleNameKey(name)])
 }
 
-function previousAttempt(key: string, fingerprint?: string) {
+function previousAttempt(key: string, fingerprint?: string): Extract<CreationResult, { state: "pending" }> | undefined {
   return withDatabase(db => {
     db.exec(`CREATE TABLE IF NOT EXISTS module_creation (
       target TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, stage TEXT NOT NULL, url TEXT
@@ -195,7 +195,7 @@ function previousAttempt(key: string, fingerprint?: string) {
     if (fingerprint && db.prepare("INSERT OR IGNORE INTO module_creation VALUES (?, ?, 'intent', NULL)")
       .run(key, fingerprint).changes) return
     const row = db.prepare("SELECT stage, url FROM module_creation WHERE target = ?").get(key)
-    if (row) return { state: "pending", stage: String(row.stage), url: row.url || undefined }
+    if (row) return { state: "pending", stage: String(row.stage), url: typeof row.url === "string" ? row.url : undefined }
   })
 }
 
@@ -252,34 +252,70 @@ function registerRecruiter() {
         const { sheets, decisions, fingerprint } = input
         const { errors, warnings, naming } = validateWorkbook(sheets)
         if (errors.length || typeof fingerprint !== "string") throw Error()
-        const entries = Object.keys(decisions)
-        if (entries.length) {
-          const revision = decisions[entries[0]]
-          if (entries.length !== 1 || !naming.has(Number(entries[0])) || revision.action !== "revision" ||
-            typeof revision.name !== "string" || Object.keys(revision).length !== 2) throw Error()
+        for (const [row, decision] of Object.entries(decisions) as [string, Record<string, unknown>][]) {
+          if (!naming.has(Number(row)) || String(Number(row)) !== row ||
+            !["revision", "remove", "reuse"].includes(String(decision.action))) throw Error()
         }
         const live = await recruiter.workspace()
         if (live.identity.account !== process.env.ALGOBATCH_OPERATOR) return { state: "operator" }
-        const plan = previewPlan({
-          sheets, moduleNaming: row => naming.get(row),
-          preview: { ok: true, modulesOnly: true, sheets, warnings },
-        }, live, decisions)
-        const creation = singleCreation(plan)
-        if (!creation || createHash("sha256").update(JSON.stringify(plan)).digest("hex") !== fingerprint) {
+        const draft = {
+          sheets, moduleNaming: (row: number) => naming.get(row),
+          preview: { ok: true as const, modulesOnly: true, sheets, warnings },
+        }
+        const plan = previewPlan(draft, live, decisions)
+        const creations = moduleCreations(plan)
+        if (!creations || createHash("sha256").update(JSON.stringify(plan)).digest("hex") !== fingerprint) {
           return { state: "changed" }
         }
-        approvedFields(creation)
-        const key = creationKey(live.identity.organization, creation.settings.Name)
-        const previous = previousAttempt(key, fingerprint)
-        if (previous) return previous
-        return recruiter.run(creation, {
-          kind: "create", existing: new Set(live.library.map(item => item.id)), weighted: !!live.reference,
-        }, (stage, url) => {
-          withDatabase(db => {
-            if (db.prepare("UPDATE module_creation SET stage = ?, url = ? WHERE target = ? AND fingerprint = ?")
-              .run(stage, url, key, fingerprint).changes !== 1) throw Error()
-          })
-        })
+        creations.forEach(approvedFields)
+        const existing = new Set(live.library.map(item => item.id))
+        const allocated = new Set<string>()
+        const progress: BatchProgress = {
+          modules: creations.map(item => ({ name: item.settings.Name, total: item.questions.length })),
+          verified: 0,
+        }
+        const publish = () => event.sender.send("module-progress", progress)
+        for (const [index, creation] of creations.entries()) {
+          const item = progress.modules[index]
+          progress.current = { index, phase: "writing", question: 1 }
+          publish()
+          try {
+            if (index) {
+              const fresh = await recruiter.workspace()
+              for (const card of fresh.library) existing.add(card.id)
+              // Ignore only Company records allocated during this approved Run.
+              fresh.library = fresh.library.filter(card => card.source !== "company" || !allocated.has(card.id))
+              if (!samePlan(plan, previewPlan(draft, fresh, decisions))) {
+                item.outcome = { state: "changed" }
+                break
+              }
+            }
+            const key = creationKey(live.identity.organization, item.name)
+            item.outcome = previousAttempt(key, fingerprint) ?? await recruiter.run(creation, {
+              kind: "create", existing, weighted: !!live.reference,
+            }, (stage, url) => {
+              if (stage === "created") {
+                const id = editorId(url)!
+                allocated.add(id)
+                existing.add(id)
+              }
+              withDatabase(db => {
+                if (db.prepare("UPDATE module_creation SET stage = ?, url = ? WHERE target = ? AND fingerprint = ?")
+                  .run(stage, url, key, fingerprint).changes !== 1) throw Error()
+              })
+            }, (phase, question) => {
+              if (phase === "verified") progress.verified++
+              else progress.current = { index, phase, question }
+              publish()
+            })
+            if (!["verified", "pending", "difference", "rejected"].includes(item.outcome.state)) break
+          } catch {
+            item.outcome = { state: "error" }
+            break
+          }
+        }
+        progress.current = undefined
+        return plan.modules.length === 1 ? progress.modules[0].outcome : { state: "batch", progress }
       }
       if (command === "workspace") return recruiter.workspace()
       if (command === "search") {
