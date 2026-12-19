@@ -689,6 +689,18 @@ test("failed autosave keeps edits visible and the next save recovers them until 
 const pickerFixture = `<script>
 sessionStorage.opened = Number(sessionStorage.opened || 0) + 1
 const problem = sessionStorage.problem
+if (problem === "filter refresh") {
+  const header = document.querySelector("header")
+  header.setAttribute("role","banner")
+  const account = header.querySelector("span")
+  account.hidden = true
+  header.insertAdjacentHTML("beforeend", '<button aria-label="Menu akun" aria-expanded="false">Menu</button>')
+  const menu = header.querySelector("button")
+  menu.onclick = () => {
+    account.hidden = !account.hidden
+    menu.setAttribute("aria-expanded", String(!account.hidden))
+  }
+}
 const size = problem === "small" ? 1 : problem === "empty" ? 0 : 15
 const flags = labels => labels.map(label=>'<label><input type=checkbox '+(label.startsWith("Kerjakan") ? "checked" : "")+'>'+label+'</label>').join("")
 document.body.insertAdjacentHTML("beforeend",
@@ -2656,6 +2668,15 @@ for (const problem of ["", "filter refresh", "small", "empty", "identity", "wron
       await button("Check assessment").click()
       await button("Approve and assemble").click({ timeout: 8000 })
       await expect(page.getByText(problem && problem !== "filter refresh" ? /Assembly stopped/ : /Ready for review/)).toBeVisible({ timeout: 12000 })
+      if (problem === "filter refresh") {
+        // Background checks must leave the account menu closed during manual review.
+        await expect.poll(() => page.evaluate(async () => (await window.recruiter.check()).state)).toBe("review")
+        await changeDashboard(desktop, 'if (!document.querySelector("[aria-label=Account]").hidden) throw Error("Covered review")')
+        await expect(button("Search modules")).toBeHidden()
+        await expect(page.getByText(/Ready for review/)).toBeVisible()
+        await changeDashboard(desktop, 'document.querySelector("[aria-label=Account]").textContent="other@example.test"; document.querySelector("header button").click()')
+        await expect(page.getByText(/Stopped/)).toBeVisible()
+      }
       const added = ["small", "empty"].includes(problem) ? "" : problem === "identity" ? "mc" : "mc,essay"
       await changeDashboard(desktop, `
         if (sessionStorage.opened !== "1" || sessionStorage.published || sessionStorage.stale || (sessionStorage.added || "") !== "${added}") throw Error("Unexpected action")

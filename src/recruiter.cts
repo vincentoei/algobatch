@@ -12,7 +12,7 @@ import { chromium, type Browser, type ElementHandle, type Page } from "playwrigh
 const origin = "https://team2.algobash.com"
 export type Identity = { account: string, organization: string }
 export type Status =
-  | { state: "offline" | "login" | "challenge" | "paused" | "cleanup" | "blocked" | "failed" }
+  | { state: "review" | "offline" | "login" | "challenge" | "paused" | "cleanup" | "blocked" | "failed" }
   | { state: "verified", identity: Identity, locale: "en" | "id" | "mixed" }
 
 const dashboard = /^\/(?:dashboard|modules|assessments)?\/?$/
@@ -27,7 +27,7 @@ function allowed(url: string, editor = false) {
     && !/participant|invitation|invite|candidate/i.test(target.search + target.hash)
 }
 
-type Inspection = { openMenu?: boolean, library?: boolean, weighted?: boolean, pickerMenu?: ElementHandle, editor?: boolean, picker?: boolean }
+type Inspection = { review?: boolean, openMenu?: boolean, library?: boolean, weighted?: boolean, pickerMenu?: ElementHandle, editor?: boolean, picker?: boolean }
 
 async function inspect(page: Page, identity: Identity, options: Inspection = {}): Promise<Status> {
   const { library, editor, picker } = options
@@ -59,6 +59,8 @@ async function inspect(page: Page, identity: Identity, options: Inspection = {})
     }
     return {
       url: location.href, expired, challenge, login, overlay, organization, modules, assessments,
+      closedAccount: !accounts.length && menu.length === 1,
+      assessment: visible('input[aria-label="Judul Ujian"],input[aria-label="Assessment title"]').length === 1,
       sameMenu: overlay && !accounts.length && menu.length === 1 && menu[0] === pickerMenu,
       account: accounts.length === 1 ? accounts[0] : undefined,
     }
@@ -72,6 +74,12 @@ async function inspect(page: Page, identity: Identity, options: Inspection = {})
   const assessmentLanguage = assessments.get(snapshot.assessments ?? "")
   const withoutHeading = snapshot.organization === undefined &&
     (library && new URL(snapshot.url).pathname === "/modules" || options.weighted && editorId(snapshot.url))
+  // A completed picker is a manual handoff. Never reopen the account menu
+  // over the form or grant verified access on the strength of a closed menu.
+  if (options.review && snapshot.assessment && !snapshot.overlay && moduleLanguage && assessmentLanguage &&
+    (snapshot.closedAccount || snapshot.account === identity.account) &&
+    (withoutHeading || snapshot.organization === identity.organization)) return { state: "review" }
+  if (options.review) return { state: "blocked" }
   const samePicker = picker && options.weighted && options.pickerMenu && snapshot.sameMenu
   if ((snapshot.overlay && !picker) || (!samePicker && snapshot.account !== identity.account) || (!withoutHeading && snapshot.organization !== identity.organization)
     || !moduleLanguage || !assessmentLanguage) return { state: "blocked" }
@@ -97,6 +105,7 @@ export class Recruiter {
   private allocating = false
   private editing = false
   private reviewUrl?: string
+  private assessmentReview?: string
   private retryAt = 0
   private deferredDashboard = false
   private paymentRequired = false
@@ -191,10 +200,12 @@ export class Recruiter {
       await this.returnToDashboard(this.page)
     }
     if (this.page.url() !== this.reviewUrl) this.reviewUrl = undefined
+    if (this.page.url() !== this.assessmentReview) this.assessmentReview = undefined
+    const review = !!this.assessmentReview
     let status: Status = this.denied ? { state: "blocked" } : await inspect(this.page, this.identity, {
       // Like the library, the Module picker has an account menu but no organization heading.
       library: this.verified && new URL(this.page.url()).searchParams.get("ca") === "create",
-      openMenu: this.openMenu && !this.needsLogin, editor: !!this.reviewUrl,
+      review, openMenu: !review && this.openMenu && !this.needsLogin, editor: !!this.reviewUrl,
       weighted: !!this.reviewUrl && !!process.env.ALGOBATCH_REFERENCE_MODULE,
     })
     if (status.state === "login" || status.state === "challenge") {
@@ -207,6 +218,8 @@ export class Recruiter {
       ? await this.page.context().cookies(origin) : undefined
     if (this.denied) status = { state: "blocked" }
     else if (this.needsLogin) status = { state: "paused" }
+    if (status.state === "review") return status
+    this.assessmentReview = undefined
     if (status.state === "verified") {
       if (cookies) this.store.save(this.identity, cookies)
       this.verified = true
@@ -298,7 +311,10 @@ export class Recruiter {
       await closeAccount(page)
       this.openMenu = true
     }, intent, checkpoint)
-    if (result === "ready") await page.bringToFront()
+    if (result === "ready") {
+      if (plan.workspace.picker) this.assessmentReview = page.url()
+      await page.bringToFront()
+    }
     return result
   }
 
@@ -454,6 +470,7 @@ export class Recruiter {
 
   async close() {
     await this.browser?.close()
+    this.assessmentReview = undefined
     this.reviewUrl = undefined
     this.paymentRequired = this.throttled = this.deferredDashboard = false
     this.browser = this.page = this.identity = undefined
