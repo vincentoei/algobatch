@@ -1,3 +1,4 @@
+import { assemblyPlan } from "./assessment.js"
 import { approvedFields, editorId } from "./editor.cjs"
 import { createHash } from "node:crypto"
 import { moduleCreations, singleCreation, previewPlan, samePlan } from "./preview.js"
@@ -342,7 +343,36 @@ function registerRecruiter() {
         progress.current = undefined
         return plan.modules.length === 1 ? progress.modules[0].outcome : { state: "batch", progress }
       }
-      if (command === "assessment") return recruiter.assessment()
+      if (command === "assessment" || command === "assemble") {
+        const status = await recruiter.check()
+        if (status.state !== "verified") throw Error()
+        const { account, organization } = status.identity
+        const selected: Selection[] = withDatabase(db => {
+          const row = db.prepare("SELECT value FROM preferences WHERE key = ?")
+            .get(JSON.stringify(["assessment", account, organization]))
+          return JSON.parse(String(row?.value))
+        })
+        if (command === "assessment") return recruiter.assessment(selected)
+        if (account !== process.env.ALGOBATCH_OPERATOR) return "operator"
+        const plan = assemblyPlan(input, selected, await recruiter.assessment(selected))
+        if (!plan || createHash("sha256").update(JSON.stringify(plan)).digest("hex") !== input.fingerprint) return "blocked"
+        const key = JSON.stringify([organization, moduleNameKey(plan.settings.Title)])
+        const intent = () => withDatabase(db => {
+          db.exec(`CREATE TABLE IF NOT EXISTS assessment_attempts (
+            key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, remote_id TEXT, stage TEXT NOT NULL
+          )`)
+          return db.prepare("INSERT OR IGNORE INTO assessment_attempts (key, fingerprint, stage) VALUES (?, ?, 'intent')")
+            .run(key, input.fingerprint).changes
+        })
+        const checkpoint = (stage: string, id?: string) => withDatabase(db => {
+          if (db.prepare(`UPDATE assessment_attempts SET stage = ?, remote_id = COALESCE(?, remote_id)
+            WHERE key = ? AND fingerprint = ?`).run(stage, id ?? null, key, input.fingerprint).changes !== 1) throw Error()
+        })
+        const result = await recruiter.assemble(plan, intent, id => checkpoint("opened", id))
+        if (result !== "ready") return result
+        checkpoint("verified")
+        return "ready"
+      }
       if (command === "workspace") return recruiter.workspace()
       if (command === "search") {
         results = []
@@ -407,6 +437,7 @@ function registerRecruiter() {
       })
     }).catch(error => {
       results = []
+      if (command === "assemble") return "blocked"
       if (command === "openModule") return false
       if (command === "attempt" || command === "reconcile") return null
       if (command === "createModule") return { state: error instanceof WorkspaceBlock ? error.state : "error" }

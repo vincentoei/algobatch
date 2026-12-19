@@ -177,9 +177,12 @@ export function samePlan(reviewed: Plan, fresh: Plan) {
 export async function approvePlan(reviewed: Plan, fresh: Plan) {
   if (!reviewed.ready || !samePlan(reviewed, fresh)) return
   const snapshot = JSON.stringify(reviewed)
+  return Object.freeze({ snapshot, fingerprint: await planFingerprint(snapshot) })
+}
+
+export async function planFingerprint(snapshot: string) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(snapshot))
-  const fingerprint = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")
-  return Object.freeze({ snapshot, fingerprint })
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")
 }
 
 export function moduleCreations(plan: Plan) {

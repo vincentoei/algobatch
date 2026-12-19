@@ -1,4 +1,4 @@
-import { assessmentPlan } from "../src/assessment"
+import { assemblyPlan, assessmentPlan } from "../src/assessment"
 import { expect, test } from "vitest"
 import ExcelJS from "exceljs"
 import { WorkbookDraft } from "../src/workbook"
@@ -400,4 +400,31 @@ test("ambiguous timezone abbreviations, missing cutoffs and conflicting clock ti
   expect(check("Asia/Jakarta", "12:30").assessment?.Deadline).toBe("2028-02-29T05:30:00Z")
   draft.edit("Assessment", "B4", "2028-03-12")
   expect(check("America/New_York", "02:30").issues).toContain("Deadline")
+})
+
+test("library-only assembly requires both creation and reuse permission", () => {
+  const live = workspace()
+  live.library = [first, second]
+  live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
+  const request = { fields: { Title: "Hiring", Webcam: "No", Screen: "No" } }
+  expect(assemblyPlan(request, live.library, live)).toMatchObject({ questions: 8, minutes: 35 })
+  for (const operations of [["Assessment"], ["Reuse"]]) {
+    expect(assemblyPlan(request, live.library, { ...live, operations })).toBeUndefined()
+  }
+})
+
+test("compact Company card minutes are known even when questions are missing", () => {
+  const card = { ...first, metadata: "Pilihan Ganda · Dimiliki · 15m · Business Analyst" }
+  expect(assessmentPlan("Hiring", [card])).toMatchObject({ minutes: 15, partialMinutes: false, partialQuestions: true })
+  for (const metadata of ["1h15m", "1.5m", "15ms", "15m · 20m"]) {
+    expect(assessmentPlan("Hiring", [{ ...card, metadata }]).partialMinutes).toBe(true)
+  }
+})
+
+test("Indonesian card hours contribute to the whole duration, including a trailing minute component", () => {
+  const items = ["1j 15m", "2j", "1h 5m"].map(metadata => ({ ...first, metadata }))
+  expect(assessmentPlan("Hiring", items)).toMatchObject({ minutes: 260, partialMinutes: false })
+  for (const metadata of ["1j 90m", "-1j 20m", "1j 15m · 20m", "1.5j 15m"]) {
+    expect(assessmentPlan("Hiring", [{ ...first, metadata }]).partialMinutes).toBe(true)
+  }
 })

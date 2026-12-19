@@ -686,8 +686,79 @@ test("failed autosave keeps edits visible and the next save recovers them until 
   })
 })
 
+const pickerFixture = `<script>
+sessionStorage.opened = Number(sessionStorage.opened || 0) + 1
+const problem = sessionStorage.problem
+if (problem === "filter refresh") {
+  const header = document.querySelector("header")
+  header.setAttribute("role","banner")
+  const account = header.querySelector("span")
+  account.hidden = true
+  header.insertAdjacentHTML("beforeend", '<button aria-label="Menu akun" aria-expanded="false">Menu</button>')
+  const menu = header.querySelector("button")
+  menu.onclick = () => {
+    account.hidden = !account.hidden
+    menu.setAttribute("aria-expanded", String(!account.hidden))
+  }
+}
+const size = problem === "small" ? 1 : problem === "empty" ? 0 : 15
+const flags = labels => labels.map(label=>'<label><input type=checkbox '+(label.startsWith("Kerjakan") ? "checked" : "")+'>'+label+'</label>').join("")
+document.body.insertAdjacentHTML("beforeend",
+  '<div id="panel"><div><div><input aria-label="Judul Ujian" value="Untitled Test"></div><button>Sekarang</button><button>Tdk. ada deadline</button></div>' +
+  '<button type=button onclick="list.hidden=false; config.hidden=true">1 Modul</button><div id="list"><div id="rows"></div></div>' +
+  '<button type=button onclick="list.hidden=true; config.hidden=false">2 Konfigurasi</button><div hidden id="config"><div>' +
+  flags(["Snapshot webcam","Snapshot layar","Layar penuh","Tautan unik untuk setiap peserta","Kerjakan modul secara berurutan",
+     "AI SummarizationNEW","Hanya Desktop/PC","Izinkan peserta melihat nilainya"]) +
+  '</div></div><div><button onclick="sessionStorage.published=1;location.href=&quot;/invitations&quot;">Simpan</button></div></div>' +
+  '<div><button id="source"><span>Semua Grup</span></button><div hidden id="groups"><button>Semua Grup</button><button id="company">Perusahaan</button><button>Algobash</button></div></div>' +
+  '<input placeholder="Cari"><section id="cards"></section>')
+const picked = []
+const search = document.querySelector("[placeholder=Cari]")
+const url = new URL(location.href)
+function render() {
+  const order = problem === "wrong order" && picked.length === 2 ? [...picked].reverse() : picked
+  rows.innerHTML = order.map(id=>'<div><button type=button><p>Pair</p></button><p>15m</p><p>'+(id==="mc"?2:1)+' Soal</p>' +
+    '<button aria-label="Pengaturan" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden"></button>' +
+    '<div hidden>'+(id==="mc"?flags(["Acak urutan pertanyaan","Acak urutan pilihan","Izinkan jawaban kosong"]):"")+'</div></div>').join("") +
+    Array.from({length:size},(_,i)=>'<div '+(i<picked.length?"hidden":"")+'><div>#'+(i+1)+' Slot modul</div></div>').join("")
+  if(problem==="proctoring" && picked.length===2) config.querySelector("input").checked=true
+}
+render()
+source.onclick=()=>{
+  // First render closes the dropdown before a source is selected.
+  if (problem==="filter refresh" && !sessionStorage.refreshed) { sessionStorage.refreshed="1"; return }
+  groups.hidden=false
+}
+company.onclick=()=>{
+  groups.hidden=true
+  source.querySelector("span").innerText="Perusahaan"
+  setTimeout(()=>{
+    url.searchParams.set("group","company")
+    history.replaceState({}, "",url)
+  },100)
+}
+search.oninput=()=>{
+  if(!url.searchParams.has("group")) {sessionStorage.stale="1"; return}
+  url.searchParams.set("search",search.value)
+  history.replaceState({}, "", url)
+  cards.innerHTML=""
+  for(const id of ["essay","mc"]) {
+    const row=document.createElement("div")
+    row.innerHTML='<div><a href="'+location.search+'&show='+id+'"><p title="Pair">Pair</p></a></div><div><button aria-label="Gunakan modul"></button></div>'
+    cards.append(row)
+    row.querySelector("button").onclick=()=>{
+      picked.push(id)
+      sessionStorage.added=picked.join(",")
+      url.searchParams.append("mod",problem==="identity"?"wrong":id)
+      history.replaceState({}, "",url)
+      render()
+    }
+  }
+}
+</script>`
+
 async function dashboardFixture(desktop: ElectronApplication) {
-  await desktop.evaluate(({ app }, { library, editor }) => {
+  await desktop.evaluate(({ app }, { library, editor, picker }) => {
     const load = process.getBuiltinModule("module").createRequire(app.getAppPath() + "/package.json")
     const { chromium } = load("playwright-core") as typeof import("playwright-core")
     const launch = chromium.launch.bind(chromium)
@@ -733,6 +804,8 @@ async function dashboardFixture(desktop: ElectronApplication) {
                 document.querySelector("[aria-label=Organization]").remove()
               } else if (sessionStorage.librarySession) {
                 dashboard()
+                if (sessionStorage.mode === "picker") document.body.insertAdjacentHTML("beforeend",
+                  '<a href="/modules?ca=create"><span>Asesmen Baru</span></a>')
                 if (sessionStorage.mode === "preview") document.body.insertAdjacentHTML("beforeend",
                   '<input type="number" aria-label="' + (sessionStorage.capacityLabel || "Modules") + '" max="' + (sessionStorage.capacity || 3) + '">' +
                   '<button>Pilihan Ganda</button><input type="number" aria-label="Minutes" max="25">' +
@@ -760,14 +833,32 @@ async function dashboardFixture(desktop: ElectronApplication) {
                 }
                 if (sessionStorage.mode === "switch") document.querySelector("[aria-label=Organization]").textContent = "Other"
               }
-              </script>${url.pathname === "/modules" ? library : editor}</body></html>`,
+              if (sessionStorage.mode === "picker" && sessionStorage.librarySession && location.pathname === "/") {
+                const header = document.querySelector("header")
+                header.setAttribute("role","banner")
+                const email = header.querySelector("span")
+                email.hidden = true
+                header.insertAdjacentHTML("beforeend", '<button aria-label="Menu akun" aria-expanded="false">Menu</button>')
+                const menu = header.querySelector("button")
+                const open = document.querySelector('a[href="/modules?ca=create"]')
+                const overlay = document.createElement("div")
+                open.insertAdjacentElement("afterend",overlay)
+                overlay.style.cssText="position:fixed;inset:0;z-index:2"
+                menu.style.cssText="position:relative;z-index:3"
+                overlay.hidden=true
+                menu.onclick = () => {
+                  email.hidden = overlay.hidden = !email.hidden
+                  menu.setAttribute("aria-expanded",String(!email.hidden))
+                }
+              }
+              </script>${url.pathname === "/modules" ? (url.searchParams.has("ca") ? picker : library) : editor}</body></html>`,
           })
         })
         context.on("page", page => Object.assign(globalThis, { recruiterPage: page }))
       })
       return browser
     }
-  }, { library: libraryFixture, editor: editorFixture })
+  }, { library: libraryFixture, editor: editorFixture, picker: pickerFixture })
 }
 
 async function recruiterClick(desktop: ElectronApplication, text: string) {
@@ -1064,6 +1155,22 @@ setTimeout(() => {
       (params.get("show") ? '<a href="/modules/edit/weighted?moduleId='+(sessionStorage.wrongLink ? "m2" : "m1")+'">Edit</a>' : '')
     return
   }
+  if (sessionStorage.mode === "picker") {
+    if (!company) { results.innerHTML = "<p>No modules found</p>"; return }
+    results.innerHTML = ["essay","mc"].map(id =>
+      '<div><div><div title="'+(id==="mc"?"Pilihan Ganda":"Esai dan Papan Tulis")+'"></div>' +
+      '<a href="'+location.search+'&show='+id+'"><p title="Pair">Pair</p></a></div><p>Dimiliki</p><p>15m</p></div>').join("")
+    for (const link of results.querySelectorAll("a")) link.onclick = event => {
+      event.preventDefault()
+      history.pushState({}, "", link.href)
+      const id = new URL(link.href).searchParams.get("show")
+      const target = sessionStorage.problem === "wrong detail" ? "other" : id
+      results.insertAdjacentHTML("afterend", '<div role="dialog"><h1>Pair</h1><a href="/modules/view/weighted?moduleId='+target+'">Pratinjau modul</a>' +
+        '<table><tr><td>DURASI</td><td>15m</td></tr><tr><td># SOAL</td><td id="count"></td></tr></table></div>')
+      setTimeout(()=>document.querySelector("#count").innerText = (id==="mc"?2:1)+" Soal",80)
+    }
+    return
+  }
   if (query === null || !'Untitled Module'.includes(query)) {
     results.innerHTML = '<p>Maaf, kami tidak dapat menemukan modul Anda!</p>'
     return
@@ -1086,7 +1193,7 @@ setTimeout(() => {
       }
       const target = sessionStorage.mode === "conflict" ? "other" : id
       return '<div><div><div title="SQL"></div><a href="'+location.search+'&show='+id+'"><p title="'+name+'">'+name+'</p></a></div>'+
-        '<p>3 questions · 20 min</p><button onclick="localStorage.write=1">Edit</button>'+
+        (sessionStorage.assembly && id === "m10" ? '<p>2 questions · 10 min</p>' : '<p>3 questions · 20 min</p>')+'<button onclick="localStorage.write=1">Edit</button>'+
         '<a href="'+route+target+'">Preview</a><a href="'+location.search+'&show='+id+'">Detail</a></div>'
     }).join('')
   if (sessionStorage.mode === "demo" || sessionStorage.mode === "menu" && n === 2) {
@@ -1520,6 +1627,71 @@ for (const [scenario, message] of [
 }
 
 const editorFixture = `<script>
+if (sessionStorage.assembly && location.pathname === "/") {
+  document.querySelector('[aria-label="Randomize Questions"]').outerHTML = '<input type=checkbox aria-label="Randomize Questions">'
+  Array.from(document.querySelectorAll("button")).find(b => b.innerText === "Asesmen Baru").onclick = () => {
+    sessionStorage.opened = Number(sessionStorage.opened || 0) + 1
+    const fault = sessionStorage.problem
+    if (fault === "interrupted") return
+    history.pushState({}, "", ["no identity", "tutorial"].includes(fault) ? "?ca=create" : "?ca=create&assessmentId=draft17")
+    document.querySelector("nav").insertAdjacentHTML("afterend",
+      '<form onsubmit="event.preventDefault(); sessionStorage.published=1; location.href=&quot;/invitations&quot;">' +
+      '<input aria-label="Assessment title" value="Untitled Test"><input type=checkbox aria-label=Webcam checked>' +
+      '<input type=checkbox aria-label=Layar><input type=checkbox aria-label="Sequential completion">' +
+      '<select aria-label=Start><option>Immediate</option></select><input type=date aria-label=Deadline value="2028-04-15">' +
+      '<input aria-label="Deadline timezone" value="Asia/Jakarta"><input aria-label="Deadline cutoff" value="17:30">' +
+      '<input placeholder=Cari><section aria-label="Module results"></section><ol aria-label="Selected modules">' +
+      '<li>Empty slot</li>'.repeat(fault === "slots" ? 1 : 15) + '</ol><button>Simpan</button></form>')
+    const form = document.querySelector("form")
+    const results = form.querySelector("section")
+    if (fault === "tutorial") {
+      form.setAttribute("data-tutorial", "")
+      history.replaceState({}, "", "?ca=create")
+      setTimeout(() => history.replaceState({}, "", "?ca=create&assessmentId=late17"), 100)
+    }
+    if (fault === "menu account") {
+      const header = document.querySelector("header")
+      header.setAttribute("role", "banner")
+      const email = header.querySelector("span")
+      email.hidden = true
+      header.insertAdjacentHTML("beforeend", '<button aria-label="Account menu" aria-expanded="false">Menu</button>')
+      const menu = header.querySelector("button")
+      menu.onclick = () => {
+        email.hidden = !email.hidden
+        menu.setAttribute("aria-expanded", String(!email.hidden))
+      }
+    }
+    const added = []
+    form.querySelector("[placeholder=Cari]").oninput = () => {
+      results.innerHTML = ""
+      for (const id of ["m10", "m1", "m11"]) {
+        const row = document.createElement("article")
+        const source = id === "m10" ? "algobash" : "company"
+        row.innerHTML = '<a href="/modules?group='+source+'&show='+id+'">Untitled Module</a><button type=button>Gunakan modul</button>'
+        results.append(row)
+        row.querySelector("button").onclick = () => {
+          const slot = form.querySelectorAll("li")[added.length]
+          added.push(id)
+          sessionStorage.added = added.join(",")
+          slot.innerHTML = row.querySelector("a").outerHTML + '<p>'+(id === "m1" ? "1 question · 20 min" : "2 questions · 10 min")+'</p>' +
+            (id === "m1" ? '<input type=checkbox aria-label="Randomize Questions"><input type=checkbox checked aria-label="Randomize Options">' : "")
+          if (fault === "organization") document.querySelector("[aria-label=Organization]").innerText = "Other"
+          if (added.length === 2) {
+            if (fault === "order") slot.parentElement.prepend(slot)
+            if (fault === "title") form.querySelector("input").value = "Other"
+            if (fault === "minutes") slot.querySelector("p").innerText = "2 questions · 11 min"
+            if (fault === "count") slot.querySelector("p").innerText = "3 questions · 10 min"
+            if (fault === "randomization") form.querySelector("li input").checked = false
+            if (fault === "proctoring") form.querySelector("[aria-label=Webcam]").checked = true
+            if (fault === "extra") form.querySelectorAll("li")[2].innerHTML = "<p>Unexpected Module</p>"
+          }
+          results.innerHTML = ""
+        }
+      }
+    }
+  }
+}
+
 if (sessionStorage.mode === "reference") {
   const scoringLabel = sessionStorage.mixed?.startsWith("confirms") ? "Penilaian Skor" : "Weighted"
   document.querySelector('[aria-label=Organization]').remove()
@@ -2322,3 +2494,194 @@ test("new selections distinguish retained defaults and explain unavailable contr
     await expect(page.getByText(/Fullscreen.*Unavailable.*Algobash/)).toBeVisible()
   })
 })
+
+async function prepareAssembly(page: Page, desktop: ElectronApplication, fault = "") {
+  await desktop.evaluate(() => { process.env.ALGOBATCH_OPERATOR = "ada@example.test" })
+  await connectPreview(page, desktop)
+  await changeDashboard(desktop, `sessionStorage.assembly = "pair"; sessionStorage.capacity = "15"; sessionStorage.problem = ${JSON.stringify(fault)}`)
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  await button("Module Library").click()
+  await page.getByLabel("Assessment title").fill("Hiring / April")
+  await button("Search modules").click()
+  for (const label of ["Company · m1", "Algobash · m10"]) {
+    const card = page.getByRole("article").filter({ hasText: label }).first()
+    await card.getByRole("checkbox").check()
+    await card.getByRole("button").click()
+    await expect(page.getByText("Selected · " + label, { exact: true })).toBeVisible()
+  }
+  await button("Check assessment").click()
+  await page.getByLabel("Webcam", { exact: true }).selectOption("No")
+  await page.getByLabel("Screen", { exact: true }).selectOption("No")
+  await page.getByLabel("Randomize Questions", { exact: true }).selectOption("Yes")
+  await page.getByLabel("Deadline", { exact: true }).fill("2028-02-29")
+  await button("Check assessment").click()
+  await expect(button("Check assessment")).toBeEnabled()
+  await expect(page.getByText("3 questions · 30 min", { exact: true })).toBeVisible()
+  await changeDashboard(desktop, 'if (sessionStorage.opened) throw Error("Early creation")')
+  return button("Approve and assemble")
+}
+
+test("assemble the approved library pair and leave the verified form unsaved", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    const approve = await prepareAssembly(page, desktop, "menu account")
+    await approve.click({ timeout: 3000 })
+    await expect(page.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 12000 })
+    await changeDashboard(desktop, `
+      if (sessionStorage.opened !== "1" || sessionStorage.published || sessionStorage.added !== "m1,m10" ||
+        document.querySelector('[aria-label="Assessment title"]').value !== "Hiring / April" ||
+        document.querySelector('form [aria-label=Deadline]').value !== "2028-02-29" ||
+        !document.querySelector('li input').checked || document.querySelector('form [aria-label=Webcam]').checked)
+        throw Error("Incorrect assembly")
+    `)
+    expect(await desktop.evaluate(() => (globalThis as typeof globalThis & { writes: string[] }).writes)).toEqual([])
+    const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"), { readOnly: true })
+    try {
+      expect(db.prepare("SELECT stage, remote_id FROM assessment_attempts").all()).toEqual([
+        { stage: "verified", remote_id: "draft17" },
+      ])
+    } finally { db.close() }
+  })
+})
+
+for (const fault of ["slots", "tutorial", "extra", "order", "title", "minutes", "count", "randomization", "proctoring"]) {
+  test("assembly blocks " + fault + " mismatch without publishing", async ({}, info) => {
+    await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+      const approve = await prepareAssembly(page, desktop, fault)
+      await approve.click()
+      await expect(page.getByText(/Assembly stopped/)).toBeVisible({ timeout: 12000 })
+      if (fault === "tutorial") {
+        const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"), { readOnly: true })
+        try {
+          expect(db.prepare("SELECT remote_id FROM assessment_attempts").get()?.remote_id).toBe("late17")
+        } finally { db.close() }
+      }
+      await changeDashboard(desktop, `
+        if (sessionStorage.published || sessionStorage.opened !== "1" ||
+          (sessionStorage.added || "") !== "${["slots", "tutorial"].includes(fault) ? "" : "m1,m10"}") throw Error("Unexpected action")
+      `)
+      expect(await desktop.evaluate(() => (globalThis as typeof globalThis & { writes: string[] }).writes)).toEqual([])
+    })
+  })
+}
+
+test("assembly rechecks capacity before opening creation controls", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    const approve = await prepareAssembly(page, desktop)
+    await changeDashboard(desktop, 'sessionStorage.capacity = "1"')
+    await approve.click()
+    await expect(page.getByText(/Assembly stopped/)).toBeVisible({ timeout: 12000 })
+    await changeDashboard(desktop, 'if (sessionStorage.opened) throw Error("Unexpected creation")')
+  })
+})
+
+test("assembly stops adding when the organization changes and retains the issued identity", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    const approve = await prepareAssembly(page, desktop, "organization")
+    await approve.click()
+    await expect(page.getByText(/Assembly stopped|Check the email and exact workspace/i).first()).toBeVisible({ timeout: 10000 })
+    await changeDashboard(desktop, 'if (sessionStorage.added !== "m1" || sessionStorage.published) throw Error("Unexpected action")')
+    const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"), { readOnly: true })
+    try {
+      expect(db.prepare("SELECT stage, remote_id FROM assessment_attempts").all()).toEqual([
+        { stage: "opened", remote_id: "draft17" },
+      ])
+    } finally { db.close() }
+  })
+})
+
+test("Bahasa Indonesia assembly keeps an unsaved form without a remote identity", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await prepareAssembly(page, desktop, "no identity")
+    await page.getByRole("button", { name: "Back" }).click()
+    await page.getByRole("button", { name: "Settings" }).click()
+    await page.getByLabel("Display language").selectOption("id")
+    await page.getByRole("button", { name: "Kembali" }).click()
+    await page.getByRole("button", { name: "Pustaka Modul" }).click()
+    await page.getByRole("button", { name: "Periksa asesmen" }).click()
+    await page.getByRole("button", { name: "Setujui dan susun" }).click()
+    await expect(page.getByText(/Siap ditinjau di Algobash/)).toBeVisible({ timeout: 10000 })
+    await changeDashboard(desktop, 'if (sessionStorage.published || location.search !== "?ca=create") throw Error("Unexpected submission")')
+  })
+})
+
+test("an interrupted assessment opening retains intent and blocks a second creation", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    const approve = await prepareAssembly(page, desktop, "interrupted")
+    await approve.click()
+    await expect(page.getByText(/Assembly stopped/)).toBeVisible({ timeout: 12000 })
+    const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"), { readOnly: true })
+    try {
+      expect(db.prepare("SELECT stage, remote_id FROM assessment_attempts").all()).toEqual([
+        { stage: "intent", remote_id: null },
+      ])
+    } finally { db.close() }
+    await page.getByRole("button", { name: "Check assessment" }).click()
+    await approve.click()
+    await expect(page.getByText(/Already attempted/)).toBeVisible({ timeout: 10000 })
+    await changeDashboard(desktop, 'if (sessionStorage.opened !== "1") throw Error("Repeated creation")')
+  })
+})
+
+async function checkPicker(page: Page, desktop: ElectronApplication, problem = "") {
+  await desktop.evaluate(() => { process.env.ALGOBATCH_OPERATOR = "ada@example.test" })
+  await connectPreview(page, desktop)
+  await changeDashboard(desktop, `sessionStorage.mode = "picker"; sessionStorage.problem = ${JSON.stringify(problem)}`)
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  await button("Module Library").click()
+  await page.getByLabel("Assessment title").fill("Synthetic pair")
+  await button("Search modules").click()
+  for (const id of ["mc", "essay"]) {
+    const card = page.getByRole("article").filter({ hasText: "Company · " + id })
+    await card.getByRole("checkbox").check()
+    await card.getByRole("button").click()
+    await expect(page.getByText("Selected · Company · " + id, { exact: true })).toBeVisible()
+  }
+  await expect(page.getByText("0 questions (partial) · 30 min", { exact: true })).toBeVisible()
+  await button("Check assessment").click()
+  await expect(button("Check assessment")).toBeEnabled({ timeout: 10000 })
+  await changeDashboard(desktop, 'if (location.search.includes("ca=create") || sessionStorage.opened) throw Error("Early opening")')
+  return button
+}
+
+test("compact picker reads delayed counts by detail identity before approval", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await checkPicker(page, desktop)
+    await expect(page.getByText("3 questions · 30 min", { exact: true })).toBeVisible()
+  })
+})
+
+test("compact picker rejects a different identity in a same-name detail dialog", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    const button = await checkPicker(page, desktop, "wrong detail")
+    await expect(page.getByText(/Could not check the workspace/)).toBeVisible()
+    await expect(button("Approve and assemble")).toHaveCount(0)
+  })
+})
+
+for (const problem of ["", "filter refresh", "small", "empty", "identity", "wrong order", "proctoring"]) {
+  test("compact picker checks numbered slots and ordered identities · " + (problem || "success"), async ({}, info) => {
+    await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+      const button = await checkPicker(page, desktop, problem)
+      await expect(page.getByText(/Count available slots/)).toBeVisible()
+      await page.getByLabel("Webcam", { exact: true }).selectOption("No")
+      await page.getByLabel("Screen", { exact: true }).selectOption("No")
+      await button("Check assessment").click()
+      await button("Approve and assemble").click({ timeout: 8000 })
+      await expect(page.getByText(problem && problem !== "filter refresh" ? /Assembly stopped/ : /Ready for review/)).toBeVisible({ timeout: 12000 })
+      if (problem === "filter refresh") {
+        // Background checks must leave the account menu closed during manual review.
+        await expect.poll(() => page.evaluate(async () => (await window.recruiter.check()).state)).toBe("review")
+        await changeDashboard(desktop, 'if (!document.querySelector("[aria-label=Account]").hidden) throw Error("Covered review")')
+        await expect(button("Search modules")).toBeHidden()
+        await expect(page.getByText(/Ready for review/)).toBeVisible()
+        await changeDashboard(desktop, 'document.querySelector("[aria-label=Account]").textContent="other@example.test"; document.querySelector("header button").click()')
+        await expect(page.getByText(/Stopped/)).toBeVisible()
+      }
+      const added = ["small", "empty"].includes(problem) ? "" : problem === "identity" ? "mc" : "mc,essay"
+      await changeDashboard(desktop, `
+        if (sessionStorage.opened !== "1" || sessionStorage.published || sessionStorage.stale || (sessionStorage.added || "") !== "${added}") throw Error("Unexpected action")
+        if (!sessionStorage.added && document.querySelector('[aria-label="Judul Ujian"]').value !== "Untitled Test") throw Error("Premature title")
+      `)
+    })
+  })
+}

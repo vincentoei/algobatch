@@ -1,13 +1,24 @@
 import { AssessmentSettingsForm, SelectionReview } from "./assessment-settings-form"
-import { assessmentReport, assessmentSettings, selectionSettings, type Fields, type Review } from "./assessment-settings"
+import { assessmentReport, type Fields, type Review } from "./assessment-settings"
 import { useEffect, useState } from "react"
-import { assessmentPlan, type AssessmentEvidence } from "./assessment"
+import { planFingerprint } from "./preview"
+import { pickerReview, assemblyPlan, assessmentPlan, type AssessmentEvidence } from "./assessment"
 import { moduleKey } from "./module-key"
 import { Button } from "./components/ui/button"
 import type { Language, Selection } from "./preload.cjs"
 
 const copy = {
   en: {
+    picker: "Count available slots after approval, before editing. These are requested settings. Assembly stops if the form differs or has a scheduled start or deadline.",
+    approve: "Approve and assemble", ready: "Ready for review in Algobash. Only you can save the assessment.",
+    blocked: "Assembly stopped. Recheck the workspace, permissions and selection.",
+    form: "Assembly stopped. Could not verify the form or capacity.",
+    wrongTitle: "Assembly stopped. The assessment title differs.",
+    selection: "Assembly stopped. Check the selected modules, order, question counts and minutes.",
+    settings: "Assembly stopped. The settings differ from your approval.",
+    recorded: "This attempt was recorded. Inspect Algobash and leave any inconsistent form unsaved. Automatic retry is blocked.",
+    operator: "Only the designated operator can assemble assessments.", previous: "Already attempted. Check Algobash for the existing assessment before continuing.",
+    incomplete: "Confirm question counts and minutes for every module before assembly.",
     title: "Assessment title", threshold: "Warn above (minutes)", check: "Check assessment",
     preview: "Assessment preview", checking: "Checking…", selected: "Selected", company: "Company", algobash: "Algobash",
     up: "Move up", down: "Move down", remove: "Remove", partial: "partial", questions: "questions", min: "min",
@@ -18,6 +29,16 @@ const copy = {
     drag: "Drag to reorder", local: "Local preview only. No changes made in Algobash.",
   },
   id: {
+    picker: "Hitung slot yang tersedia setelah persetujuan, sebelum mengisi formulir. Penyusunan berhenti jika pengaturan berbeda, waktu mulai dijadwalkan, atau ada tenggat.",
+    approve: "Setujui dan susun", ready: "Siap ditinjau di Algobash. Hanya Anda yang dapat menyimpan asesmen.",
+    blocked: "Penyusunan dihentikan. Periksa kembali ruang kerja, izin, dan pilihan modul.",
+    form: "Penyusunan dihentikan. Formulir atau kapasitas tidak dapat diverifikasi.",
+    wrongTitle: "Penyusunan dihentikan. Judul asesmen berbeda.",
+    selection: "Penyusunan dihentikan. Periksa pilihan modul, urutan, jumlah soal, dan durasi.",
+    settings: "Penyusunan dihentikan. Pengaturan berbeda dari yang Anda setujui.",
+    recorded: "Percobaan tercatat. Periksa Algobash dan jangan simpan formulir yang tidak sesuai. Percobaan ulang otomatis diblokir.",
+    operator: "Hanya operator yang ditunjuk dapat menyusun asesmen.", previous: "Sudah pernah dicoba. Periksa asesmen di Algobash sebelum melanjutkan.",
+    incomplete: "Pastikan jumlah soal dan durasi setiap modul sebelum penyusunan.",
     title: "Judul asesmen", threshold: "Peringatkan jika melebihi (menit)", check: "Periksa asesmen",
     preview: "Pratinjau asesmen", checking: "Memeriksa…", selected: "Dipilih", company: "Perusahaan", algobash: "Algobash",
     up: "Naikkan", down: "Turunkan", remove: "Hapus", partial: "sebagian", questions: "soal", min: "menit",
@@ -59,7 +80,7 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
   language: Language, selected: Selection[], busy: boolean, arrange: (keys: string[]) => void
 }) {
   const t = copy[language]
-  const [review, setReview] = useState<Review>({})
+  const [requested, setReview] = useState<Review>({})
   const [fields, setFields] = useState<Fields>({})
   const [title, setTitle] = useState("")
   const [threshold, setThreshold] = useState<number>()
@@ -72,10 +93,24 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
   const current = check?.selection === selected
   const keys = selected.map(moduleKey)
   const plan = assessmentPlan(title, selected, live, threshold)
+  const review = live?.picker ? pickerReview(live, requested) : requested
   const { selections, ...toggles } = review
   const input = { ...fields, Title: title, ...toggles }
-  const ready = live && !assessmentSettings(input, live).issues.length &&
-    plan.modules.every((item, i) => !selectionSettings(item?.type, {}, live, selections?.[keys[i]]).issues.length)
+  const request = { fields: input, selections }
+  const ready = live && assemblyPlan(request, selected, live)
+  const [outcome, setOutcome] = useState<Awaited<ReturnType<typeof window.recruiter.assemble>>>()
+  async function assemble() {
+    if (!current || !ready) return
+    setChecking(true)
+    try {
+      const fingerprint = await planFingerprint(JSON.stringify(ready))
+      setOutcome(await window.recruiter.assemble(request, fingerprint))
+    } catch {
+      setOutcome("blocked")
+    } finally {
+      setChecking(false)
+    }
+  }
   function change(value: Review) {
     invalidate()
     setReview(value)
@@ -83,6 +118,7 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
   const partial = (value: boolean) => value ? ' (' + t.partial + ')' : ''
   const company = selected.filter(item => item.source === "company").length
   function invalidate() {
+    setOutcome(undefined)
     // Keep refreshed metadata and missing identities when edits invalidate a preview.
     setCheck(previous => previous && { evidence: previous.evidence })
   }
@@ -122,6 +158,7 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
         </div>
       </li>)}
     </ol>
+    {live?.picker && <p className="font-medium">{t.picker}</p>}
     {live && <AssessmentSettingsForm {...{ language, live, review, change, input }}
       edit={(key, value) => { setFields({ ...fields, [key]: value }); invalidate() }}
       report={assessmentReport(input, plan.minutes, plan.partialMinutes)} />}
@@ -130,11 +167,14 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
       <strong>{plan.questions} {t.questions}{partial(plan.partialQuestions)} · {plan.minutes} {t.min}{partial(plan.partialMinutes)}</strong>
       {plan.warning && <p className="text-amber-900">{t.warning} {threshold} {t.min}</p>}
       {failed && <p role="alert">{t.error}</p>}
-      {live && plan.capacity === undefined && <p role="alert">{t.unknown}</p>}
+      {live && !live.picker && plan.capacity === undefined && <p role="alert">{t.unknown}</p>}
       {plan.capacity !== undefined && keys.length > plan.capacity && <p role="alert">{t.exceeded} ({plan.capacity})</p>}
       {live && !plan.ready && keys.length > 0 && (plan.modules.includes(undefined) || !plan.capacity || keys.length > plan.capacity) &&
         <p>{t.retry}</p>}
-      {current && plan.ready && ready && <p>{t.local}</p>}
+      {current && plan.ready && (plan.partialMinutes || plan.partialQuestions) && <p>{t.incomplete}</p>}
+      {current && ready && !checking && !outcome && <p>{t.local}</p>}
+      {current && outcome && <p role={outcome === "ready" ? "status" : "alert"}>{t[outcome]}
+        {["form", "wrongTitle", "selection", "settings"].includes(outcome) && " " + t.recorded}</p>}
     </div>
     <Button className="mt-3" disabled={!plan.title || !keys.length} onClick={async () => {
       setChecking(true)
@@ -149,5 +189,6 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
       else setFailed(true)
       setChecking(false)
     }}>{checking ? t.checking : t.check}</Button>
+    {current && ready && !outcome && <Button className="mt-3 ml-2" onClick={assemble}>{t.approve}</Button>}
   </fieldset>
 }

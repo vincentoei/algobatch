@@ -1,4 +1,4 @@
-import type { AssessmentEvidence } from "./assessment.js"
+import type { AssemblyInput, AssessmentEvidence } from "./assessment.js"
 import type { Sheet } from "./workbook.js"
 import type { Decisions } from "./preview.js"
 import type { Workspace } from "./workspace.cjs"
@@ -79,6 +79,8 @@ const recruiter = {
     }
   },
   workspace: (): Promise<Workspace | null> => ipcRenderer.invoke("recruiter", "workspace"),
+  assemble: (input: AssemblyInput, fingerprint: string): Promise<import("./assembly.cjs").AssemblyResult | "blocked" | "operator"> =>
+    ipcRenderer.invoke("recruiter", "assemble", { ...input, fingerprint }),
   assessment: (): Promise<AssessmentEvidence | null> => ipcRenderer.invoke("recruiter", "assessment"),
   arrange: (keys: string[]): Promise<Selection[] | null> => ipcRenderer.invoke("recruiter", "arrange", keys),
   selection: (): Promise<Selection[] | undefined | null> => ipcRenderer.invoke("recruiter", "selection"),

@@ -6,6 +6,7 @@ import { Button } from "./components/ui/button"
 
 const copy = {
   en: {
+    review: "Ready for review in Algobash. Only you can save the assessment.",
     email: "Recruiter email", organization: "Organization", connect: "Connect to Algobash",
     signOut: "Sign out", verified: "Verified", waiting: "Opening Chromium…",
     login: "Sign in directly in the Algobash window.",
@@ -16,6 +17,7 @@ const copy = {
     failed: "Could not check Algobash. Sign out and reconnect.",
   },
   id: {
+    review: "Siap ditinjau di Algobash. Hanya Anda yang dapat menyimpan asesmen.",
     email: "Email perekrut", organization: "Organisasi", connect: "Hubungkan ke Algobash",
     signOut: "Keluar", verified: "Terverifikasi", waiting: "Membuka Chromium…",
     login: "Masuk langsung di jendela Algobash.",
@@ -76,7 +78,7 @@ export function Connection({ language, library, onVerified }: { onVerified: (ver
         : t[status.state]}</p>
       <Button disabled={busy} className="shrink-0" onClick={() => update(window.recruiter.signOut())}>{t.signOut}</Button>
     </div>}
-    <Activity mode={library ? "visible" : "hidden"}>
+    <Activity mode={library && status.state !== "review" ? "visible" : "hidden"}>
       <ModuleLibrary key={status.state} language={language} verified={status.state === "verified"} />
     </Activity>
   </section>
