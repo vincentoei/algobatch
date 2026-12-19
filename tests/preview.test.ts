@@ -416,7 +416,15 @@ test("library-only assembly requires both creation and reuse permission", () => 
 test("compact Company card minutes are known even when questions are missing", () => {
   const card = { ...first, metadata: "Pilihan Ganda · Dimiliki · 15m · Business Analyst" }
   expect(assessmentPlan("Hiring", [card])).toMatchObject({ minutes: 15, partialMinutes: false, partialQuestions: true })
-  for (const metadata of ["1h 15m", "1h15m", "1.5m", "15ms", "15m · 20m"]) {
+  for (const metadata of ["1h15m", "1.5m", "15ms", "15m · 20m"]) {
     expect(assessmentPlan("Hiring", [{ ...card, metadata }]).partialMinutes).toBe(true)
+  }
+})
+
+test("Indonesian card hours contribute to the whole duration, including a trailing minute component", () => {
+  const items = ["1j 15m", "2j", "1h 5m"].map(metadata => ({ ...first, metadata }))
+  expect(assessmentPlan("Hiring", items)).toMatchObject({ minutes: 260, partialMinutes: false })
+  for (const metadata of ["1j 90m", "-1j 20m", "1j 15m · 20m", "1.5j 15m"]) {
+    expect(assessmentPlan("Hiring", [{ ...first, metadata }]).partialMinutes).toBe(true)
   }
 })

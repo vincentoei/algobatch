@@ -6,19 +6,33 @@ import type { Workspace } from "./workspace.cjs"
 
 export type AssessmentEvidence = Pick<Workspace, "library" | "limits" | "choices" | "defaults" | "identity" | "operations"> & { picker?: boolean }
 
-function total(modules: (ExistingModule | undefined)[], pattern: RegExp) {
+function total(modules: (ExistingModule | undefined)[], pattern: RegExp, parse = (match: RegExpMatchArray) => Number(match[1])) {
   let value = 0
   let partial = false
   for (const item of modules) {
     const matches = [...(item?.metadata ?? "").matchAll(pattern)]
-    if (matches.length === 1 && Number.isSafeInteger(Number(matches[0][1]))) value += Number(matches[0][1])
+    const amount = matches.length === 1 ? parse(matches[0]) : NaN
+    if (Number.isSafeInteger(amount)) value += amount
     else partial = true
   }
   return { value, partial }
 }
 
+// Indonesian cards use j (jam) for hours. Never read just the minute
+// suffix from a malformed compound duration.
+const hourUnit = /(?:[jh]|hours?|jam)/i.source
+const minuteUnit = /(?:min(?:ute)?s?|menit|m)/i.source
+const hoursPattern = String.raw`(\d+)\s*${hourUnit}\b`
+const minutesPattern = String.raw`(\d+)\s*${minuteUnit}\b`
+const durationStart = String.raw`(?<![\w.,-])(?<!\d\s*${hourUnit}\s*)`
+const duration = new RegExp(String.raw`${durationStart}(?:${hoursPattern}(?:\s+${minutesPattern})?|${minutesPattern})`, "gi")
+
 export function moduleMinutes(modules: (ExistingModule | undefined)[]) {
-  return total(modules, /(?<![\w.,-])(?<!\d\s*(?:h|hours?|jam)\s*)(\d+)\s*(?:min(?:ute)?s?|menit|m)\b/gi)
+  return total(modules, duration, ([, hours, remainder, minutes]) => {
+    if (minutes !== undefined) return Number(minutes)
+    const extra = Number(remainder ?? 0)
+    return extra < 60 ? Number(hours) * 60 + extra : NaN
+  })
 }
 
 export function assessmentPlan(title: string, selected: ExistingModule[], live?: Pick<AssessmentEvidence, "library" | "limits" | "picker">, threshold?: number) {
