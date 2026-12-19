@@ -1,0 +1,94 @@
+import { useState } from "react"
+import { assessmentPlan } from "./assessment"
+import { moduleKey } from "./module-key"
+import { Button } from "./components/ui/button"
+import type { Language, Selection } from "./preload.cjs"
+
+const copy = {
+  en: {
+    title: "Assessment title", threshold: "Warn above (minutes)", check: "Check assessment",
+    preview: "Assessment preview", checking: "Checking…", selected: "Selected", company: "Company", algobash: "Algobash",
+    up: "Move up", down: "Move down", remove: "Remove", partial: "partial", questions: "questions", min: "min",
+    reused: "reused", fresh: "new", warning: "Duration exceeds", missing: "Missing from library",
+    unknown: "Workspace capacity unknown", exceeded: "Workspace limit exceeded", error: "Could not check the workspace. Try again.",
+    drag: "Drag to reorder", local: "Local preview only. No changes made in Algobash.",
+  },
+  id: {
+    title: "Judul asesmen", threshold: "Peringatkan jika melebihi (menit)", check: "Periksa asesmen",
+    preview: "Pratinjau asesmen", checking: "Memeriksa…", selected: "Dipilih", company: "Perusahaan", algobash: "Algobash",
+    up: "Naikkan", down: "Turunkan", remove: "Hapus", partial: "sebagian", questions: "soal", min: "menit",
+    reused: "digunakan kembali", fresh: "baru", warning: "Durasi melebihi", missing: "Tidak ditemukan di pustaka",
+    unknown: "Kapasitas ruang kerja tidak diketahui", exceeded: "Melebihi batas ruang kerja", error: "Ruang kerja tidak dapat diperiksa. Coba lagi.",
+    drag: "Seret untuk mengurutkan", local: "Hanya pratinjau lokal. Tidak ada perubahan di Algobash.",
+  },
+}
+
+export function AssessmentBuilder({ language, selected, busy, arrange }: {
+  language: Language, selected: Selection[], busy: boolean, arrange: (keys: string[]) => void
+}) {
+  const t = copy[language]
+  const [title, setTitle] = useState("")
+  const [threshold, setThreshold] = useState("")
+  const [checking, setChecking] = useState(false)
+  const [check, setCheck] = useState<{
+    selection: Selection[], evidence: Awaited<ReturnType<typeof window.recruiter.assessment>>
+  }>()
+  const live = check?.selection === selected ? check.evidence : undefined
+  const keys = selected.map(moduleKey)
+  const plan = assessmentPlan(title, selected, live ?? undefined, threshold ? Number(threshold) : undefined)
+  const partial = (value: boolean) => value ? ' (' + t.partial + ')' : ''
+  const company = selected.filter(item => item.source === "company").length
+  function move(from: number, to: number) {
+    if (busy || checking || from < 0 || from === to) return
+    const order = [...keys]
+    order.splice(to, 0, ...order.splice(from, 1))
+    arrange(order)
+  }
+  return <fieldset disabled={busy || checking} className="mb-5 min-w-0 rounded-xl bg-teal-50 p-4 text-sm text-teal-950">
+    <div className="flex flex-wrap gap-3 font-medium">
+      <label className="grid flex-1 gap-1">{t.title}
+        <input className="rounded-lg border border-slate-400 bg-white p-2" value={title}
+          onChange={event => { setTitle(event.target.value); setCheck(undefined) }} />
+      </label>
+      <label className="grid gap-1">{t.threshold}
+        <input className="rounded-lg border border-slate-400 bg-white p-2" type="number" min="1" value={threshold}
+          onChange={event => setThreshold(event.target.value)} />
+      </label>
+    </div>
+    {plan.ready && <h2 className="mt-4 text-base font-semibold break-words">{t.preview} · {plan.title}</h2>}
+    <ol className="my-3 divide-y divide-teal-200">
+      {selected.map((item, i) => <li key={keys[i]} draggable={!busy && !checking} title={t.drag}
+        onDragStart={event => event.dataTransfer.setData("application/x-module", keys[i])}
+        onDragOver={event => event.preventDefault()}
+        onDrop={event => { event.preventDefault(); move(keys.indexOf(event.dataTransfer.getData("application/x-module")), i) }}
+        className="flex cursor-grab flex-wrap items-center justify-between gap-2 py-2">
+        <div className="min-w-0 break-words">
+          <p>{t.selected} · {t[item.source]} · {item.id}</p>
+          <strong>{i + 1}. {plan.modules[i]?.name ?? item.name}</strong>
+          <p>{plan.details[i].questions ?? "?"} {t.questions} · {plan.details[i].minutes ?? "?"} {t.min}</p>
+          {!plan.modules[i] && <p role="alert">{t.missing}</p>}
+        </div>
+        <div>
+          <Button variant="ghost" disabled={!i} onClick={() => move(i, i - 1)}>{t.up}</Button>
+          <Button variant="ghost" disabled={i === keys.length - 1} onClick={() => move(i, i + 1)}>{t.down}</Button>
+          <Button variant="ghost" onClick={() => arrange(keys.toSpliced(i, 1))}>{t.remove}</Button>
+        </div>
+      </li>)}
+    </ol>
+    <div aria-live="polite">
+      <p>0 {t.fresh} · {keys.length} {t.reused} ({company} {t.company}, {keys.length - company} {t.algobash})</p>
+      <strong>{plan.questions} {t.questions}{partial(plan.partialQuestions)} · {plan.minutes} {t.min}{partial(plan.partialMinutes)}</strong>
+      {plan.warning && <p className="text-amber-900">{t.warning} {threshold} {t.min}</p>}
+      {live === null && <p role="alert">{t.error}</p>}
+      {live && plan.capacity === undefined && <p role="alert">{t.unknown}</p>}
+      {plan.capacity !== undefined && keys.length > plan.capacity && <p role="alert">{t.exceeded} ({plan.capacity})</p>}
+      {plan.ready && <p>{t.local}</p>}
+    </div>
+    <Button className="mt-3" disabled={!plan.title || !keys.length} onClick={async () => {
+      setChecking(true)
+      setCheck(undefined)
+      setCheck({ selection: selected, evidence: await window.recruiter.assessment().catch(() => null) })
+      setChecking(false)
+    }}>{checking ? t.checking : t.check}</Button>
+  </fieldset>
+}

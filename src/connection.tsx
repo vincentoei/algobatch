@@ -1,5 +1,5 @@
 import { ModuleLibrary } from "./module-library"
-import { useEffect, useState } from "react"
+import { Activity, useEffect, useState } from "react"
 import type { Language } from "./preload.cjs"
 import type { Status } from "./recruiter.cjs"
 import { Button } from "./components/ui/button"
@@ -76,6 +76,8 @@ export function Connection({ language, library, onVerified }: { onVerified: (ver
         : t[status.state]}</p>
       <Button disabled={busy} className="shrink-0" onClick={() => update(window.recruiter.signOut())}>{t.signOut}</Button>
     </div>}
-    {library && <ModuleLibrary key={status.state} language={language} verified={status.state === "verified"} />}
+    <Activity mode={library ? "visible" : "hidden"}>
+      <ModuleLibrary key={status.state} language={language} verified={status.state === "verified"} />
+    </Activity>
   </section>
 }

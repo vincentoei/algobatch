@@ -40,7 +40,7 @@ const workbook = {
 
 contextBridge.exposeInMainWorld("workbook", workbook)
 
-export type Selection = Pick<ExistingModule, "source" | "id" | "name">
+export type Selection = Pick<ExistingModule, "source" | "id" | "name" | "metadata">
 
 export type Difference = {
   state: "difference", question?: number, field: string, url?: string, expected: string, observed: string
@@ -77,8 +77,10 @@ const recruiter = {
     }
   },
   workspace: (): Promise<Workspace | null> => ipcRenderer.invoke("recruiter", "workspace"),
-  selection: (): Promise<Selection | undefined | null> => ipcRenderer.invoke("recruiter", "selection"),
-  select: (source: ExistingModule["source"], id: string, acknowledged: boolean): Promise<Selection | null> =>
+  assessment: (): Promise<Pick<Workspace, "library" | "limits"> | null> => ipcRenderer.invoke("recruiter", "assessment"),
+  arrange: (keys: string[]): Promise<Selection[] | null> => ipcRenderer.invoke("recruiter", "arrange", keys),
+  selection: (): Promise<Selection[] | undefined | null> => ipcRenderer.invoke("recruiter", "selection"),
+  select: (source: ExistingModule["source"], id: string, acknowledged: boolean): Promise<Selection[] | null> =>
     ipcRenderer.invoke("recruiter", "select", { source, id, acknowledged }),
   search: (query: string): Promise<ExistingModule[] | null> => ipcRenderer.invoke("recruiter", "search", query),
   connect: (identity: Identity): Promise<Status> => ipcRenderer.invoke("recruiter", "connect", identity),

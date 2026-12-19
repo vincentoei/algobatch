@@ -13,7 +13,7 @@ import { chmodSync, readFileSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import type { BatchProgress, CreationResult, Language } from "./preload.cjs"
+import type { BatchProgress, CreationResult, Language, Selection } from "./preload.cjs"
 
 function withDatabase<T>(operation: (db: DatabaseSync) => T) {
   const path = join(app.getPath("userData"), "algobatch.sqlite")
@@ -326,6 +326,7 @@ function registerRecruiter() {
         progress.current = undefined
         return plan.modules.length === 1 ? progress.modules[0].outcome : { state: "batch", progress }
       }
+      if (command === "assessment") return recruiter.assessment()
       if (command === "workspace") return recruiter.workspace()
       if (command === "search") {
         results = []
@@ -334,10 +335,10 @@ function registerRecruiter() {
       }
       if (command === "connect") await recruiter.connect(input)
       else if (command === "signOut") await recruiter.signOut()
-      else if (!["check", "selection", "select"].includes(command)) throw Error()
+      else if (!["check", "selection", "select", "arrange"].includes(command)) throw Error()
       const status = await recruiter.check()
       if (status.state !== "verified") results = []
-      if (command !== "selection" && command !== "select") return status
+      if (!["selection", "select", "arrange"].includes(command)) return status
       if (status.state !== "verified") throw Error()
       const { account, organization } = status.identity
       return withDatabase(db => {
@@ -345,21 +346,36 @@ function registerRecruiter() {
           account TEXT, organization TEXT, source TEXT, id TEXT, name TEXT,
           PRIMARY KEY (account, organization)
         )`)
+        const key = JSON.stringify(["assessment", account, organization])
+        const saved = db.prepare("SELECT value FROM preferences WHERE key = ?").get(key)
+        // Profiles from before ordered selection may have one acknowledged Module.
+        const legacy = !saved && db.prepare("SELECT source, id, name FROM module_selection WHERE account = ? AND organization = ?")
+          .get(account, organization)
+        let selected: Selection[] = saved ? JSON.parse(String(saved.value)) : legacy ? [{ ...legacy, metadata: "" }] : []
+        if (command === "selection") return selected.length ? selected : undefined
+        const byKey = new Map(selected.map(item => [moduleKey(item), item]))
         if (command === "select") {
           const match = results.find(item => moduleKey(item) === moduleKey(input))
-          if (!match || input.acknowledged !== true) throw Error()
-          db.prepare("INSERT OR REPLACE INTO module_selection VALUES (?, ?, ?, ?, ?)")
-            .run(account, organization, match.source, match.id, match.name)
+          if (!match || input.acknowledged !== true || byKey.has(moduleKey(match))) throw Error()
+          const { source, id, name, metadata } = match
+          selected.push({ source, id, name, metadata })
+        } else {
+          if (!Array.isArray(input) || new Set(input).size !== input.length) throw Error()
+          selected = input.map(key => {
+            const item = byKey.get(key)
+            if (!item) throw Error()
+            return item
+          })
         }
-        return db.prepare("SELECT source, id, name FROM module_selection WHERE account = ? AND organization = ?")
-          .get(account, organization)
+        db.prepare("INSERT OR REPLACE INTO preferences VALUES (?, ?)").run(key, JSON.stringify(selected))
+        return selected
       })
     }).catch(error => {
       results = []
       if (command === "openModule") return false
       if (command === "attempt" || command === "reconcile") return null
       if (command === "createModule") return { state: error instanceof WorkspaceBlock ? error.state : "error" }
-      return ["workspace", "search", "selection", "select"].includes(command) ? null : { state: "failed" }
+      return ["workspace", "assessment", "search", "selection", "select", "arrange"].includes(command) ? null : { state: "failed" }
     })
     return pending
   })

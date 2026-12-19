@@ -1,3 +1,4 @@
+import { assessmentPlan } from "../src/assessment"
 import { expect, test } from "vitest"
 import ExcelJS from "exceljs"
 import { WorkbookDraft } from "../src/workbook"
@@ -248,4 +249,40 @@ test("Modules-only execution preserves workbook order and excludes assessment pl
   const plan = previewPlan(new WorkbookDraft(book), workspace())
   expect(moduleCreations(plan)?.map(item => item.settings.Name)).toEqual(["Logic Z", "Logic A"])
   expect(moduleCreations({ ...plan, assessment: { Title: "Campaign" } })).toBeUndefined()
+})
+
+
+const first = { source: "company", id: "1", name: "SQL", metadata: "3 questions · 20 min" } as const
+const second = { ...first, source: "algobash", metadata: "5 soal · 15 menit" } as const
+
+test("assembly needs a title and resolves every selected identity in recruiter order", () => {
+  const live = { library: [first, second], limits: { Modules: 2 } }
+  expect(assessmentPlan("   ", [first], live).ready).toBe(false)
+  expect(assessmentPlan("Hiring", [], live).ready).toBe(false)
+  const plan = assessmentPlan("  Hiring / April  ", [second, first], live)
+  expect(plan).toMatchObject({ title: "Hiring / April", ready: true, modules: [second, first] })
+  expect(assessmentPlan("Hiring", [second, first], { ...live, library: [first] }))
+    .toMatchObject({ ready: false, modules: [undefined, first] })
+})
+
+test("workspace capacity can be smaller than six or larger than fifteen and can be unknown", () => {
+  const library = Array.from({ length: 16 }, (_, i) => ({ ...first, id: String(i) }))
+  const plan = (Modules?: number) => assessmentPlan("Hiring", library, { library, limits: { Modules } })
+  expect(plan(4).ready).toBe(false)
+  expect(plan(16).ready).toBe(true)
+  expect(plan()).toMatchObject({ ready: false, capacity: undefined })
+})
+
+test("warn only above the configured duration and mark each incomplete total separately", () => {
+  const plan = (library: Workspace["library"], threshold: number) =>
+    assessmentPlan("Hiring", library, { library, limits: { Modules: 4 } }, threshold)
+  expect(plan([first, second], 35)).toMatchObject({
+    minutes: 35, questions: 8, partialMinutes: false, partialQuestions: false, warning: false,
+  })
+  expect(plan([first, { ...second, metadata: "5 soal" }], 19)).toMatchObject({
+    minutes: 20, questions: 8, partialMinutes: true, partialQuestions: false, warning: true,
+  })
+  expect(plan([{ ...first, metadata: "10 minutes" }], 19)).toMatchObject({
+    minutes: 10, questions: 0, partialMinutes: false, partialQuestions: true, warning: false,
+  })
 })
