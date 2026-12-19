@@ -18,6 +18,7 @@ function workspace(): Workspace {
     identity: { account: "ada@example.test", organization: "Example" }, library: [],
     minimum: {}, step: {}, multiplePositions: true,
     limits: { Minutes: 30, Questions: 5, Options: 4, Modules: 2 },
+    moduleRandomization: { "Randomize Questions": ["Yes", "No"], "Randomize Options": ["Yes", "No"] },
     choices: { Category: ["Logic"], Positions: ["BA", "QA"], Difficulty: ["Easy"], Language: ["English"],
       "Randomize Questions": ["Yes", "No"], "Randomize Options": ["Yes", "No"], Scoring: ["Single"] },
     operations: ["Multiple Choice", "Reuse", "Assessment"],
@@ -285,4 +286,118 @@ test("warn only above the configured duration and mark each incomplete total sep
   expect(plan([{ ...first, metadata: "10 minutes" }], 19)).toMatchObject({
     minutes: 10, questions: 0, partialMinutes: false, partialQuestions: true, warning: false,
   })
+})
+
+test("deadline approval needs an unambiguous workspace cutoff and explicit proctoring", async () => {
+  const draft = await workbook()
+  draft.edit("Assessment", "A4", "Exam")
+  draft.edit("Assessment", "B4", "2028-02-29")
+  const live = workspace()
+  live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
+  live.defaults = { Webcam: "Yes", Screen: "No", "Sequential completion": "No",
+    "Deadline timezone": "Asia/Jakarta", "Deadline cutoff": "17:30" }
+  live.choices["Sequential completion"] = ["Yes", "No"]
+  expect(previewPlan(draft, live).issues).toEqual(["Webcam", "Screen"])
+  const review = { Webcam: "No", Screen: "No" }
+  const check = () => previewPlan(draft, live, {}, review)
+  const plan = check()
+  expect(plan.ready).toBe(true)
+  expect(plan.assessment).toMatchObject({ Deadline: "2028-02-29T10:30:00Z", "Sequential completion": "No" })
+  live.defaults["Sequential completion"] = "Yes"
+  expect(await approvePlan(plan, check())).toBeUndefined()
+  live.defaults["Deadline timezone"] = "America/New_York"
+  live.defaults["Deadline cutoff"] = "01:30"
+  draft.edit("Assessment", "B4", "2028-11-05")
+  expect(check().issues).toContain("Deadline")
+  draft.edit("Assessment", "B4", "2027-02-29")
+  expect(draft.preview.ok).toBe(false)
+})
+
+test("reused duration comes from the selected card and score stays in the local report", async () => {
+  const draft = await workbook()
+  for (const [cell, value] of Object.entries({ A4: "Exam", C4: "Yes", D4: "No", E4: "20", F4: "0" })) {
+    draft.edit("Assessment", cell, value)
+  }
+  const live = workspace()
+  live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
+  expect(previewPlan(draft, live).report).toEqual({ minutes: 20, comparison: "match", score: "0" })
+  live.library.push({ ...first, name: "Logic", type: "Multiple Choice", metadata: "15 menit" })
+  const check = () => previewPlan(draft, live, {
+    4: { action: "reuse", key: "company:1", acknowledged: true, exclude: true },
+  })
+  expect(check().assessment).toEqual({ Title: "Exam", Webcam: "Yes", Screen: "No" })
+  expect(check().report).toEqual({ minutes: 15, comparison: "different", score: "0" })
+  live.library[0].metadata = "3 questions"
+  draft.edit("Assessment", "F4", "100")
+  expect(check().report).toMatchObject({ comparison: "unknown", score: "100" })
+  draft.edit("Assessment", "F4", "101")
+  expect(draft.preview.ok).toBe(false)
+})
+
+test("selection overrides use observed defaults and cannot change existing content", async () => {
+  const draft = await workbook()
+  draft.edit("Assessment", "A4", "Exam")
+  draft.edit("Modules", "M4", "")
+  const live = workspace()
+  live.library.push({ ...first, name: "Logic", type: "Multiple Choice" })
+  live.defaults = { "Randomize Questions": "Yes" }
+  live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
+  const choice = { 4: { action: "reuse", key: "company:1", acknowledged: true, exclude: true } } as const
+  const check = (settings = {}) => previewPlan(draft, live, choice, {
+    Webcam: "Yes", Screen: "No", selections: { "4:company:1": settings },
+  })
+  expect(check().modules[0].settings).toEqual({ "Randomize Questions": "Yes", "Randomize Options": "Yes" })
+  expect(check({ "Randomize Questions": "No", Minutes: "90" }).modules[0].settings)
+    .toEqual({ "Randomize Questions": "No", "Randomize Options": "Yes" })
+  delete live.choices["Randomize Questions"]
+  expect(check().ready).toBe(false)
+})
+
+test("workspace controls retain only verified values and unavailable overrides block approval", async () => {
+  const draft = await workbook()
+  draft.edit("Assessment", "A4", "Exam")
+  const live = workspace()
+  live.defaults = { Fullscreen: "Yes", "Allow blank answers": "No" }
+  live.choices.Webcam = live.choices.Screen = live.choices.Fullscreen = live.choices["Allow blank answers"] = ["Yes", "No"]
+  const review = { Webcam: "Yes", Screen: "No" }
+  const plan = previewPlan(draft, live, {}, review)
+  expect(plan.assessment?.Fullscreen).toBe("Yes")
+  expect(plan.modules[0].settings?.["Allow blank answers"]).toBe("No")
+  delete live.choices.Fullscreen
+  expect(previewPlan(draft, live, {}, { ...review, Fullscreen: "No" }).issues).toContain("Fullscreen")
+})
+
+test("two selections of the same Existing Module keep separate assessment settings", async () => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Assessment")!.getRow(4).values = ["Exam", "", "Yes", "No"]
+  for (const row of [4, 5]) book.getWorksheet("Modules")!.getRow(row).values = ["M" + row, "SQL", "Company"]
+  const live = workspace()
+  live.library.push({ ...first, type: "Multiple Choice" })
+  live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
+  live.defaults = { "Randomize Questions": "No", "Randomize Options": "No" }
+  const reuse = { action: "reuse", key: "company:1", acknowledged: true } as const
+  const plan = previewPlan(new WorkbookDraft(book), live, { 4: reuse, 5: reuse }, {
+    selections: { "4:company:1": { "Randomize Questions": "Yes" } },
+  })
+  expect(plan.ready).toBe(true)
+  expect(plan.modules.map(item => item.settings?.["Randomize Questions"])).toEqual(["Yes", "No"])
+})
+
+test("ambiguous timezone abbreviations, missing cutoffs and conflicting clock times stay unresolved", async () => {
+  const draft = await workbook()
+  draft.edit("Assessment", "A4", "Exam")
+  draft.edit("Assessment", "B4", "2028-02-29T12:30:00.000")
+  const live = workspace()
+  live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
+  const check = (zone: string, cutoff: string) => {
+    live.defaults = { "Deadline timezone": zone, "Deadline cutoff": cutoff }
+    return previewPlan(draft, live, {}, { Webcam: "No", Screen: "Yes" })
+  }
+  expect(check("EST", "12:30").issues).toContain("Deadline")
+  expect(check("Asia/Jakarta", "").issues).toContain("Deadline")
+  expect(check("Asia/Jakarta", "12:31").issues).toContain("Deadline")
+  expect(check("Asia/Jakarta", "12:30").assessment?.Deadline).toBe("2028-02-29T05:30:00Z")
+  draft.edit("Assessment", "B4", "2028-03-12")
+  expect(check("America/New_York", "02:30").issues).toContain("Deadline")
 })

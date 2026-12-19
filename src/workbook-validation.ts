@@ -118,16 +118,24 @@ function groupModules<T>(modules: T[], keyFor: (module: T) => string) {
 
 const deadline = z.union([z.iso.date(), z.iso.datetime({ local: true }).refine(value => !value.endsWith("Z"))])
 
+export function validDeadline(value: string) {
+  return deadline.safeParse(value).success
+}
+
+export function validScore(value: Value) {
+  const score = numeric(value)
+  return score >= 0 && score <= 100
+}
+
 export function validateWorkbook(sheets: Sheet[]) {
   const errors: Finding[] = []
   for (const { fields, report } of entries(sheets, "Assessment", errors)) {
     if (!text(fields.Title)) report("Title", "required")
     const date = text(fields.Deadline)
-    if (date && !deadline.safeParse(date).success) report("Deadline", "date")
+    if (date && !validDeadline(date)) report("Deadline", "date")
     checkToggles(fields, ["Webcam", "Screen"], report)
     if (text(fields["Expected Minutes"])) checkMinutes(fields["Expected Minutes"], "Expected Minutes", report)
-    const score = numeric(fields["Passing Score"])
-    if (text(fields["Passing Score"]) && !(score >= 0 && score <= 100)) report("Passing Score", "range")
+    if (text(fields["Passing Score"]) && !validScore(fields["Passing Score"])) report("Passing Score", "range")
   }
 
   const modules = entries(sheets, "Modules", errors)

@@ -264,9 +264,9 @@ export class Recruiter {
     if (!page) throw Error("Offline")
     const library = await this.search("")
     await this.requireAvailability(page)
-    const { limits } = await readControls(page)
+    const { limits, choices, defaults } = await readControls(page)
     if ((await this.check()).state !== "verified") throw Error("Unverified workspace")
-    return { library, limits }
+    return { library, limits, choices, defaults }
   }
 
   async workspace() {

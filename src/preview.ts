@@ -1,3 +1,6 @@
+import { randomization, selectionControls } from "./assessment-controls.js"
+import { moduleMinutes } from "./assessment.js"
+import { assessmentSettings, assessmentReport, selectionSettings, type Review, uniqueChoice } from "./assessment-settings.js"
 import { moduleKey } from "./module-key.js"
 import type { Workspace } from "./workspace.cjs"
 import type { ExistingModule } from "./library.cjs"
@@ -26,12 +29,6 @@ function withinLimits(live: Workspace, field: keyof Workspace["limits"], value: 
   return value >= min && value <= (live.limits[field] ?? 0) && (value - min) % (live.step[field] ?? 1) === 0
 }
 
-function uniqueChoice(live: Workspace, key: string, value: string) {
-  return !!value.trim() && live.choices[key]?.filter(label => label === value.trim()).length === 1
-}
-
-const randomization = ["Randomize Questions", "Randomize Options"]
-
 function creationIssues(live: Workspace, settings: Fields, questions: Fields[]) {
   const issues = new Set<string>()
   function check(field: string, value: string) {
@@ -50,7 +47,10 @@ function creationIssues(live: Workspace, settings: Fields, questions: Fields[]) 
       for (const key of [...randomization, "Description", "Instructions"]) {
         if (settings[key].trim()) issues.add(key)
       }
-    } else for (const key of randomization) check(key, settings[key])
+    } else for (const key of randomization) {
+      check(key, settings[key])
+      if (live.moduleRandomization?.[key]?.filter(label => label === settings[key].trim()).length !== 1) issues.add(key)
+    }
     for (const question of questions) {
       check("Scoring", question.Scoring)
       const count = [..."ABCDEFGH"].filter(letter => question[letter].trim()).length
@@ -91,9 +91,13 @@ function identical(item: ExistingModule, type: string, questions: Fields[]) {
     })
 }
 
-export function previewPlan(draft: Draft, live: Workspace, decisions: Decisions = {}) {
+export function previewPlan(draft: Draft, live: Workspace, decisions: Decisions = {}, review: Review = {}) {
   if (!draft.preview.ok) throw Error("Invalid workbook")
-  const assessment = rows(draft, "Assessment")[0]?.fields
+  const row = rows(draft, "Assessment")[0]?.fields
+  const { selections, ...toggles } = review
+  const input: Fields | undefined = row && { ...row, ...toggles }
+  const checked = input && assessmentSettings(input, live)
+  const assessment = checked?.settings
   const entries = rows(draft, "Modules")
   const imported = [...rows(draft, "Multiple Choice"), ...rows(draft, "Essay")]
   const taken = new Set([...live.library.map(item => item.name), ...entries.map(row => draft.moduleNaming(row.number)!.name)]
@@ -117,29 +121,33 @@ export function previewPlan(draft: Draft, live: Workspace, decisions: Decisions 
     const issues: string[] = []
     const selected = action === "reuse" ? matches.find(item => moduleKey(item) === decision?.key) : undefined
     const exclude = action === "reuse" || action === "remove"
+    // A repeated library identity can have different settings in each workbook row.
+    const selection = assessment && (selected || !exclude) ? {
+      id: number + ":" + (selected ? moduleKey(selected) : "new"),
+      type: selected ? selected.type : fields.Type.trim(),
+      fields: Object.fromEntries(selectionControls.map(key => [key, fields[key] ?? ""])),
+    } : undefined
     if (revision && !exclude) taken.add(moduleNameKey(revision))
     if (exclude && questions.length && !decision?.exclude) issues.push("exclude")
     if (action === "reuse") {
       if (!live.operations.includes("Reuse")) issues.push("reuse")
       if (!selected) issues.push("identity")
       else if (!selected.recommended && !decision?.acknowledged) issues.push("acknowledge")
-      // Reuse can change Assessment settings only. Verify the selected card's
-      // type independently of the workbook, including after a name collision.
-      const compatible = selected?.type === "Multiple Choice" || selected?.type === "Pilihan Ganda"
-      if (assessment && selected) {
-        for (const key of randomization) {
-          const value = fields[key].trim()
-          if (!compatible && !value) continue
-          if (!compatible || !uniqueChoice(live, key, value)) issues.push(key)
-          else settings[key] = value
-        }
-      }
     } else if (action !== "remove") {
       if (action === "revision" && revision && revision === decision?.name) settings.Name = revision
       else if (collision || action === "revision") issues.push("collision")
-      issues.push(...creationIssues(live, settings, questions))
     }
-    return { number, name, ref, action, matches, revision, selected, issues,
+    if (selection) {
+      const result = selectionSettings(selection.type, selection.fields, live, selections?.[selection.id])
+      issues.push(...result.issues)
+      Object.assign(settings, result.settings)
+    }
+    if (!exclude) {
+      for (const issue of creationIssues(live, settings, questions)) {
+        if (!issues.includes(issue)) issues.push(issue)
+      }
+    }
+    return { number, name, ref, action, selection, matches, revision, selected, issues,
       exclusion: exclude ? { fields, questions } : undefined,
       settings: action === "remove" ? undefined : settings, questions: exclude ? [] : questions,
       excluded: exclude && decision?.exclude ? questions.length : 0, imported: questions.length }
@@ -149,15 +157,15 @@ export function previewPlan(draft: Draft, live: Workspace, decisions: Decisions 
   if (!active.length || (assessment && !withinLimits(live, "Modules", active.length))) issues.push("Modules")
   if (assessment) {
     if (!live.operations.includes("Assessment")) issues.push("Assessment")
-    for (const key of ["Webcam", "Screen"]) {
-      if (!uniqueChoice(live, key, assessment[key])) issues.push(key)
-    }
-    if (assessment.Deadline.trim()) issues.push("Deadline")
+    issues.push(...checked!.issues)
   } else if (!active.some(module => module.action !== "reuse")) issues.push("empty")
+  const reused = moduleMinutes(active.filter(item => item.action === "reuse").map(item => item.selected))
+  const minutes = active.reduce((sum, item) => sum + Number(item.settings?.Minutes ?? 0), reused.value)
+  const report = input && assessmentReport(input, minutes, reused.partial)
   const { library, ...workspace } = live
   return structuredClone({
     workspace, manual: assessment ? ["review"] : [], decisions, warnings: draft.preview.warnings,
-    modules, assessment, issues, ready: !issues.length && modules.every(module => !module.issues.length),
+    modules, input, assessment, report, issues, ready: !issues.length && modules.every(module => !module.issues.length),
   })
 }
 
