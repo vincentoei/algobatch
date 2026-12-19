@@ -364,11 +364,25 @@ function registerRecruiter() {
         )`)
         const key = JSON.stringify(["assessment", account, organization])
         const saved = db.prepare("SELECT value FROM preferences WHERE key = ?").get(key)
-        // Profiles from before ordered selection may have one acknowledged Module.
-        const legacy = !saved && db.prepare("SELECT source, id, name FROM module_selection WHERE account = ? AND organization = ?")
-          .get(account, organization)
-        let selected: Selection[] = saved ? JSON.parse(String(saved.value)) : legacy ? [{ ...legacy, metadata: "" }] : []
-        if (command === "selection") return selected.length ? selected : undefined
+        const legacy = db.prepare("SELECT source, id, name FROM module_selection WHERE account = ? AND organization = ?")
+          .get(account, organization) as Omit<Selection, "metadata"> | undefined
+        let selected: Selection[] = saved ? JSON.parse(String(saved.value)) : []
+        // An older desktop can change its single selection between upgrades.
+        // Promote that identity without losing metadata or duplicating an existing entry.
+        if (legacy) {
+          const index = selected.findIndex(item => moduleKey(item) === moduleKey(legacy))
+          const metadata = index < 0 ? "" : selected.splice(index, 1)[0].metadata
+          selected.unshift({ ...legacy, metadata })
+        }
+        const saveFirst = (first: Selection) => {
+          db.prepare("INSERT OR REPLACE INTO module_selection (account, organization, source, id, name) VALUES (?, ?, ?, ?, ?)")
+            .run(account, organization, first.source, first.id, first.name)
+        }
+        if (command === "selection") {
+          // Repair profiles saved by the first ordered-selection build.
+          if (!legacy && selected.length) saveFirst(selected[0])
+          return selected.length ? selected : undefined
+        }
         const byKey = new Map(selected.map(item => [moduleKey(item), item]))
         if (command === "select") {
           const match = results.find(item => moduleKey(item) === moduleKey(input))
@@ -385,7 +399,9 @@ function registerRecruiter() {
         }
         db.exec("BEGIN")
         db.prepare("INSERT OR REPLACE INTO preferences VALUES (?, ?)").run(key, JSON.stringify(selected))
-        if (legacy) db.prepare("DELETE FROM module_selection WHERE account = ? AND organization = ?").run(account, organization)
+        // Older desktops read only the first Module. Commit both representations together.
+        if (selected.length) saveFirst(selected[0])
+        else db.prepare("DELETE FROM module_selection WHERE account = ? AND organization = ?").run(account, organization)
         db.exec("COMMIT")
         return selected
       })

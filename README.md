@@ -41,6 +41,9 @@ Acknowledge this on the intended result, then choose **Select**.
 Add each Module with **Select**. Algobatch saves the ordered selection locally
 for this recruiter and organization. Drag a row onto another row or use
 **Move up** and **Move down**. **Remove** only changes the local selection.
+Older versions show only the first Module. A selection made in an older
+version moves to the front on upgrade, preserving the remaining order.
+
 Enter an Assessment title and optionally set **Warn above (minutes)**.
 The warning threshold is saved locally and can also be changed in Settings.
 Partial totals include only the known values. The warning uses known minutes.
