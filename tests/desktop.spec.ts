@@ -813,6 +813,24 @@ async function dashboardFixture(desktop: ElectronApplication) {
                 }
                 if (sessionStorage.mode === "switch") document.querySelector("[aria-label=Organization]").textContent = "Other"
               }
+              if (sessionStorage.mode === "picker" && sessionStorage.librarySession && location.pathname === "/") {
+                const header = document.querySelector("header")
+                header.setAttribute("role","banner")
+                const email = header.querySelector("span")
+                email.hidden = true
+                header.insertAdjacentHTML("beforeend", '<button aria-label="Menu akun" aria-expanded="false">Menu</button>')
+                const menu = header.querySelector("button")
+                const open = document.querySelector('a[href="/modules?ca=create"]')
+                const overlay = document.createElement("div")
+                open.insertAdjacentElement("afterend",overlay)
+                overlay.style.cssText="position:fixed;inset:0;z-index:2"
+                menu.style.cssText="position:relative;z-index:3"
+                overlay.hidden=true
+                menu.onclick = () => {
+                  email.hidden = overlay.hidden = !email.hidden
+                  menu.setAttribute("aria-expanded",String(!email.hidden))
+                }
+              }
               </script>${url.pathname === "/modules" ? (url.searchParams.has("ca") ? picker : library) : editor}</body></html>`,
           })
         })

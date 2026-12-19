@@ -67,6 +67,8 @@ export async function assembleAssessment(page: Page, plan: Assembly, verify: () 
   intent: () => number | bigint, checkpoint: (id?: string) => void): Promise<AssemblyResult> {
   const open = plan.workspace.picker ? pickerLink(page) : page.getByRole("button", { name: new RegExp("^(" + assemblyButtons.Assessment.join("|") + ")$", "i") })
     .and(page.locator(usable))
+  // The account menu used for preflight can cover the picker link.
+  if (plan.workspace.picker) await verify()
   await open.click({ trial: true, timeout })
   await verify()
   if (!intent()) return "previous"
