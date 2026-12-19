@@ -876,7 +876,7 @@ async function connectFixture(page: Page, desktop: ElectronApplication, restored
   await page.getByRole("button", { name: "Connect to Algobash" }).click()
   // The first connection also launches bundled Chromium from the installed app.
   if (!restored) await expect(page.getByText(/Sign in directly/)).toBeVisible({
-    timeout: process.platform === "darwin" ? 15000 : 5000,
+    timeout: process.platform === "linux" ? 5000 : 15000,
   })
 }
 
