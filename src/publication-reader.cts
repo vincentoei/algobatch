@@ -1,0 +1,68 @@
+import type { Locator, Page } from "playwright-core"
+import { reconcilePublication, type PublicationTarget } from "./publication.js"
+
+const listUrl = "https://team2.algobash.com/assessments"
+const timeout = 4000
+
+export function detailId(url: string) {
+  return /^https:\/\/team2\.algobash\.com\/assessments\?assessmentId=([\w-]+)$/.exec(url)?.[1]
+}
+
+async function summary(scope: Locator) {
+  const status = await scope.locator('[aria-label="Status"]:visible').innerText({ timeout })
+  const duration = await scope.locator(':is([aria-label="Duration"],[aria-label="Durasi"]):visible').innerText({ timeout })
+  const minutes = /^(\d+)\s*(?:min|minutes?|menit)$/i.exec(duration.trim())
+  return { status: status.trim(), minutes: minutes ? Number(minutes[1]) : NaN }
+}
+
+async function moduleOrder(main: Locator) {
+  const list = main.getByRole("list", { name: /^(Modules|Modul)$/ })
+  const rows = list.locator(":scope > li:visible")
+  await rows.first().waitFor({ timeout })
+  const keys = []
+  for (const row of await rows.all()) {
+    const link = row.getByRole("link")
+    const url = new URL(await link.evaluate(node => (node as HTMLAnchorElement).href, undefined, { timeout }))
+    const source = url.searchParams.getAll("group").join()
+    const id = url.searchParams.getAll("show").join()
+    if (url.origin !== new URL(listUrl).origin || url.pathname !== "/modules" ||
+      !["algobash", "company"].includes(source) || !/^[\w-]+$/.test(id)) throw Error("Unknown module")
+    keys.push(source + ":" + id)
+  }
+  return keys
+}
+
+export async function readPublication(page: Page, target: PublicationTarget, verify: () => Promise<void>) {
+  // Only issue fresh GETs to known read routes. Reloading a submitted form could repeat a POST.
+  const detailUrl = listUrl + "?assessmentId=" + target.id
+  if (detailId(detailUrl) !== target.id) return "unconfirmed"
+  async function guard(url: string) {
+    await verify()
+    if (page.url() !== url || await page.locator("[data-tutorial]:visible,[data-demo]:visible,[data-onboarding]:visible,[aria-busy=true]:visible").count())
+      throw Error("Unverified assessment page")
+  }
+  async function visit(url: string) {
+    const response = await page.goto(url, { timeout, waitUntil: "domcontentloaded" })
+    if (!response?.ok()) throw Error("Assessment unavailable")
+    await guard(url)
+  }
+
+  await visit(listUrl)
+  const main = page.getByRole("main")
+  const rows = main.getByRole("article")
+  await rows.first().waitFor({ timeout })
+  const list = []
+  for (const row of await rows.all()) {
+    const link = row.locator('a[href*="assessmentId="]:visible')
+    const id = detailId(await link.evaluate(node => (node as HTMLAnchorElement).href, undefined, { timeout }))
+    if (!id) throw Error("Unknown assessment")
+    const title = (await link.innerText({ timeout })).trim()
+    if (id === target.id || title === target.title) list.push({ id, title, ...await summary(row) })
+  }
+  await guard(listUrl)
+  await visit(detailUrl)
+  const title = await main.getByRole("heading", { level: 1 }).innerText({ timeout })
+  const detail = { id: detailId(page.url())!, title: title.trim(), ...await summary(main), modules: await moduleOrder(main) }
+  await guard(detailUrl)
+  return reconcilePublication(target, list, detail)
+}

@@ -91,6 +91,7 @@ const recruiter = {
     ipcRenderer.invoke("recruiter", "select", { source, id, acknowledged }),
   search: (query: string): Promise<ExistingModule[] | null> => ipcRenderer.invoke("recruiter", "search", query),
   connect: (identity: Identity): Promise<Status> => ipcRenderer.invoke("recruiter", "connect", identity),
+  recheckPublication: (): Promise<Status> => ipcRenderer.invoke("recruiter", "recheckPublication"),
   check: (): Promise<Status> => ipcRenderer.invoke("recruiter", "check"),
   signOut: (): Promise<Status> => ipcRenderer.invoke("recruiter", "signOut"),
 }

@@ -1,3 +1,5 @@
+import type { Comparison } from "./publication.js"
+import { moduleKey } from "./module-key.js"
 import type { Locator, Page } from "playwright-core"
 import { moduleAnchor } from "./library.cjs"
 import { moduleTotals, type Assembly } from "./assessment.js"
@@ -17,7 +19,7 @@ export class Mismatch extends Error {
   constructor(readonly field: "selection" | "settings" | "wrongTitle") { super(field) }
 }
 
-async function checkFlags(scope: Locator, keys: readonly string[], settings: Fields) {
+async function checkFlags(scope: Locator, keys: readonly string[], settings: Fields, comparisons?: Comparison[], position?: number) {
   const actual = await scope.locator('input[type="checkbox"]:visible').evaluateAll(nodes =>
     (nodes as HTMLInputElement[]).map(input => ({
       label: input.labels?.[0]?.textContent?.replace(/\s*NEW$/i, "").trim().toLowerCase(),
@@ -26,13 +28,22 @@ async function checkFlags(scope: Locator, keys: readonly string[], settings: Fie
   if (actual.length !== keys.length) throw new Mismatch("settings")
   for (const key of keys) {
     const matches = actual.filter(flag => flag.label === key.toLowerCase() || flag.label === labels[key].toLowerCase())
-    if (matches.length !== 1 || matches[0].value !== settings[key]) throw new Mismatch("settings")
+    if (matches.length !== 1) throw new Mismatch("settings")
+    comparisons?.push({ field: key, expected: settings[key], actual: matches[0].value, position })
+    if (matches[0].value !== settings[key]) throw new Mismatch("settings")
   }
 }
 
 type Selection = Assembly["modules"][number]
 
-export function assessmentPicker(page: Page, plan: Assembly, verify: () => Promise<void>) {
+// Both forms have already matched the name and stable identity at this position.
+export function moduleComparison(selection: Selection, index: number, actual: { minutes: number, questions: number }) {
+  const describe = ({ minutes, questions }: typeof actual) =>
+    `${selection.item.name} · ${moduleKey(selection.item)} · ${minutes} min · ${questions} Q`
+  return { field: "Module", position: index + 1, expected: describe(selection), actual: describe(actual) }
+}
+
+export function assessmentPicker(page: Page, plan: Assembly, verify: () => Promise<void>, comparisons: Comparison[]) {
   const title = page.locator('input:is([aria-label="Judul Ujian"],[aria-label="Assessment title"]):visible')
   const panel = title.locator("../../..")
   const modules = panel.getByRole("button", { name: /^1\s*Modul(?:es)?\b/i })
@@ -48,20 +59,22 @@ export function assessmentPicker(page: Page, plan: Assembly, verify: () => Promi
     }
   }
 
-  async function configuration() {
+  async function configuration(report?: Comparison[]) {
     await guard()
     if (!await panel.getByRole("button", { name: /^(Sekarang|Immediate|Now)$/i }).isVisible() ||
       !await panel.getByRole("button", { name: /^(Tdk\. ada deadline|No deadline)$/i }).isVisible()) throw new Mismatch("settings")
+    report?.push({ field: "Start", expected: "Immediate", actual: "Immediate" },
+      { field: "Deadline", expected: "No deadline", actual: "No deadline" })
     await config.click({ timeout })
     await options.locator('input[type=checkbox]:visible').first().waitFor({ timeout })
-    await checkFlags(options, assessmentControls, plan.settings)
+    await checkFlags(options, assessmentControls, plan.settings, report)
     await modules.click({ timeout })
     await slots.first().waitFor({ timeout })
   }
 
   // Selected rows replace numbered placeholders. Hidden placeholders remain
   // in the DOM. The ordered mod parameters identify same-name selections.
-  async function checkSlots(used: number, capacity: number) {
+  async function checkSlots(used: number, capacity: number, report?: Comparison[]) {
     await guard()
     const ids = new URL(page.url()).searchParams.getAll("mod")
     const rows = await slots.allInnerTexts()
@@ -75,28 +88,31 @@ export function assessmentPicker(page: Page, plan: Assembly, verify: () => Promi
       const { item, minutes, questions } = plan.modules[index]
       const name = slots.nth(index).getByRole("button", { name: item.name, exact: true })
       const actual = moduleTotals([{ ...item, metadata: row.replace(item.name, "") }])
+      report?.push(moduleComparison(plan.modules[index], index, actual))
       if (!await name.isVisible() || actual.partialMinutes || actual.partialQuestions ||
         actual.minutes !== minutes || actual.questions !== questions) throw new Mismatch("selection")
     }
   }
 
-  async function checkSelection(index: number) {
+  async function checkSelection(index: number, report?: Comparison[]) {
     const settings = plan.modules[index].settings
     if (!Object.keys(settings).length) return
     const slot = slots.nth(index)
     const gear = slot.getByRole("button", { name: /^(Pengaturan|Settings)$/i })
     await gear.click({ timeout })
     await slot.locator("input[type=checkbox]:visible").first().waitFor({ timeout })
-    await checkFlags(slot, selectionControls, settings)
+    await checkFlags(slot, selectionControls, settings, report, index + 1)
     await gear.click({ timeout })
   }
 
   async function review(capacity: number) {
-    await configuration()
+    await configuration(comparisons)
     await checkSlots(plan.modules.length, capacity)
-    for (const index of plan.modules.keys()) await checkSelection(index)
-    await checkSlots(plan.modules.length, capacity)
-    if (await title.inputValue() !== plan.settings.Title) throw new Mismatch("wrongTitle")
+    for (const index of plan.modules.keys()) await checkSelection(index, comparisons)
+    await checkSlots(plan.modules.length, capacity, comparisons)
+    const actual = await title.inputValue()
+    comparisons.unshift({ field: "Title", expected: plan.settings.Title, actual })
+    if (actual !== plan.settings.Title) throw new Mismatch("wrongTitle")
   }
 
   async function fill() {

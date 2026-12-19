@@ -1658,6 +1658,20 @@ for (const [scenario, message] of [
 }
 
 const editorFixture = `<script>
+if (location.pathname === "/assessments") {
+  const detail = new URLSearchParams(location.search).get("assessmentId")
+  const status = sessionStorage.cancelled ? "Draf" : "Aktif"
+  const summary = '<span aria-label="Status">'+status+'</span><span aria-label="Durasi">30 menit</span>'
+  if (detail) {
+    sessionStorage.views = Number(sessionStorage.views || 0) + 1
+    document.body.insertAdjacentHTML("beforeend", '<main><h1>Hiring / April</h1>'+summary+
+      '<ol aria-label="Modul"><li><a href="/modules?group=company&show=m1">Untitled Module</a></li>'+
+      '<li><a href="/modules?group=algobash&show=m10">Untitled Module</a></li></ol></main>')
+  } else {
+    const id = sessionStorage.wrong ? "draft170" : "draft17"
+    document.body.insertAdjacentHTML("beforeend", '<main><article><a href="/assessments?assessmentId='+id+'">Hiring / April</a>'+summary+'</article></main>')
+  }
+}
 if (sessionStorage.assembly && location.pathname === "/") {
   if (sessionStorage.assembly === "pair") document.querySelector('[aria-label="Randomize Questions"]').outerHTML = '<input type=checkbox aria-label="Randomize Questions">'
   Array.from(document.querySelectorAll("button")).find(b => b.innerText === "Asesmen Baru").onclick = () => {
@@ -1674,6 +1688,18 @@ if (sessionStorage.assembly && location.pathname === "/") {
       '<input placeholder=Cari><section aria-label="Module results"></section><ol aria-label="Selected modules">' +
       '<li>Empty slot</li>'.repeat(fault === "slots" ? 1 : 15) + '</ol><button>Simpan</button></form>')
     const form = document.querySelector("form")
+    form.insertAdjacentHTML("beforeend", '<button type="button">Cancel assessment</button>')
+    form.lastChild.onclick = () => {
+      sessionStorage.cancelled = "1"
+      location.href = "/assessments?assessmentId=draft17"
+    }
+    if (fault === "publication") {
+      form.onsubmit = event => {
+        event.preventDefault()
+        sessionStorage.saves = Number(sessionStorage.saves || 0) + 1
+        setTimeout(() => location.href = "/assessments?assessmentId=draft17", 1200)
+      }
+    }
     const results = form.querySelector("section")
     if (fault === "tutorial") {
       form.setAttribute("data-tutorial", "")
@@ -2566,6 +2592,9 @@ test("assemble the approved library pair and leave the verified form unsaved", a
     const approve = await prepareAssembly(page, desktop, "menu account")
     await approve.click({ timeout: 3000 })
     await expect(page.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 12000 })
+    await page.getByText("Compare verified form").click({ timeout: 2000 })
+    await expect(page.getByRole("row").filter({ hasText: "Webcam" })).toHaveText("WebcamNoNo")
+    await expect(page.getByRole("row").filter({ hasText: "company:m1" })).toContainText("20 min")
     await changeDashboard(desktop, `
       if (sessionStorage.opened !== "1" || sessionStorage.published || sessionStorage.added !== "m1,m10" ||
         document.querySelector('[aria-label="Assessment title"]').value !== "Hiring / April" ||
@@ -2641,6 +2670,11 @@ test("Bahasa Indonesia assembly keeps an unsaved form without a remote identity"
     await page.getByRole("button", { name: "Setujui dan susun" }).click()
     await expect(page.getByText(/Siap ditinjau di Algobash/)).toBeVisible({ timeout: 10000 })
     await changeDashboard(desktop, 'if (sessionStorage.published || location.search !== "?ca=create") throw Error("Unexpected submission")')
+    await page.getByText("Bandingkan formulir terverifikasi").click()
+    await expect(page.getByRole("row").filter({ hasText: "Kamera" })).toHaveText("KameraTidakTidak")
+    await recruiterClick(desktop, "Cancel assessment")
+    await expect(page.getByText("Dikonfirmasi belum diterbitkan")).toBeVisible()
+    await changeDashboard(desktop, 'if (sessionStorage.published) throw Error("Unexpected Save")')
   })
 })
 
@@ -2776,6 +2810,15 @@ test("mixed workbook hands off the approved interleaved identities once", async 
         sessionStorage.added !== "m1,new-1,m10,new-2" || document.querySelector('form [aria-label=Webcam]').checked)
         throw Error("Wrong mixed assessment")
     `)
+    await desktop.evaluate(async () => {
+      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+      await recruiterPage.context().browser()!.close()
+    })
+    await expect(page.getByText(/Publication unconfirmed/)).toBeVisible()
+    await expect(page.getByRole("link", { name: "Verified module" })).toHaveCount(2)
+    await page.getByRole("button", { name: "Recheck publication" }).click()
+    await expect(page.getByText(/Sign in directly/)).toBeVisible()
+    await expect(page.getByText(/Publication unconfirmed/)).toBeVisible()
   })
 })
 
@@ -2872,8 +2915,7 @@ test("mixed workbook verifies a reference-based creation before compact picker h
     await page.getByLabel(/content could not be verified/).check()
     await click("Approve automation plan")
     await click("Create modules and assemble assessment")
-    const progress = page.getByRole("region", { name: "Module progress" })
-    await expect(progress.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 30000 })
+    await expect(page.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 30000 })
     await changeDashboard(desktop, `
       if (sessionStorage.creates !== "1" || sessionStorage.opened !== "1" || sessionStorage.published ||
         sessionStorage.added !== "essay,fresh" || sessionStorage.touched) throw Error("Wrong picker handoff")
@@ -2923,5 +2965,25 @@ test("mixed workbook withdraws verification when an Answer Key changes before as
     const first = page.getByRole("article").filter({ hasText: "First" })
     await first.getByLabel("Existing module").selectOption("company:new-1")
     await expect(first).toContainText("Create a revision with the corrected values")
+  })
+})
+
+test("human Save redirects late, wrong list identity requires read-only recheck", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await (await prepareAssembly(page, desktop, "publication")).click()
+    await expect(page.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 12000 })
+    await changeDashboard(desktop, 'if (sessionStorage.saves) throw Error("Automated Save"); sessionStorage.wrong = "1"')
+    await recruiterClick(desktop, "Simpan")
+    await page.getByRole("button", { name: "Check publication", exact: true }).click({ timeout: 1000 })
+    await expect(page.getByText(/Assessment published/)).toHaveCount(0)
+    await expect(page.getByText(/Publication unconfirmed/)).toBeVisible({ timeout: 6000 })
+    await expect.poll(() => desktop.evaluate(async () => {
+      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+      return recruiterPage.evaluate(() => sessionStorage.views).catch(() => undefined)
+    })).toBe("2")
+    await changeDashboard(desktop, 'delete sessionStorage.wrong')
+    await page.getByRole("button", { name: "Recheck publication" }).click()
+    await expect(page.getByText(/Assessment published/)).toBeVisible()
+    await changeDashboard(desktop, 'if (sessionStorage.saves !== "1" || Number(sessionStorage.views) < 2) throw Error("Expected one Save and fresh detail")')
   })
 })

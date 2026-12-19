@@ -452,6 +452,7 @@ function registerRecruiter() {
         results = await recruiter.search(input)
         return results
       }
+      if (command === "recheckPublication") return recruiter.recheck()
       if (command === "connect") await recruiter.connect(input)
       else if (command === "signOut") await recruiter.signOut()
       else if (command !== "check" && !selectionCommands.includes(command)) throw Error()

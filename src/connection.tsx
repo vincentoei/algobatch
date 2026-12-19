@@ -1,3 +1,4 @@
+import { label } from "./assessment-settings-form"
 import { ModuleLibrary } from "./module-library"
 import { Activity, useEffect, useState } from "react"
 import type { Language } from "./preload.cjs"
@@ -7,6 +8,10 @@ import { Button } from "./components/ui/button"
 const copy = {
   en: {
     review: "Ready for review in Algobash. Only you can save the assessment.",
+    published: "Assessment published", unpublished: "Confirmed unpublished",
+    unconfirmed: "Publication unconfirmed. Check Algobash before taking any further action. Do not save again.",
+    check: "Check publication", recheck: "Recheck publication",
+    compare: "Compare verified form", expected: "Expected", actual: "Actual", field: "Field",
     email: "Recruiter email", organization: "Organization", connect: "Connect to Algobash",
     signOut: "Sign out", verified: "Verified", waiting: "Opening Chromium…",
     login: "Sign in directly in the Algobash window.",
@@ -18,6 +23,10 @@ const copy = {
   },
   id: {
     review: "Siap ditinjau di Algobash. Hanya Anda yang dapat menyimpan asesmen.",
+    published: "Asesmen diterbitkan", unpublished: "Dikonfirmasi belum diterbitkan",
+    unconfirmed: "Publikasi belum terkonfirmasi. Periksa Algobash sebelum melanjutkan. Jangan simpan lagi.",
+    check: "Periksa publikasi", recheck: "Periksa ulang publikasi",
+    compare: "Bandingkan formulir terverifikasi", expected: "Diharapkan", actual: "Aktual", field: "Kolom",
     email: "Email perekrut", organization: "Organisasi", connect: "Hubungkan ke Algobash",
     signOut: "Keluar", verified: "Terverifikasi", waiting: "Membuka Chromium…",
     login: "Masuk langsung di jendela Algobash.",
@@ -29,7 +38,7 @@ const copy = {
   },
 }
 
-export function Connection({ language, library, onVerified }: { onVerified: (verified: boolean) => void, language: Language, library: boolean }) {
+export function Connection({ language, library, onVerified, hidden }: { hidden: boolean, onVerified: (verified: boolean) => void, language: Language, library: boolean }) {
   const t = copy[language]
   const [status, setStatus] = useState<Status>({ state: "offline" })
   const [busy, setBusy] = useState(false)
@@ -55,7 +64,7 @@ export function Connection({ language, library, onVerified }: { onVerified: (ver
     finally { setBusy(false) }
   }
 
-  return <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-5">
+  return <section hidden={hidden && !status.publication} className="mb-5 rounded-2xl border border-slate-200 bg-white p-5">
     {status.state === "offline" ? <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
       event.preventDefault()
       const data = new FormData(event.currentTarget)
@@ -75,9 +84,28 @@ export function Connection({ language, library, onVerified }: { onVerified: (ver
       <p role="status" className="break-all">{status.state === "verified"
         ? [t.verified, status.identity.organization, status.identity.account,
           status.locale === "mixed" ? "Bahasa Indonesia / English" : status.locale === "id" ? "Bahasa Indonesia" : "English"].join(" · ")
-        : t[status.state]}</p>
+        : status.state === "review" && status.publication && status.publication.outcome !== "ready"
+          ? t[status.publication.outcome] : t[status.state]}</p>
       <Button disabled={busy} className="shrink-0" onClick={() => update(window.recruiter.signOut())}>{t.signOut}</Button>
     </div>}
+    {status.publication && ["ready", "unconfirmed"].includes(status.publication.outcome) && <>
+      {status.state !== "review" && <p role="alert">{t.unconfirmed}</p>}
+      <Button className="mt-2" disabled={busy} onClick={() => update(window.recruiter.recheckPublication())}
+        >{status.publication.outcome === "ready" ? t.check : t.recheck}</Button>
+    </>}
+    {status.publication && <details className="mt-3">
+      <summary className="cursor-pointer font-medium text-teal-800">{t.compare}</summary>
+      <table className="mt-2 w-full table-fixed text-left text-sm wrap-anywhere">
+        <thead><tr><th>{t.field}</th><th>{t.expected}</th><th>{t.actual}</th></tr></thead>
+        <tbody>{status.publication.comparisons.map(({ field, expected, actual, position }, index) =>
+          <tr key={index} className="border-t align-top">
+            <th className="py-2 font-medium">{position && position + ". "}{label(field, language)}</th>
+            {[expected, actual].map((value, i) => <td className="p-2" key={i}>
+              {field === "Title" ? value : label(value, language) || "—"}
+            </td>)}
+          </tr>)}</tbody>
+      </table>
+    </details>}
     <Activity mode={library && status.state !== "review" ? "visible" : "hidden"}>
       <ModuleLibrary key={status.state} language={language} verified={status.state === "verified"} />
     </Activity>
