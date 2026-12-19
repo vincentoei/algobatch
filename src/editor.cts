@@ -3,7 +3,7 @@ import { searchLibrary } from "./library.cjs"
 import { weightedEditor } from "./weighted.cjs"
 import { questionEditor, questionFields } from "./questions.cjs"
 import type { Locator, Page } from "playwright-core"
-import type { CreationResult } from "./preload.cjs"
+import type { CreationResult, Difference } from "./preload.cjs"
 import type { singleCreation } from "./preview.js"
 
 export type Creation = NonNullable<ReturnType<typeof singleCreation>>
@@ -46,6 +46,7 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
   const saved = /^(Module saved|Module saved successfully|Modul berhasil disimpan|Berhasil menyimpan modul)[.!]?$/i
   const confirmation = weighted ? page.getByText(saved).filter({ visible: true }) : page.getByRole("status").filter({ hasText: saved })
   const alerts = page.locator('[role=alert]:visible,[role=alertdialog]:visible')
+  let discrepancy: Difference | undefined
   let question: number | undefined
   let currentQuestionUrl: string | undefined
   let evidence = "moduleId"
@@ -174,7 +175,7 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       }
     }
 
-    function difference(expected: string, observed: string): CreationResult {
+    function difference(expected: string, observed: string): Difference {
       return { state: "difference", field: evidence, question, expected, observed, url }
     }
 
@@ -242,7 +243,6 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       currentQuestionUrl = await checkIdentity()
       const persisted = await compare()
       if (persisted) return persisted
-      let discrepancy: CreationResult | undefined
       for (const [index, q] of questions.entries()) {
         question = questions.length > 1 ? index + 1 : undefined
         progress?.("checking", index + 1)
@@ -260,6 +260,6 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       return { state: "verified", url: captured }
     }
   } catch {
-    return { state: "missing", field: evidence, question, url }
+    return { state: "missing", field: evidence, question, url, discrepancy }
   }
 }

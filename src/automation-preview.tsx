@@ -106,19 +106,25 @@ function RunProgress({ progress, language, open, elapsed }: {
     {modules.map(({ name, outcome }, index) => {
       if (!outcome) return current ? null : <p key={index}>{name} · {t.skipped}</p>
       const url = "url" in outcome && outcome.url
+      const difference = outcome.state === "difference" ? outcome : "discrepancy" in outcome ? outcome.discrepancy : undefined
       return <div key={index} role={outcome.state === "verified" ? "status" : "alert"} className="border-t pt-2">
         {name}
-        {"question" in outcome && outcome.question && " · " + label("Question", language) + " " + outcome.question}
-        {"field" in outcome && " · " + label(outcome.field, language)}
-        {outcome.state === "difference" && <span className="whitespace-pre-wrap"> · {t.expected} {outcome.expected || "∅"} · {t.observed} {outcome.observed || "∅"}</span>}
+        {difference && <span className="whitespace-pre-wrap">
+          {difference.question && " · " + label("Question", language) + " " + difference.question}
+          {" · " + label(difference.field, language)} · {t.expected} {difference.expected || "∅"} · {t.observed} {difference.observed || "∅"}
+        </span>}
+        {outcome.state === "missing" && <>
+          {outcome.question && " · " + label("Question", language) + " " + outcome.question}
+          {" · " + label(outcome.field, language)}
+        </>}
         {" · "}{url && !current ? <a className="underline" href={url} onClick={event => {
           event.preventDefault()
           open(name, url)
         }}>{t[outcome.state]}</a> : t[outcome.state]}
-        {outcome.state === "difference" && <p>{t.revise}</p>}
+        {difference && <p>{t.revise}</p>}
       </div>
     })}
-    {!current && modules.some(item => !item.outcome || !["verified", "pending", "difference", "rejected"].includes(item.outcome.state)) && <p>{t.stopped}</p>}
+    {progress.stopped && <p>{t.stopped}</p>}
   </section>
 }
 

@@ -1015,6 +1015,9 @@ const params = new URLSearchParams(location.search)
 const n = Number(params.get("pageIndex"))
 const company = params.get("group") === "company"
 if (company && n === 1) sessionStorage.visit = Number(sessionStorage.visit || 0) + 1
+if (sessionStorage.creates && sessionStorage.batch === "library throttle") {
+  fetch("/throttle").then(() => { sessionStorage.limited = Date.now() })
+}
 const visit = Number(sessionStorage.visit)
 const query = params.get("search")
 const results = document.querySelector("section")
@@ -1028,6 +1031,10 @@ if (loading) {
 }
 setTimeout(() => {
   results.setAttribute("aria-busy", "false")
+  if (company && n === 1 && sessionStorage.creates && sessionStorage.batch === "rename") {
+    results.innerHTML = '<div><div><div title="Multiple Choice"></div><a href="'+location.search+'&show=new-1"><p title="Batch 2">Batch 2</p></a></div></div>'
+    return
+  }
   if (sessionStorage.mode === "reference" && company) {
     if (sessionStorage.weighted && (query === "Logic 12" || query === "")) {
       results.innerHTML = '<div><div><div title="Pilihan Ganda"></div><a href="'+location.search+'&show='+(sessionStorage.staleCard ? "other" : "fresh")+'"><p title="Logic 12">Logic 12</p></a></div></div>'
@@ -1787,6 +1794,7 @@ if (sessionStorage.mode === "preview") {
       }
       function show(index) {
         const question = questions[index]
+        if (question && sessionStorage.batch === "interrupted" && index === 1) radios[0].value = "C"
         if (index) history.replaceState({}, "", "?moduleId=" + moduleId() + "&questionId=q" + index)
         Array.from(nav.children).forEach((button, i) => button.disabled = i === index)
         body.innerText = question?.prompt || ""
@@ -1839,6 +1847,7 @@ if (sessionStorage.mode === "preview") {
           capture()
           save()
           const key = "saved:" + moduleId()
+          if (sessionStorage.batch === "interrupted") questions[0].answer = 0
           if (sessionStorage.batch === "wrong" && moduleId() === "new-2") questions[16].answer = 0
           sessionStorage[key] = JSON.stringify({ ...JSON.parse(sessionStorage[key]), questions })
         }
@@ -1949,18 +1958,18 @@ async function batch(info: import("@playwright/test").TestInfo, counts: number[]
     await connectPreview(page, desktop)
     await changeDashboard(desktop, "sessionStorage.batch = " + JSON.stringify(scenario))
     const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 6000 })
-    const id = scenario === "drift"
-    if (id) {
+    const useIndonesian = scenario === "drift"
+    if (useIndonesian) {
       await click("Settings")
       await page.getByLabel("Display language").selectOption("id")
       await click("Kembali")
     }
-    await click(id ? "Impor Baru" : "New Import")
+    await click(useIndonesian ? "Impor Baru" : "New Import")
     await page.locator('input[type=file]').setInputFiles(path)
-    await click(id ? "Lanjutkan" : "Continue")
-    await click(id ? "Periksa organisasi" : "Check organization")
-    await click(id ? "Setujui rencana otomatisasi" : "Approve automation plan")
-    await click(id ? "Buat dan verifikasi semua modul" : "Create and verify modules")
+    await click(useIndonesian ? "Lanjutkan" : "Continue")
+    await click(useIndonesian ? "Periksa organisasi" : "Check organization")
+    await click(useIndonesian ? "Setujui rencana otomatisasi" : "Approve automation plan")
+    await click(useIndonesian ? "Buat dan verifikasi semua modul" : "Create and verify modules")
     await check(page, desktop)
   })
 }
@@ -1971,6 +1980,17 @@ test("Modules-only batch verifies 127 questions except one wrong key and preserv
     const run = page.getByRole("region", { name: "Module progress" })
     await expect(run).toContainText(/Batch 1 · Question \d+\/32/, { timeout: 15000 })
     await expect(run).toContainText(/Elapsed 0:0[1-9]/)
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    await button("Back").click()
+    await button("Presets").click()
+    const input = page.getByLabel("Preset name")
+    await input.click()
+    await page.keyboard.type("Independent input")
+    await expect(page.locator("section[aria-label='Module progress']")).toContainText("Batch 2 · Question", { timeout: 90000 })
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue("Independent input")
+    await button("Back").click()
+    await button("New Import").click()
     await expect(run).toContainText("Verified modules 3/4 · Questions 126/127", { timeout: 210000 })
     await expect(run.getByRole("alert")).toContainText("Batch 2 · Question 17 · Answer · Expected B · Observed A")
     await expect(run.getByRole("alert")).toContainText("Create a revision")
@@ -2024,3 +2044,21 @@ test("Modules-only stops before allocation on workspace drift and reports in Bah
     await changeDashboard(desktop, 'if (sessionStorage.creates !== "1") throw Error()')
   })
 })
+
+for (const [scenario, message] of [
+  ["rename", "Workspace changed"],
+  ["library throttle", "Rate limited"],
+  ["interrupted", "Question 1 · Answer · Expected B · Observed A"],
+]) {
+  test("Modules-only preserves evidence and stops on " + scenario, async ({}, info) => {
+    await batch(info, [2, 1, 1], scenario, async (page, desktop) => {
+      const run = page.getByRole("region", { name: "Module progress" })
+      await expect(run).toContainText("Batch 3 · Not started", { timeout: 15000 })
+      await expect(run).toContainText(message)
+      if (scenario === "interrupted") await expect(run).toContainText("Question 2 · Answer")
+      if (scenario === "library throttle") await changeDashboard(desktop,
+        'if (!sessionStorage.limited || performance.timeOrigin - Number(sessionStorage.limited) < 1900) throw Error("Early navigation")')
+      await changeDashboard(desktop, 'if (sessionStorage.creates !== "1") throw Error()')
+    })
+  })
+}

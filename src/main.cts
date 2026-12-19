@@ -5,7 +5,7 @@ import { moduleNameKey, validateWorkbook } from "./workbook-validation.js"
 import { moduleKey } from "./module-key.js"
 import type { ExistingModule } from "./library.cjs"
 import { SessionStore } from "./session.js"
-import { Recruiter } from "./recruiter.cjs"
+import { Recruiter, WorkspaceLimit } from "./recruiter.cjs"
 import { chromium } from "playwright-core"
 import { parsePreset } from "./preset.js"
 import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, session } from "electron"
@@ -269,7 +269,7 @@ function registerRecruiter() {
         }
         creations.forEach(approvedFields)
         const existing = new Set(live.library.map(item => item.id))
-        const allocated = new Set<string>()
+        const allocated = new Map<string, string>()
         const progress: BatchProgress = {
           modules: creations.map(item => ({ name: item.settings.Name, total: item.questions.length })),
           verified: 0,
@@ -283,10 +283,11 @@ function registerRecruiter() {
             if (index) {
               const fresh = await recruiter.workspace()
               for (const card of fresh.library) existing.add(card.id)
-              // Ignore only Company records allocated during this approved Run.
-              fresh.library = fresh.library.filter(card => card.source !== "company" || !allocated.has(card.id))
+              // A renamed record can collide with a remaining approved name.
+              fresh.library = fresh.library.filter(card => card.source !== "company" || allocated.get(card.id) !== card.name)
               if (!samePlan(plan, previewPlan(draft, fresh, decisions))) {
                 item.outcome = { state: "changed" }
+                progress.stopped = true
                 break
               }
             }
@@ -296,7 +297,7 @@ function registerRecruiter() {
             }, (stage, url) => {
               if (stage === "created") {
                 const id = editorId(url)!
-                allocated.add(id)
+                allocated.set(id, item.name)
                 existing.add(id)
               }
               withDatabase(db => {
@@ -308,9 +309,11 @@ function registerRecruiter() {
               else progress.current = { index, phase, question }
               publish()
             })
-            if (!["verified", "pending", "difference", "rejected"].includes(item.outcome.state)) break
-          } catch {
-            item.outcome = { state: "error" }
+          } catch (error) {
+            item.outcome = { state: error instanceof WorkspaceLimit ? error.state : "error" }
+          }
+          if (!item.outcome || !["verified", "pending", "difference", "rejected"].includes(item.outcome.state)) {
+            progress.stopped = true
             break
           }
         }
@@ -345,11 +348,11 @@ function registerRecruiter() {
         return db.prepare("SELECT source, id, name FROM module_selection WHERE account = ? AND organization = ?")
           .get(account, organization)
       })
-    }).catch(() => {
+    }).catch(error => {
       results = []
       if (command === "openModule") return false
       if (command === "attempt" || command === "reconcile") return null
-      if (command === "createModule") return { state: "error" }
+      if (command === "createModule") return { state: error instanceof WorkspaceLimit ? error.state : "error" }
       return ["workspace", "search", "selection", "select"].includes(command) ? null : { state: "failed" }
     })
     return pending

@@ -42,16 +42,21 @@ contextBridge.exposeInMainWorld("workbook", workbook)
 
 export type Selection = Pick<ExistingModule, "source" | "id" | "name">
 
+export type Difference = {
+  state: "difference", question?: number, field: string, url?: string, expected: string, observed: string
+}
+
 export type CreationResult =
   | { state: "operator" | "changed" | "error" }
-  | { state: "rejected" | "quota" | "subscription" | "throttled", url?: string }
+  | { state: "rejected" | "quota" | "subscription" | "throttled", url?: string, discrepancy?: Difference }
   | { state: "verified", url: string }
   | { state: "pending", stage: string, url?: string }
-  | { state: "missing", question?: number, field: string, url?: string }
-  | { state: "difference", question?: number, field: string, url?: string, expected: string, observed: string }
+  | { state: "missing", question?: number, field: string, url?: string, discrepancy?: Difference }
+  | Difference
 
 export type BatchProgress = {
   modules: { name: string, total: number, outcome?: CreationResult }[]
+  stopped?: boolean
   verified: number
   current?: { index: number, question: number, phase: "writing" | "checking" }
 }
