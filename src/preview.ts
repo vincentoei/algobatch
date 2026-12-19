@@ -1,6 +1,6 @@
 import { randomization, selectionControls } from "./assessment-controls.js"
-import { moduleMinutes } from "./assessment.js"
-import { assessmentSettings, assessmentReport, selectionSettings, type Review, uniqueChoice } from "./assessment-settings.js"
+import { assemblyPlan, moduleMinutes, moduleTotals } from "./assessment.js"
+import { multipleChoice, assessmentSettings, assessmentReport, selectionSettings, type Review, uniqueChoice } from "./assessment-settings.js"
 import { moduleKey } from "./module-key.js"
 import type { Workspace } from "./workspace.cjs"
 import type { ExistingModule } from "./library.cjs"
@@ -132,6 +132,7 @@ export function previewPlan(draft: Draft, live: Workspace, decisions: Decisions 
     if (action === "reuse") {
       if (!live.operations.includes("Reuse")) issues.push("reuse")
       if (!selected) issues.push("identity")
+      else if (assessment && selected.unverifiedCreation) issues.push("revise")
       else if (!selected.recommended && !decision?.acknowledged) issues.push("acknowledge")
     } else if (action !== "remove") {
       if (action === "revision" && revision && revision === decision?.name) settings.Name = revision
@@ -186,17 +187,43 @@ export async function planFingerprint(snapshot: string) {
 }
 
 export function moduleCreations(plan: Plan) {
-  if (!plan.ready || plan.assessment) return
+  if (!plan.ready) return
+  if (plan.assessment && (!plan.input || !plan.modules.some(item => item.selected))) return
   const creations = []
-  for (const { action, settings, questions } of plan.modules) {
+  for (const { number, action, settings, questions } of plan.modules) {
     if (action === "remove" || action === "reuse") continue
     if (!["create", "revision"].includes(action) || settings?.Type.trim() !== "Multiple Choice" ||
       !questions.length || questions.some(q => !["Single", "Weighted"].includes(q.Scoring.trim()))) return
-    creations.push({ settings, questions })
+    creations.push({ number, settings, questions })
   }
   if (creations.length) return creations
 }
 
 export function singleCreation(plan: Plan) {
   if (plan.modules.length === 1) return moduleCreations(plan)?.[0]
+}
+
+// Row numbers survive revision names and keep interleaved selections in the approved order.
+export function workbookAssembly(plan: Plan, verified: Map<number, string>, live: Workspace) {
+  if (!plan.ready || !plan.input || !plan.assessment) return
+  const selected: ExistingModule[] = []
+  const selections: Record<string, Fields> = {}
+  for (const row of plan.modules) {
+    if (row.action === "remove") continue
+    const settings = row.settings!
+    const key = row.selected ? moduleKey(row.selected) : "company:" + verified.get(row.number)
+    const matches = live.library.filter(item => moduleKey(item) === key)
+    if (matches.length !== 1) return
+    const item = matches[0]
+    if (row.selected) {
+      if (item.name !== row.selected.name || item.metadata !== row.selected.metadata || item.type !== row.selected.type) return
+    } else {
+      const totals = moduleTotals([item])
+      if (!verified.has(row.number) || item.name !== settings.Name || !multipleChoice(item.type) ||
+        totals.questions !== row.questions.length || totals.minutes !== Number(settings.Minutes)) return
+    }
+    selected.push(item)
+    selections[key] = settings
+  }
+  return assemblyPlan({ fields: plan.input, selections }, selected, live)
 }

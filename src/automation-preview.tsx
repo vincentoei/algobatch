@@ -1,3 +1,4 @@
+import { assessmentCopy } from "./assessment-builder"
 import { indonesianControls } from "./assessment-controls"
 import { AssessmentSettingsForm, SelectionReview } from "./assessment-settings-form"
 import type { Review } from "./assessment-settings"
@@ -15,6 +16,7 @@ const copy = {
     quota: "Quota reached. Ask your administrator to check available capacity.",
     subscription: "Subscription expired or unavailable. Contact your administrator.",
     throttled: "Rate limited. Wait before checking the saved record. Do not repeat the save.",
+    mixed: "Create modules and assemble assessment",
     batch: "Create and verify modules", progress: "Module progress", elapsed: "Elapsed", count: "Verified modules",
     writing: "Entering", checking: "Checking", skipped: "Not started", expected: "Expected", observed: "Observed",
     revise: "Review the saved module. Create a revision with the corrected values before using it.",
@@ -44,6 +46,7 @@ const copy = {
     quota: "Kuota habis. Minta administrator memeriksa kapasitas yang tersedia.",
     subscription: "Langganan berakhir atau tidak tersedia. Hubungi administrator.",
     throttled: "Terlalu banyak permintaan. Tunggu sebelum memeriksa modul tersimpan. Jangan ulangi penyimpanan.",
+    mixed: "Buat modul dan susun asesmen",
     batch: "Buat dan verifikasi semua modul", progress: "Progres modul", elapsed: "Waktu berjalan", count: "Modul terverifikasi",
     writing: "Mengisi", checking: "Memeriksa", skipped: "Belum dimulai", expected: "Diharapkan", observed: "Teramati",
     revise: "Periksa modul tersimpan. Buat revisi dengan nilai yang benar sebelum menggunakannya.",
@@ -127,6 +130,9 @@ function RunProgress({ progress, language, open, elapsed }: {
         {difference && <p>{t.revise}</p>}
       </div>
     })}
+    {progress.assembly && <p role={progress.assembly === "ready" ? "status" : "alert"}>
+      {assessmentCopy[language][progress.assembly]}
+    </p>}
     {progress.stopped && <p>{t.stopped}</p>}
   </section>
 }
@@ -299,7 +305,7 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
           setElapsed(0)
           setStarted(performance.now())
           const outcome = await window.recruiter.createModule({
-            sheets: draft.sheets, decisions: choices, fingerprint: approval.fingerprint,
+            sheets: draft.sheets, decisions: choices, review, fingerprint: approval.fingerprint,
           }, setProgress)
           if (outcome.state === "batch") return setProgress(outcome.progress)
           setProgress(undefined)
@@ -316,7 +322,7 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
           setBusy(false)
           setStarted(undefined)
         }
-      }}>{plan.modules.length > 1 ? t.batch : t.execute}</Button>}
+      }}>{plan.assessment ? t.mixed : plan.modules.length > 1 ? t.batch : t.execute}</Button>}
       {result && <p role={result.state === "verified" ? "status" : "alert"}>
         {"url" in result && result.url ? <a href={result.url} className="underline" onClick={async event => {
           event.preventDefault()

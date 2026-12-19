@@ -2,7 +2,7 @@ import { assemblyPlan, assessmentPlan } from "../src/assessment"
 import { expect, test } from "vitest"
 import ExcelJS from "exceljs"
 import { WorkbookDraft } from "../src/workbook"
-import { moduleCreations, singleCreation, previewPlan, approvePlan, type Workspace } from "../src/preview"
+import { workbookAssembly, moduleCreations, singleCreation, previewPlan, approvePlan, type Workspace } from "../src/preview"
 
 async function workbook() {
   const book = new ExcelJS.Workbook()
@@ -427,4 +427,42 @@ test("Indonesian card hours contribute to the whole duration, including a traili
   for (const metadata of ["1j 90m", "-1j 20m", "1j 15m · 20m", "1.5j 15m"]) {
     expect(assessmentPlan("Hiring", [{ ...first, metadata }]).partialMinutes).toBe(true)
   }
+})
+
+test("mixed assembly binds the verified Company ID in workbook order and rejects a same-name replacement", async () => {
+  const draft = await workbook()
+  draft.edit("Assessment", "A4", "Campaign")
+  draft.edit("Modules", "A5", "existing")
+  draft.edit("Modules", "B5", "SQL")
+  draft.edit("Modules", "C5", "Algobash")
+  const live = workspace()
+  live.library = [second]
+  live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
+  const plan = previewPlan(draft, live, { 5: { action: "reuse", key: "algobash:1", acknowledged: true } },
+    { Webcam: "No", Screen: "Yes" })
+  expect(moduleCreations(plan)?.map(item => item.settings.Name)).toEqual(["Logic"])
+  live.library.push({ source: "company", id: "42", name: "Logic", type: "Multiple Choice", metadata: "1 question · 20 min" })
+  const verified = new Map([[4, "42"]])
+  expect(workbookAssembly(plan, verified, live)).toMatchObject({
+    modules: [{ item: { id: "42" }, settings: { "Randomize Options": "Yes" } }, { item: second }],
+    settings: { Screen: "Yes" }, minutes: 35, questions: 6,
+  })
+  expect(workbookAssembly(plan, new Map(), live)).toBeUndefined()
+  live.library[1].id = "43"
+  expect(workbookAssembly(plan, verified, live)).toBeUndefined()
+})
+
+test("a failed Company verification cannot be waived as inaccessible content on reapproval", async () => {
+  const draft = await workbook()
+  draft.edit("Assessment", "A4", "Campaign")
+  draft.edit("Modules", "A5", "existing")
+  draft.edit("Modules", "B5", "SQL")
+  draft.edit("Modules", "C5", "Company")
+  const live = workspace()
+  live.library = [{ ...first, unverifiedCreation: true }]
+  live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
+  const plan = previewPlan(draft, live, { 5: { action: "reuse", key: "company:1", acknowledged: true } },
+    { Webcam: "No", Screen: "Yes" })
+  expect(plan.ready).toBe(false)
+  expect(plan.modules[1].issues).toContain("revise")
 })

@@ -1196,6 +1196,13 @@ setTimeout(() => {
         (sessionStorage.assembly && id === "m10" ? '<p>2 questions · 10 min</p>' : '<p>3 questions · 20 min</p>')+'<button onclick="localStorage.write=1">Edit</button>'+
         '<a href="'+route+target+'">Preview</a><a href="'+location.search+'&show='+id+'">Detail</a></div>'
     }).join('')
+  if (sessionStorage.assembly === "workbook" && company && n === 1) {
+    for (const key of Object.keys(sessionStorage).filter(key => key.startsWith("saved:"))) {
+      const id = sessionStorage.problem === "replacement" ? "replacement" : key.slice(6)
+      const name = JSON.parse(sessionStorage[key]).Name
+      results.innerHTML += '<div><div><div title="Multiple Choice"></div><a href="'+location.search+'&show='+id+'"><p title="'+name+'">'+name+'</p></a></div><p>1 question · 20 min</p></div>'
+    }
+  }
   if (sessionStorage.mode === "demo" || sessionStorage.mode === "menu" && n === 2) {
     results.setAttribute("data-demo", "")
   }
@@ -1628,7 +1635,7 @@ for (const [scenario, message] of [
 
 const editorFixture = `<script>
 if (sessionStorage.assembly && location.pathname === "/") {
-  document.querySelector('[aria-label="Randomize Questions"]').outerHTML = '<input type=checkbox aria-label="Randomize Questions">'
+  if (sessionStorage.assembly === "pair") document.querySelector('[aria-label="Randomize Questions"]').outerHTML = '<input type=checkbox aria-label="Randomize Questions">'
   Array.from(document.querySelectorAll("button")).find(b => b.innerText === "Asesmen Baru").onclick = () => {
     sessionStorage.opened = Number(sessionStorage.opened || 0) + 1
     const fault = sessionStorage.problem
@@ -1664,17 +1671,19 @@ if (sessionStorage.assembly && location.pathname === "/") {
     const added = []
     form.querySelector("[placeholder=Cari]").oninput = () => {
       results.innerHTML = ""
-      for (const id of ["m10", "m1", "m11"]) {
+      const saved = Object.keys(sessionStorage).filter(key => key.startsWith("saved:")).map(key => key.slice(6))
+      for (const id of ["m10", "m1", "m11", ...saved]) {
+        const name = JSON.parse(sessionStorage["saved:" + id] || "{}").Name || "Untitled Module"
         const row = document.createElement("article")
         const source = id === "m10" ? "algobash" : "company"
-        row.innerHTML = '<a href="/modules?group='+source+'&show='+id+'">Untitled Module</a><button type=button>Gunakan modul</button>'
+        row.innerHTML = '<a href="/modules?group='+source+'&show='+id+'">'+name+'</a><button type=button>Gunakan modul</button>'
         results.append(row)
         row.querySelector("button").onclick = () => {
           const slot = form.querySelectorAll("li")[added.length]
           added.push(id)
           sessionStorage.added = added.join(",")
-          slot.innerHTML = row.querySelector("a").outerHTML + '<p>'+(id === "m1" ? "1 question · 20 min" : "2 questions · 10 min")+'</p>' +
-            (id === "m1" ? '<input type=checkbox aria-label="Randomize Questions"><input type=checkbox checked aria-label="Randomize Options">' : "")
+          slot.innerHTML = row.querySelector("a").outerHTML + '<p>'+(id !== "m10" ? "1 question · 20 min" : "2 questions · 10 min")+'</p>' +
+            (id !== "m10" ? '<input type=checkbox aria-label="Randomize Questions"><input type=checkbox checked aria-label="Randomize Options">' : "")
           if (fault === "organization") document.querySelector("[aria-label=Organization]").innerText = "Other"
           if (added.length === 2) {
             if (fault === "order") slot.parentElement.prepend(slot)
@@ -1940,7 +1949,7 @@ if (sessionStorage.mode === "preview") {
     const moduleId = () => new URL(location.href).searchParams.get("moduleId")
     const saved = JSON.parse(sessionStorage["saved:" + moduleId()] || "{}")
     const fault = sessionStorage.fault
-    if (saved.Name && fault === "answer") saved.answer = 0
+    if (saved.Name && (fault === "answer" || sessionStorage.problem === "wrong key" && moduleId() === "new-1")) saved.answer = 0
     if (saved.Name && fault === "minutes") saved.Minutes = "15"
     document.body.insertAdjacentHTML("beforeend", '<form aria-label="Pilihan Ganda" onsubmit="return false">' +
       '<input aria-label="Name"><input aria-label="Minutes" type=number><textarea aria-label="Description"></textarea><textarea aria-label="Instructions"></textarea>' +
@@ -2685,3 +2694,105 @@ for (const problem of ["", "filter refresh", "small", "empty", "identity", "wron
     })
   })
 }
+
+async function mixedWorkbook(info: import("@playwright/test").TestInfo, problem: string,
+  check: (page: Page, desktop: ElectronApplication) => Promise<void>) {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Assessment")!.getRow(4).values = ["Mixed", "", "", "No"]
+  const modules = book.getWorksheet("Modules")!
+  modules.getRow(4).values = ["C", "Untitled Module", "Company"]
+  modules.getRow(6).values = ["A", "Untitled Module", "Algobash"]
+  for (const [index, ref] of ["First", "Last"].entries()) {
+    modules.getRow(5 + 2 * index).values =
+      [ref, ref, "New", "Multiple Choice", "", "", "", 20, "English", "Easy", "Logic", "BA", "No", "Yes"]
+    book.getWorksheet("Multiple Choice")!.getRow(4 + index).values =
+      [ref, ref + "?", "Single", "One", "Two", "Three", "", "", "", "", "", "B"]
+  }
+  const path = info.outputPath("mixed.xlsx")
+  await book.xlsx.writeFile(path)
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await desktop.evaluate(() => { process.env.ALGOBATCH_OPERATOR = "ada@example.test" })
+    await connectPreview(page, desktop)
+    await changeDashboard(desktop, `sessionStorage.assembly = "workbook"; sessionStorage.capacity = "15"; sessionStorage.problem = ${JSON.stringify(problem)}`)
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 8000 })
+    const id = problem === "replacement"
+    if (id) {
+      await click("Settings")
+      await page.getByLabel("Display language").selectOption("id")
+      await click("Kembali")
+    }
+    await click(id ? "Impor Baru" : "New Import")
+    await page.locator('input[type=file]').setInputFiles(path)
+    await click(id ? "Lanjutkan" : "Continue")
+    await click(id ? "Periksa organisasi" : "Check organization")
+    for (const [index, key] of ["company:m1", "algobash:m10"].entries()) {
+      await page.getByLabel(id ? "Modul yang tersedia" : "Existing module").nth(index).selectOption(key)
+      await page.getByLabel(/content could not be verified|kesamaan isi/).nth(index).check()
+    }
+    await page.getByLabel(id ? "Kamera" : "Webcam", { exact: true }).selectOption("No")
+    await click(id ? "Setujui rencana otomatisasi" : "Approve automation plan")
+    await click(id ? "Buat modul dan susun asesmen" : "Create modules and assemble assessment")
+    await check(page, desktop)
+  })
+}
+
+test("mixed workbook hands off the approved interleaved identities once", async ({}, info) => {
+  await mixedWorkbook(info, "", async (page, desktop) => {
+    await expect(page.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 18000 })
+    await changeDashboard(desktop, `
+      if (sessionStorage.creates !== "2" || sessionStorage.opened !== "1" || sessionStorage.published ||
+        sessionStorage.added !== "m1,new-1,m10,new-2" || document.querySelector('form [aria-label=Webcam]').checked)
+        throw Error("Wrong mixed assessment")
+    `)
+  })
+})
+
+test("mixed workbook stops before assembly when a verified identity is replaced", async ({}, info) => {
+  await mixedWorkbook(info, "replacement", async (page, desktop) => {
+    await expect(page.getByText(/Penyusunan dihentikan/)).toBeVisible({ timeout: 18000 })
+    await changeDashboard(desktop, `
+      if (sessionStorage.creates !== "1" || sessionStorage.opened || sessionStorage.published)
+        throw Error("Unexpected write after identity drift")
+    `)
+  })
+})
+
+test("mixed workbook keeps independent work and reuses it after a corrected revision and renewed approval", async ({}, info) => {
+  test.setTimeout(60000)
+  await mixedWorkbook(info, "wrong key", async (page, desktop) => {
+    await expect(page.getByText(/Assembly stopped/)).toBeVisible({ timeout: 18000 })
+    const run = page.getByRole("region", { name: "Module progress" })
+    await expect(run).toContainText("First · Answer · Expected B · Observed A")
+    await expect(run).toContainText("Last · Verified module")
+    const noAssembly = () => changeDashboard(desktop, `
+      if (sessionStorage.creates !== "2" || sessionStorage.opened || sessionStorage.published)
+        throw Error("Premature assembly or duplicate creation")
+    `)
+    await noAssembly()
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    await button("Check organization").click()
+    const first = page.getByRole("article").filter({ hasText: "First" })
+    await first.getByLabel("Existing module").selectOption("company:new-1")
+    await first.getByLabel(/content could not be verified/).check()
+    await first.getByLabel(/exclusion of imported questions/).check()
+    await expect(first).toContainText("Create a revision with the corrected values")
+    await button("Create revision · First v2").click()
+    const last = page.getByRole("article").filter({ hasText: "Last" })
+    await last.getByLabel("Existing module").selectOption("company:new-2")
+    await last.getByLabel(/content could not be verified/).check()
+    await last.getByLabel(/exclusion of imported questions/).check()
+    const execute = button("Create modules and assemble assessment")
+    await expect(execute).toHaveCount(0)
+    await button("Approve automation plan").click()
+    await expect(execute).toBeVisible()
+    await noAssembly()
+    await execute.click()
+    await expect(page.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 18000 })
+    await changeDashboard(desktop, `
+      if (sessionStorage.creates !== "3" || sessionStorage.opened !== "1" || sessionStorage.published ||
+        sessionStorage.added !== "m1,new-3,m10,new-2" || JSON.parse(sessionStorage["saved:new-3"]).Name !== "First v2")
+        throw Error("Verified work was not reused")
+    `)
+  })
+})

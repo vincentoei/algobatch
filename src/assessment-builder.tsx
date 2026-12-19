@@ -7,7 +7,7 @@ import { moduleKey } from "./module-key"
 import { Button } from "./components/ui/button"
 import type { Language, Selection } from "./preload.cjs"
 
-const copy = {
+export const assessmentCopy = {
   en: {
     picker: "Count available slots after approval, before editing. These are requested settings. Assembly stops if the form differs or has a scheduled start or deadline.",
     approve: "Approve and assemble", ready: "Ready for review in Algobash. Only you can save the assessment.",
@@ -62,7 +62,7 @@ export function DurationThreshold({ language, onChange }: { language: Language, 
     }).catch(() => { if (active) setFailed(true) })
     return () => { active = false }
   }, [onChange])
-  return <label className="grid w-fit gap-1 font-medium">{copy[language].threshold}
+  return <label className="grid w-fit gap-1 font-medium">{assessmentCopy[language].threshold}
     <input className="rounded-lg border border-slate-400 bg-white p-2" type="number" min="1" value={value}
       onChange={event => {
         const input = event.currentTarget
@@ -72,14 +72,14 @@ export function DurationThreshold({ language, onChange }: { language: Language, 
         onChange?.(minutes)
         void window.preferences.durationThreshold(minutes ?? null).then(() => setFailed(false)).catch(() => setFailed(true))
       }} />
-    {failed && <span role="alert">{copy[language].preferenceError}</span>}
+    {failed && <span role="alert">{assessmentCopy[language].preferenceError}</span>}
   </label>
 }
 
 export function AssessmentBuilder({ language, selected, busy, arrange }: {
   language: Language, selected: Selection[], busy: boolean, arrange: (keys: string[]) => void
 }) {
-  const t = copy[language]
+  const t = assessmentCopy[language]
   const [requested, setReview] = useState<Review>({})
   const [fields, setFields] = useState<Fields>({})
   const [title, setTitle] = useState("")

@@ -58,6 +58,7 @@ export type CreationResult =
 
 export type BatchProgress = {
   modules: { name: string, total: number, outcome?: CreationResult }[]
+  assembly?: import("./assembly.cjs").AssemblyResult | "blocked"
   stopped?: boolean
   verified: number
   current?: { index: number, question: number, phase: "writing" | "checking" }
@@ -68,7 +69,7 @@ const recruiter = {
   reconcile: (name: string, snapshot: string): Promise<CreationResult | null> =>
     ipcRenderer.invoke("recruiter", "reconcile", { name, snapshot }),
   attempt: (name: string): Promise<CreationResult | null> => ipcRenderer.invoke("recruiter", "attempt", name),
-  createModule: async (approval: { sheets: Sheet[], decisions: Decisions, fingerprint: string },
+  createModule: async (approval: { sheets: Sheet[], decisions: Decisions, review?: import("./assessment-settings.js").Review, fingerprint: string },
     progress: (value: BatchProgress) => void): Promise<CreationResult | { state: "batch", progress: BatchProgress }> => {
     const receive = (_event: Electron.IpcRendererEvent, value: BatchProgress) => progress(value)
     ipcRenderer.on("module-progress", receive)
