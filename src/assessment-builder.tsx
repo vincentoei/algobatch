@@ -1,3 +1,5 @@
+import { AssessmentReview, SelectionReview } from "./assessment-review"
+import { assessmentReport, assessmentSettings, selectionSettings, type Fields, type Review } from "./assessment-settings"
 import { useEffect, useState } from "react"
 import { assessmentPlan, type AssessmentEvidence } from "./assessment"
 import { moduleKey } from "./module-key"
@@ -57,6 +59,8 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
   language: Language, selected: Selection[], busy: boolean, arrange: (keys: string[]) => void
 }) {
   const t = copy[language]
+  const [review, setReview] = useState<Review>({})
+  const [fields, setFields] = useState<Fields>({})
   const [title, setTitle] = useState("")
   const [threshold, setThreshold] = useState<number>()
   const [checking, setChecking] = useState(false)
@@ -68,6 +72,14 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
   const current = check?.selection === selected
   const keys = selected.map(moduleKey)
   const plan = assessmentPlan(title, selected, live, threshold)
+  const { selections, ...toggles } = review
+  const input = { ...fields, Title: title, ...toggles }
+  const ready = live && !assessmentSettings(input, live).issues.length &&
+    plan.modules.every((item, i) => !selectionSettings(item?.type, {}, live, selections?.[keys[i]]).issues.length)
+  function change(value: Review) {
+    invalidate()
+    setReview(value)
+  }
   const partial = (value: boolean) => value ? ' (' + t.partial + ')' : ''
   const company = selected.filter(item => item.source === "company").length
   function invalidate() {
@@ -101,6 +113,8 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
           <p>{plan.modules[i]?.metadata || "—"} · {t.unverified}</p>
           {!plan.modules[i] && <p role="alert">{t.missing}</p>}
         </div>
+        {live && plan.modules[i] && <SelectionReview {...{ language, live, review, change }}
+          id={keys[i]} type={plan.modules[i].type} />}
         <div>
           <Button variant="ghost" disabled={!i} onClick={() => move(i, i - 1)}>{t.up}</Button>
           <Button variant="ghost" disabled={i === keys.length - 1} onClick={() => move(i, i + 1)}>{t.down}</Button>
@@ -108,6 +122,9 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
         </div>
       </li>)}
     </ol>
+    {live && <AssessmentReview {...{ language, live, review, change, input }}
+      edit={(key, value) => { setFields({ ...fields, [key]: value }); invalidate() }}
+      report={assessmentReport(input, plan.minutes, plan.partialMinutes)} />}
     <div aria-live="polite">
       <p>0 {t.fresh} · {keys.length} {t.reused} ({company} {t.company}, {keys.length - company} {t.algobash})</p>
       <strong>{plan.questions} {t.questions}{partial(plan.partialQuestions)} · {plan.minutes} {t.min}{partial(plan.partialMinutes)}</strong>
@@ -117,14 +134,18 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
       {plan.capacity !== undefined && keys.length > plan.capacity && <p role="alert">{t.exceeded} ({plan.capacity})</p>}
       {live && !plan.ready && keys.length > 0 && (plan.modules.includes(undefined) || !plan.capacity || keys.length > plan.capacity) &&
         <p>{t.retry}</p>}
-      {current && plan.ready && <p>{t.local}</p>}
+      {current && plan.ready && ready && <p>{t.local}</p>}
     </div>
     <Button className="mt-3" disabled={!plan.title || !keys.length} onClick={async () => {
       setChecking(true)
       invalidate()
       setFailed(false)
       const evidence = await window.recruiter.assessment().catch(() => null)
-      if (evidence) setCheck({ selection: selected, evidence })
+      if (evidence) {
+        if (live && (JSON.stringify(live.defaults) !== JSON.stringify(evidence.defaults) ||
+          JSON.stringify(live.choices) !== JSON.stringify(evidence.choices))) setReview({})
+        setCheck({ selection: selected, evidence })
+      }
       else setFailed(true)
       setChecking(false)
     }}>{checking ? t.checking : t.check}</Button>

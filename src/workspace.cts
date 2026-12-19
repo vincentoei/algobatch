@@ -1,3 +1,4 @@
+import { assessmentControls, selectionControls, indonesianControls } from "./assessment-controls.js"
 import type { Page } from "playwright-core"
 import type { ExistingModule } from "./library.cjs"
 import type { Identity } from "./recruiter.cjs"
@@ -12,6 +13,7 @@ export type Workspace = {
   minimum: Limits
   step: Limits
   multiplePositions: boolean
+  defaults?: Record<string, string>
   choices: Record<string, string[]>
   operations: string[]
 }
@@ -19,7 +21,7 @@ export type Workspace = {
 // Only use visible evidence. Opening an editor to discover its controls can
 // allocate an identity, so missing or ambiguous limits must stay unknown.
 export async function readControls(page: Page): Promise<Omit<Workspace, "library" | "identity">> {
-  return page.evaluate(() => {
+  return page.evaluate(({ toggles, localized }) => {
     const visible = (node: HTMLElement) => node.checkVisibility({ opacityProperty: true, visibilityProperty: true })
       && !node.closest('[hidden],[aria-hidden=true],[inert],[data-demo],[aria-busy=true]')
     if (Array.from(document.querySelectorAll<HTMLElement>("[data-tutorial],[data-onboarding]")).some(visible)) {
@@ -30,7 +32,7 @@ export async function readControls(page: Page): Promise<Omit<Workspace, "library
     function control(key: string) {
       const matches = controls.filter(node => {
         const label = (node.getAttribute("aria-label") ?? node.labels?.[0]?.firstChild?.textContent)?.trim()
-        return label === key || (key === "Modules" && label === "Modul")
+        return label === key || (localized[key] && label === localized[key])
       })
       return matches.length === 1 ? matches[0] : undefined
     }
@@ -47,13 +49,31 @@ export async function readControls(page: Page): Promise<Omit<Workspace, "library
         step[key] = input.step === "any" ? 1 : Number(input.step || 1)
       }
     }
+    const defaults: Record<string, string> = {}
+    for (const key of ["Deadline timezone", "Deadline cutoff"]) {
+      const input = control(key)
+      if (input instanceof HTMLInputElement && ["text", "time"].includes(input.type)) defaults[key] = input.value.trim()
+      if (input instanceof HTMLSelectElement && !input.multiple && input.selectedOptions[0]?.matches("option:enabled:not([hidden])")) {
+        defaults[key] = input.value.trim()
+      }
+    }
     const choices: Workspace["choices"] = {}
-    for (const key of ["Category", "Positions", "Language", "Difficulty", "Randomize Questions", "Randomize Options",
-      "Scoring", "Format", "AI Scoring", "Webcam", "Screen"]) {
+    for (const key of ["Category", "Positions", "Language", "Difficulty", ...toggles,
+      "Scoring", "Format", "AI Scoring"]) {
       const select = control(key)
-      if (select instanceof HTMLSelectElement) {
-        choices[key] = Array.from(select.options).filter(option => option.value && !option.matches(":disabled,[hidden]"))
-          .map(option => option.label.trim()).sort()
+      const toggle = toggles.includes(key)
+      if (select instanceof HTMLSelectElement && (!toggle || !select.multiple)) {
+        const options = Array.from(select.options).filter(option => option.value && !option.matches(":disabled,[hidden]"))
+        const label = (option: HTMLOptionElement) => {
+          const text = option.label.trim()
+          return toggle && text === "Ya" ? "Yes" : toggle && text === "Tidak" ? "No" : text
+        }
+        choices[key] = options.map(label).sort()
+        const selected = options.find(option => option.selected)
+        if (toggle && selected) defaults[key] = label(selected)
+      } else if (toggle && select instanceof HTMLInputElement && select.type === "checkbox" && !select.indeterminate) {
+        choices[key] = ["No", "Yes"]
+        defaults[key] = select.checked ? "Yes" : "No"
       }
     }
     const buttons = Array.from(document.querySelectorAll<HTMLElement>('button:enabled,[role=button]'))
@@ -66,6 +86,6 @@ export async function readControls(page: Page): Promise<Omit<Workspace, "library
     const operations = Object.entries(labels).filter(([, names]) => names.some(name => buttons.includes(name))).map(([key]) => key)
     const positions = control("Positions")
     const multiplePositions = positions instanceof HTMLSelectElement && positions.multiple
-    return { limits, minimum, step, multiplePositions, choices, operations }
-  })
+    return { limits, minimum, step, multiplePositions, choices, defaults, operations }
+  }, { toggles: [...assessmentControls, ...selectionControls], localized: { Modules: "Modul", ...indonesianControls } as Record<string, string> })
 }

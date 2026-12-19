@@ -1,3 +1,6 @@
+import { indonesianControls } from "./assessment-controls"
+import { AssessmentReview, SelectionReview } from "./assessment-review"
+import type { Review } from "./assessment-settings"
 import { useEffect, useState } from "react"
 import { Button } from "./components/ui/button"
 import { moduleKey } from "./module-key"
@@ -71,7 +74,7 @@ const indonesian = new Map(Object.entries({
   Answer: "Kunci jawaban", confirmation: "Konfirmasi penyimpanan", moduleId: "ID modul",
   intent: "Pembuatan dimulai", created: "Modul dibuat", picker: "Pemilihan posisi", saving: "Penyimpanan", verified: "Terverifikasi",
   Minutes: "Menit", Questions: "Soal", Options: "Pilihan", Modules: "Modul", Assessment: "Asesmen",
-  Title: "Judul", Deadline: "Tenggat", Webcam: "Kamera", Screen: "Layar", "Expected Minutes": "Perkiraan menit",
+  ...indonesianControls, Title: "Judul", Deadline: "Tenggat", Webcam: "Kamera", Screen: "Layar", "Expected Minutes": "Perkiraan menit",
   "Passing Score": "Nilai kelulusan", Category: "Kategori", Positions: "Posisi", Language: "Bahasa",
   Difficulty: "Kesulitan", Name: "Nama", Type: "Jenis", Source: "Sumber", Role: "Peran", Level: "Tingkat",
   "Randomize Questions": "Acak soal", "Randomize Options": "Acak pilihan", Scoring: "Penilaian",
@@ -133,6 +136,7 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
 }) {
   const t = copy[language]
   const [live, setLive] = useState<Workspace>()
+  const [review, setReview] = useState<Review>({})
   const [choices, setChoices] = useState<Decisions>({})
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<"error" | "changed">()
@@ -151,11 +155,18 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
     if (!verified && !busy) {
       setLive(undefined)
       setChoices({})
+      setReview({})
       setApproval(undefined)
       setResult(undefined)
     }
   }, [verified, busy])
-  const plan = progress || !live ? undefined : previewPlan(draft, live, choices)
+  const plan = progress || !live ? undefined : previewPlan(draft, live, choices, review)
+
+  function change(value: Review) {
+    setApproval(undefined)
+    setNotice(undefined)
+    setReview(value)
+  }
 
   async function check(approve: boolean) {
     setResult(undefined)
@@ -167,7 +178,7 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
       const fresh = await window.recruiter.workspace()
       if (!fresh) throw Error()
       setLive(fresh)
-      const next = previewPlan(draft, fresh, choices)
+      const next = previewPlan(draft, fresh, choices, review)
       // An allocated but unsaved Module can still have its default title.
       const target = singleCreation(next)?.settings.Name ??
         (next.modules.length === 1 && next.modules[0].issues.includes("collision") ? next.modules[0].name : undefined)
@@ -177,7 +188,7 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
         // Rebuild the pre-creation plan without only the captured Company record.
         const id = new URL(previous.url).searchParams.get("moduleId")
         const library = fresh.library.filter(item => item.source !== "company" || item.id !== id)
-        const original = previewPlan(draft, { ...fresh, library }, choices)
+        const original = previewPlan(draft, { ...fresh, library }, choices, review)
         const recovered = await window.recruiter.reconcile(target, JSON.stringify(original))
         setResult(recovered ?? previous)
         return
@@ -186,12 +197,14 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
       if (plan) {
         if (!samePlan(plan, next)) {
           setChoices({})
+          setReview({})
           setNotice("changed")
         } else if (approve && !previous) setApproval(await approvePlan(plan, next))
       }
     } catch {
       setLive(undefined)
       setChoices({})
+      setReview({})
       setNotice("error")
     } finally { setBusy(false) }
   }
@@ -235,6 +248,11 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
           <h3 className="font-semibold">{index + 1}. {t[item.action]} · {item.settings?.Name ?? item.name}</h3>
           {status(item.issues)}
           {item.settings && <Settings language={language} fields={item.settings} />}
+          {plan.assessment && item.settings && (item.selected || item.settings.Type) &&
+            <SelectionReview {...{ language, review, change }} live={plan.workspace}
+              id={item.selected ? moduleKey(item.selected) : "row:" + item.number}
+              type={item.selected ? item.selected.type : item.settings.Type.trim()}
+              fields={item.exclusion?.fields ?? item.settings} />}
           {item.settings?.Type?.trim() === "Essay" && item.questions.map((question, i) =>
             <Settings key={i} language={language} fields={{ Format: question.Format, "AI Scoring": question["AI Scoring"] }} />)}
           {!!item.matches.length && <label className="block">{t.existing}
@@ -264,7 +282,8 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
       })}
       {plan.assessment && <>
         <h3 className="border-t border-slate-200 pt-3 font-semibold">{label("Assessment", language)}</h3>
-        <Settings language={language} fields={plan.assessment} />
+        <Settings language={language} fields={{ Title: plan.assessment.Title }} />
+        <AssessmentReview {...{ language, review, change }} live={plan.workspace} input={plan.input!} report={plan.report!} />
         <p>{t.local}</p>
         <p className="text-amber-900">{t.assisted} · {t.review}</p>
       </>}
@@ -291,6 +310,7 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
           if (outcome.state === "changed") {
             setApproval(undefined)
             setChoices({})
+            setReview({})
             setLive(undefined)
             setNotice("changed")
           } else setResult(outcome)

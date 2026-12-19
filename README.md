@@ -53,6 +53,21 @@ workspace limit. Remove missing Modules or select replacements before
 previewing. An unknown limit blocks confirmation. The preview is local
 and makes no changes in Algobash.
 
+### Review Assessment settings
+
+After checking the workspace in the library or Automation Preview, choose
+Webcam and Screen explicitly if the workbook leaves them blank. Review the
+workspace defaults for sequential completion and other available controls.
+Check each Multiple Choice selection separately. These choices never edit an
+Existing Module. For unavailable controls, check the Assessment form in
+Algobash before proceeding. Recheck after changing the selection or settings.
+
+For a Deadline, check the displayed workspace timezone, cutoff and UTC instant.
+Missing timezone or cutoff, an ambiguous or nonexistent local time, or an
+Excel time that differs from the cutoff blocks approval. Expected Minutes
+compares the selected durations locally. A partial total cannot establish a
+match. Passing Score (0–100) appears only in the local report.
+
 ## Preview an Assessment Workbook
 
 Open New Import to download the blank template or worked example. Keep the
@@ -82,8 +97,8 @@ choices leave the workbook and Existing Modules unchanged.
 Approval requires visible evidence for the requested operations, limits
 and choices. Some organizations may expose these only inside editors.
 Algobatch leaves those operations blocked because opening an editor can
-create a Module. Deadlines and AI grading remain blocked until their
-prerequisites can be verified.
+create a Module. AI grading remains blocked until its prerequisites
+can be verified.
 
 **Approve automation plan** checks the workspace again and freezes the
 reviewed plan with a SHA-256 fingerprint in memory. It makes no remote

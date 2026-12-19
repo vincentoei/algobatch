@@ -741,7 +741,9 @@ async function dashboardFixture(desktop: ElectronApplication) {
                     "Randomize Questions":"No", "Randomize Options":"Yes", Scoring:"Single"})
                     .map(([key,value]) => '<select aria-label="'+key+'"><option>'+value+'</option></select>').join("") +
                   '<button>Asesmen Baru</button><button>Gunakan modul</button>' +
-                  '<select aria-label="Webcam"><option>Yes</option></select><select aria-label="Screen"><option>No</option></select>')
+                  '<select aria-label="Webcam"><option>Yes</option><option>No</option></select><select aria-label="Screen"><option>No</option></select>' +
+                  '<input aria-label="Deadline timezone" readonly value="Asia/Jakarta"><input aria-label="Deadline cutoff" type="time" value="17:30">' +
+                  '<input type="checkbox" aria-label="Sequential completion" ' + (sessionStorage.sequence || "") + '>')
                 if (location.pathname === "/" && sessionStorage.fault === "orphan" && sessionStorage.creates) {
                   const heading = document.querySelector("[aria-label=Organization]")
                   heading.hidden = true
@@ -1287,6 +1289,7 @@ test("Bahasa Indonesia preview offers verified reuse, revision and confirmed rem
     await expect(approve).toBeDisabled()
     await expect(page.getByText(/Batas organisasi · Menit 1–25/)).toBeVisible()
     await expect(page.getByRole("heading", { name: "Asesmen", exact: true })).toBeVisible()
+    await expect(page.getByLabel("Pengerjaan berurutan", { exact: true })).toHaveValue("No")
     await click("Buat revisi · Untitled Module v2")
     await expect(approve).toBeEnabled()
     await click("Hapus dari rencana")
@@ -2123,6 +2126,13 @@ test("configure an Assessment from repeated library names without a workbook", a
     await page.getByLabel("Assessment title").fill("Hiring / April")
     await check.click()
     await expect(page.getByText("Assessment preview · Hiring / April")).toBeVisible()
+    await page.getByLabel("Deadline", { exact: true }).fill("2028-02-29")
+    await expect(page.getByText(/Asia.Jakarta.*17:30.*10:30:00Z/)).toBeVisible()
+    await page.getByLabel("Webcam", { exact: true }).selectOption("No")
+    await page.getByLabel("Screen", { exact: true }).selectOption("No")
+    await changeDashboard(desktop, 'sessionStorage.sequence = "disabled"')
+    await check.click()
+    await expect(page.getByText(/Sequential completion.*Unavailable/)).toBeVisible()
     await button("Back").click()
     await button("Settings").click()
     await expect(page.getByRole("spinbutton", { name: "Warn above (minutes)" })).toHaveValue("30")
@@ -2227,4 +2237,39 @@ test("older desktops see the first selected Module and preserve other recruiters
   } finally {
     db.close()
   }
+})
+
+test("assessment settings require review and recheck tenant defaults before approval", async ({}, info) => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Modules")!.getRow(4).values = ["M", "Untitled Module", "Company"]
+  book.getWorksheet("Assessment")!.getRow(4).values = ["Exam", "2028-02-29", "", "", 30, 0]
+  const path = info.outputPath("settings.xlsx")
+  await book.xlsx.writeFile(path)
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await connectPreview(page, desktop)
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    await button("New Import").click()
+    await page.locator('input[type=file]').setInputFiles(path)
+    await button("Continue").click()
+    await button("Check organization").click()
+    await page.getByLabel("Existing module").selectOption("company:m1")
+    await page.getByLabel(/content could not be verified/).check()
+    const approve = button("Approve automation plan")
+    await expect(approve).toBeDisabled()
+    const toggle = (name: string) => page.getByLabel(name, { exact: true })
+    await expect(toggle("Randomize Questions")).toHaveValue("No")
+    await expect(toggle("Webcam")).toHaveValue("")
+    await toggle("Webcam").selectOption("No")
+    await expect(approve).toBeDisabled()
+    await toggle("Screen").selectOption("No")
+    await expect(page.getByText(/Passing Score · 0.*Report only/)).toBeVisible()
+    await expect(page.getByText(/Expected Minutes · 30.*20.*Different/)).toBeVisible()
+    await expect(toggle("Sequential completion")).toHaveValue("No")
+    await changeDashboard(desktop, 'sessionStorage.sequence = "checked"')
+    await approve.click()
+    await expect(page.getByText(/Workspace changed/)).toBeVisible()
+    await expect(toggle("Sequential completion")).toHaveValue("Yes")
+    await expect(approve).toBeDisabled()
+  })
 })
