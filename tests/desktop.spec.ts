@@ -698,7 +698,8 @@ document.body.insertAdjacentHTML("beforeend",
   flags(["Snapshot webcam","Snapshot layar","Layar penuh","Tautan unik untuk setiap peserta","Kerjakan modul secara berurutan",
      "AI SummarizationNEW","Hanya Desktop/PC","Izinkan peserta melihat nilainya"]) +
   '</div></div><div><button onclick="sessionStorage.published=1;location.href=&quot;/invitations&quot;">Simpan</button></div></div>' +
-  '<button id="source">Semua Grup</button><button hidden id="company">Perusahaan</button><input placeholder="Cari"><section id="cards"></section>')
+  '<div><button id="source"><span>Semua Grup</span></button><div hidden id="groups"><button>Semua Grup</button><button id="company">Perusahaan</button><button>Algobash</button></div></div>' +
+  '<input placeholder="Cari"><section id="cards"></section>')
 const picked = []
 const search = document.querySelector("[placeholder=Cari]")
 const url = new URL(location.href)
@@ -711,14 +712,21 @@ function render() {
   if(problem==="proctoring" && picked.length===2) config.querySelector("input").checked=true
 }
 render()
-source.onclick=()=>company.hidden=false
+source.onclick=()=>{
+  // First render closes the dropdown before a source is selected.
+  if (problem==="filter refresh" && !sessionStorage.refreshed) { sessionStorage.refreshed="1"; return }
+  groups.hidden=false
+}
 company.onclick=()=>{
-  company.hidden=true
-  source.innerText="Perusahaan"
-  url.searchParams.set("group","company")
-  history.replaceState({}, "", url)
+  groups.hidden=true
+  source.querySelector("span").innerText="Perusahaan"
+  setTimeout(()=>{
+    url.searchParams.set("group","company")
+    history.replaceState({}, "",url)
+  },100)
 }
 search.oninput=()=>{
+  if(!url.searchParams.has("group")) {sessionStorage.stale="1"; return}
   url.searchParams.set("search",search.value)
   history.replaceState({}, "", url)
   cards.innerHTML=""
@@ -2638,7 +2646,7 @@ test("compact picker rejects a different identity in a same-name detail dialog",
   })
 })
 
-for (const problem of ["", "small", "empty", "identity", "wrong order", "proctoring"]) {
+for (const problem of ["", "filter refresh", "small", "empty", "identity", "wrong order", "proctoring"]) {
   test("compact picker checks numbered slots and ordered identities · " + (problem || "success"), async ({}, info) => {
     await withDesktop(info.outputPath("profile"), async (page, desktop) => {
       const button = await checkPicker(page, desktop, problem)
@@ -2647,10 +2655,10 @@ for (const problem of ["", "small", "empty", "identity", "wrong order", "proctor
       await page.getByLabel("Screen", { exact: true }).selectOption("No")
       await button("Check assessment").click()
       await button("Approve and assemble").click({ timeout: 8000 })
-      await expect(page.getByText(problem ? /Assembly stopped/ : /Ready for review/)).toBeVisible({ timeout: 12000 })
+      await expect(page.getByText(problem && problem !== "filter refresh" ? /Assembly stopped/ : /Ready for review/)).toBeVisible({ timeout: 12000 })
       const added = ["small", "empty"].includes(problem) ? "" : problem === "identity" ? "mc" : "mc,essay"
       await changeDashboard(desktop, `
-        if (sessionStorage.opened !== "1" || sessionStorage.published || (sessionStorage.added || "") !== "${added}") throw Error("Unexpected action")
+        if (sessionStorage.opened !== "1" || sessionStorage.published || sessionStorage.stale || (sessionStorage.added || "") !== "${added}") throw Error("Unexpected action")
         if (!sessionStorage.added && document.querySelector('[aria-label="Judul Ujian"]').value !== "Untitled Test") throw Error("Premature title")
       `)
     })

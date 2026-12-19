@@ -108,7 +108,7 @@ export function assessmentPicker(page: Page, plan: Assembly, verify: () => Promi
     await checkSlots(0, capacity)
     await title.fill(plan.settings.Title, { timeout })
     for (const [index, selection] of plan.modules.entries()) {
-      const row = await findResult(page, selection)
+      const row = await findResult(page, selection, () => checkSlots(index, capacity))
       await checkSlots(index, capacity)
       if (await title.inputValue() !== plan.settings.Title) throw new Mismatch("wrongTitle")
       // Account verification opens the menu, so hover the scoped row afterwards.
@@ -128,13 +128,35 @@ export function assessmentPicker(page: Page, plan: Assembly, verify: () => Promi
   return { fill, review }
 }
 
-async function findResult(page: Page, { item }: Selection) {
-  const group = item.source === "company" ? /^(Company|Perusahaan)$/i : /^Algobash$/i
-  const choice = page.getByRole("button", { name: group })
-  if (!await choice.isVisible()) {
-    await page.getByRole("button", { name: /^(All Groups|Semua Grup|Company|Perusahaan|Algobash)$/i }).click({ timeout })
-    await page.locator("button:visible").filter({ hasText: group }).click({ timeout })
+async function selectSource(page: Page, source: Selection["item"]["source"], recheck: () => Promise<void>) {
+  const group = source === "company" ? /^(Company|Perusahaan)$/i : /^Algobash$/i
+  // The dropdown repeats the active label. Bind the option to its own trigger.
+  const trigger = page.getByRole("button", { name: /^(All Groups|Semua Grup|Company|Perusahaan|Algobash)$/i })
+    .filter({ has: page.locator("span") })
+  const option = trigger.locator("..").locator(":scope > div > button:visible").filter({ hasText: group })
+  const selected = (url: URL) => url.pathname === "/modules" && url.searchParams.get("ca") === "create" &&
+    url.searchParams.getAll("group").join() === source
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await recheck()
+    if (selected(new URL(page.url())) && await trigger.filter({ hasText: group }).isVisible()) break
+    try {
+      if (!await option.isVisible()) await trigger.click({ timeout })
+      await option.click({ timeout: 1800 })
+      // The button updates before the router. Searching too early can discard the group.
+      await page.waitForURL(selected, { timeout })
+      break
+    } catch (error) {
+      // A result refresh can dismiss the menu. Only retry the read-only filter.
+      if (attempt || !(error instanceof Error) || error.name !== "TimeoutError") throw error
+    }
   }
+  const active = trigger.filter({ hasText: group })
+  await active.waitFor({ timeout })
+  return active
+}
+
+async function findResult(page: Page, { item }: Selection, recheck: () => Promise<void>) {
+  const choice = await selectSource(page, item.source, recheck)
   const search = page.getByPlaceholder(/^(Cari|Search)$/i)
   await search.fill(item.name, { timeout })
   await page.waitForURL(url => url.searchParams.get("group") === item.source && url.searchParams.get("search") === item.name, { timeout })
