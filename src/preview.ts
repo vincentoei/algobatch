@@ -5,7 +5,7 @@ import { moduleKey } from "./module-key.js"
 import type { Workspace } from "./workspace.cjs"
 import type { ExistingModule } from "./library.cjs"
 import type { WorkbookDraft } from "./workbook.js"
-import { availableRevision, moduleNameKey } from "./workbook-validation.js"
+import { availableRevision, moduleNameKey, revisionBase } from "./workbook-validation.js"
 
 export type { Workspace } from "./workspace.cjs"
 
@@ -85,7 +85,8 @@ export type Decisions = Record<number, Decision>
 
 function identical(item: ExistingModule, type: string, questions: Fields[]) {
   const content = item.content
-  return !!content && content.type === type && questions.length > 0 && content.questions.length === questions.length &&
+  return !!content && (content.type === type || multipleChoice(type) && multipleChoice(content.type)) &&
+    questions.length > 0 && content.questions.length === questions.length &&
     questions.every((question, index) => {
       const actual = content.questions[index]
       return Object.keys(actual).every(key => Object.hasOwn(question, key)) &&
@@ -93,10 +94,26 @@ function identical(item: ExistingModule, type: string, questions: Fields[]) {
     })
 }
 
+export function creationContentChanged(item: ExistingModule, creation: { settings: Fields, questions: Fields[] }) {
+  // Compact cards have no question table. A visible table must agree with editor verification.
+  return !!item.content && !identical(item, creation.settings.Type.trim(), creation.questions)
+}
+
+// Only a checkpointed Company identity can be offered as a recovered revision.
+// The recruiter must still select its ID and approve excluding the imported questions.
+export function verifiedRevision(item: ExistingModule, name: string) {
+  const base = revisionBase(item.name)
+  return item.source === "company" && item.creationStage === "verified" && multipleChoice(item.type) &&
+    base !== item.name.trim() && moduleNameKey(base) === moduleNameKey(revisionBase(name))
+}
+
 export function assessmentNames(draft: Pick<Draft, "sheets" | "moduleNaming">, decisions: Decisions) {
   if (!draft.sheets.find(sheet => sheet.name === "Assessment")?.rows.length) return
-  return draft.sheets.find(sheet => sheet.name === "Modules")!.rows.map(({ number }) =>
-    decisions[number]?.name ?? draft.moduleNaming(number)!.name)
+  const names = draft.sheets.find(sheet => sheet.name === "Modules")!.rows.map(({ number }) => draft.moduleNaming(number)!.name)
+  for (const decision of Object.values(decisions)) {
+    if (decision.action === "revision" && decision.name) names.push(decision.name)
+  }
+  return names
 }
 
 export function previewPlan(draft: Draft, live: Workspace, decisions: Decisions = {}, review: Review = {}) {
@@ -119,10 +136,13 @@ export function previewPlan(draft: Draft, live: Workspace, decisions: Decisions 
         if (!question["AI Scoring"].trim()) question["AI Scoring"] = "None"
       }
     }
-    const matches = live.library.filter(item => moduleNameKey(item.name) === moduleNameKey(name)
+    const candidates = live.library.filter(item => moduleNameKey(item.name) === moduleNameKey(name)
       && (isNew || item.source === moduleNameKey(fields.Source)))
-      .map(item => ({ ...item, recommended: identical(item, fields.Type.trim(), questions) }))
-    const collision = isNew && matches.length > 0
+    const collision = isNew && candidates.length > 0
+    if (assessment && isNew && multipleChoice(fields.Type.trim())) {
+      candidates.push(...live.library.filter(item => moduleNameKey(item.name) !== moduleNameKey(name) && verifiedRevision(item, name)))
+    }
+    const matches = candidates.map(item => ({ ...item, recommended: identical(item, fields.Type.trim(), questions) }))
     const revision = collision ? availableRevision(name, taken) : undefined
     const decision = Object.hasOwn(decisions, number) ? decisions[number] : undefined
     const action: Decision["action"] | "create" = decision?.action ?? (isNew ? "create" : "reuse")
@@ -141,7 +161,8 @@ export function previewPlan(draft: Draft, live: Workspace, decisions: Decisions 
     if (action === "reuse") {
       if (!live.operations.includes("Reuse")) issues.push("reuse")
       if (!selected) issues.push("identity")
-      else if (assessment && selected.creationStage === "unverified") issues.push("revise")
+      else if (assessment && (selected.creationStage === "unverified" ||
+        selected.creationStage === "verified" && questions.length && selected.content && !selected.recommended)) issues.push("revise")
       else if (!selected.recommended && !decision?.acknowledged) issues.push("acknowledge")
     } else if (action !== "remove") {
       if (action === "revision" && revision && revision === decision?.name) settings.Name = revision
@@ -236,6 +257,7 @@ export function workbookAssembly(plan: Plan, verified: Map<number, string>, live
       if (item.name !== row.selected.name || item.metadata !== row.selected.metadata || item.type !== row.selected.type) return
     } else {
       const totals = moduleTotals([item])
+      if (creationContentChanged(item, { settings, questions: row.questions })) return
       if (item.name !== settings.Name || !multipleChoice(item.type) ||
         totals.questions !== row.questions.length || totals.minutes !== Number(settings.Minutes)) return
     }

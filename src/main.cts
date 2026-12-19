@@ -2,7 +2,7 @@ import { assessmentControls } from "./assessment-controls.js"
 import { assemblyPlan, type Assembly, type AssessmentEvidence } from "./assessment.js"
 import { approvedFields, editorId } from "./editor.cjs"
 import { createHash } from "node:crypto"
-import { assessmentNames, workbookAssembly, moduleCreations, singleCreation, previewPlan, samePlan } from "./preview.js"
+import { assessmentNames, creationContentChanged, verifiedRevision, workbookAssembly, moduleCreations, singleCreation, previewPlan, samePlan } from "./preview.js"
 import { moduleNameKey, validateWorkbook } from "./workbook-validation.js"
 import { moduleKey } from "./module-key.js"
 import type { ExistingModule } from "./library.cjs"
@@ -212,7 +212,10 @@ function ensureCreationTable(db: DatabaseSync) {
 
 async function workbookWorkspace(recruiter: Recruiter, names?: string[]) {
   if (names !== undefined && (!Array.isArray(names) || names.some(name => typeof name !== "string"))) throw Error()
-  return withCreationStages(await recruiter.workspace(names))
+  const live = withCreationStages(await recruiter.creationWorkspace())
+  if (!names || !live.reference) return live
+  const revisions = live.library.filter(item => names.some(name => verifiedRevision(item, name)))
+  return recruiter.pickerWorkspace(live, [...names, ...revisions.map(item => item.name)])
 }
 
 function withCreationStages<T extends AssessmentEvidence>(live: T) {
@@ -337,14 +340,33 @@ function registerRecruiter() {
         const existing = new Set(live.library.map(item => item.id))
         const allocated = new Map<string, string>()
         const verified = new Map<number, string>()
-        function unchanged(fresh: typeof live) {
-          // Ignore only this Run's allocations when checking for new collisions.
-          const library = fresh.library.filter(card => card.source !== "company" || allocated.get(card.id) !== card.name)
-          return samePlan(plan, previewPlan(draft, { ...fresh, library }, decisions, review))
-        }
         const progress: BatchProgress = {
           modules: creations.map(item => ({ name: item.settings.Name, total: item.questions.length })),
           verified: 0,
+        }
+        const recheckPlan = (fresh: typeof live) => {
+          if (plan.assessment) {
+            for (const [index, creation] of creations.entries()) {
+              const id = verified.get(creation.number)
+              const item = progress.modules[index]
+              if (!id || item.outcome?.state !== "verified") continue
+              const card = fresh.library.find(card => card.source === "company" && card.id === id)
+              if (!card || !creationContentChanged(card, creation)) continue
+              const { url } = item.outcome
+              verified.delete(creation.number)
+              progress.verified -= item.total
+              item.outcome = { state: "contentChanged", url }
+              withDatabase(db => {
+                const key = creationKey(live.identity.organization, item.name)
+                if (db.prepare(`UPDATE module_creation SET stage = 'changed'
+                  WHERE target = ? AND fingerprint = ? AND url = ? AND stage = 'verified'`)
+                  .run(key, fingerprint, url).changes !== 1) throw Error()
+              })
+            }
+          }
+          // Ignore only this Run's allocations when checking for new collisions.
+          const library = fresh.library.filter(card => card.source !== "company" || allocated.get(card.id) !== card.name)
+          return samePlan(plan, previewPlan(draft, { ...fresh, library }, decisions, review))
         }
         const publish = () => event.sender.send("module-progress", progress)
         for (const [index, creation] of creations.entries()) {
@@ -355,7 +377,7 @@ function registerRecruiter() {
             if (index) {
               const fresh = await workbookWorkspace(recruiter, names)
               for (const card of fresh.library) existing.add(card.id)
-              if (!unchanged(fresh)) {
+              if (!recheckPlan(fresh)) {
                 item.outcome = { state: "changed" }
                 progress.stopped = true
                 break
@@ -400,7 +422,7 @@ function registerRecruiter() {
           if (progress.modules.every(item => item.outcome?.state === "verified")) {
             try {
               const fresh = await workbookWorkspace(recruiter, names)
-              const assembly = unchanged(fresh) && workbookAssembly(plan, verified, fresh)
+              const assembly = recheckPlan(fresh) && workbookAssembly(plan, verified, fresh)
               if (assembly) progress.assembly = await assemble(recruiter, assembly, fingerprint)
             } catch (error) {
               if (error instanceof WorkspaceBlock) progress.block = error.state

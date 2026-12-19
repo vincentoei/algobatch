@@ -1216,6 +1216,14 @@ setTimeout(() => {
     for (const key of Object.keys(sessionStorage).filter(key => key.startsWith("saved:"))) {
       const id = sessionStorage.problem === "replacement" ? "replacement" : key.slice(6)
       const name = JSON.parse(sessionStorage[key]).Name
+      if (sessionStorage.problem === "key drift" && id === "new-1" && sessionStorage.creates === "2") {
+        const headers = ["Question","Scoring",..."ABCDEFGH","Answer",...[..."ABCDEFGH"].map(key => "Score "+key)]
+        const values = ["First?","Single","One","Two","Three","","","","","","A"]
+        results.innerHTML += '<div><div><div title="Multiple Choice"></div><a href="'+location.search+'&show='+id+'"><p title="'+name+'">'+name+'</p></a></div>'+
+          '<p>1 question · 20 min</p><table aria-label="Questions"><thead><tr>'+headers.map(h => '<th>'+h+'</th>').join("")+
+          '</tr></thead><tbody><tr>'+headers.map((_,i) => '<td>'+(values[i] || "")+'</td>').join("")+'</tr></tbody></table></div>'
+        continue
+      }
       results.innerHTML += '<div><div><div title="Multiple Choice"></div><a href="'+location.search+'&show='+id+'"><p title="'+name+'">'+name+'</p></a></div><p>1 question · 20 min</p></div>'
     }
   }
@@ -1957,7 +1965,8 @@ if (sessionStorage.mode === "preview") {
     choice.insertAdjacentHTML("beforebegin", '<button aria-haspopup="menu" aria-expanded="false">Module Baru</button>')
     choice.previousElementSibling.onclick = () => { choice.hidden = false }
   }
-  if (sessionStorage.problem === "quota after verification" && sessionStorage.creates === "2" && location.pathname === "/") {
+  if (location.pathname === "/" && (sessionStorage.problem === "quota after verification" && sessionStorage.creates === "2" ||
+    sessionStorage.problem === "quota after revision" && sessionStorage.creates === "3")) {
     document.body.insertAdjacentHTML("afterbegin", '<p role=alert>Quota exceeded</p>')
   }
   if (sessionStorage.batch === "dashboard alert" && sessionStorage.creates && location.pathname === "/") {
@@ -2780,8 +2789,8 @@ test("mixed workbook stops before assembly when a verified identity is replaced"
   })
 })
 
-test("mixed workbook keeps independent work and reuses it after a corrected revision and renewed approval", async ({}, info) => {
-  test.setTimeout(60000)
+test("mixed workbook reuses independent work and a verified revision after a second interruption", async ({}, info) => {
+  test.setTimeout(90000)
   await mixedWorkbook(info, "wrong key", async (page, desktop) => {
     await expect(page.getByText(/Assembly stopped/)).toBeVisible({ timeout: 18000 })
     const run = page.getByRole("region", { name: "Module progress" })
@@ -2809,7 +2818,22 @@ test("mixed workbook keeps independent work and reuses it after a corrected revi
     await button("Approve automation plan").click()
     await expect(execute).toBeVisible()
     await noAssembly()
+    await changeDashboard(desktop, 'sessionStorage.problem = "quota after revision"')
     await execute.click()
+    await expect(run).toContainText("Quota reached", { timeout: 18000 })
+    await expect(run).toContainText("First v2 · Verified module")
+    await changeDashboard(desktop, `
+      if (sessionStorage.creates !== "3" || sessionStorage.opened) throw Error("Premature assembly")
+      delete sessionStorage.problem
+      document.querySelector("[role=alert]").remove()
+    `)
+    await button("Check organization").click()
+    await first.getByLabel("Existing module").selectOption("company:new-3")
+    await first.getByLabel(/content could not be verified/).check()
+    await first.getByLabel(/exclusion of imported questions/).check()
+    await expect(button("Assemble assessment")).toHaveCount(0)
+    await button("Approve automation plan").click()
+    await button("Assemble assessment").click()
     await expect(page.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 18000 })
     await changeDashboard(desktop, `
       if (sessionStorage.creates !== "3" || sessionStorage.opened !== "1" || sessionStorage.published ||
@@ -2881,5 +2905,23 @@ test("mixed workbook resumes after a final quota block without creating any more
       if (sessionStorage.creates !== "2" || sessionStorage.opened !== "1" || sessionStorage.published ||
         sessionStorage.added !== "m1,new-1,m10,new-2") throw Error("Duplicate creation or wrong order")
     `)
+  })
+})
+
+test("mixed workbook withdraws verification when an Answer Key changes before assembly", async ({}, info) => {
+  await mixedWorkbook(info, "key drift", async (page, desktop) => {
+    const run = page.getByRole("region", { name: "Module progress" })
+    await expect(run).toContainText("Assembly stopped", { timeout: 18000 })
+    await expect(run).toContainText("First · Module content changed")
+    await expect(run).toContainText("Last · Verified module")
+    await expect(run).toContainText("Verified modules 1/2")
+    await changeDashboard(desktop, `
+      if (sessionStorage.creates !== "2" || sessionStorage.opened || sessionStorage.published)
+        throw Error("Unexpected write after Answer Key drift")
+    `)
+    await page.getByRole("button", { name: "Check organization" }).click()
+    const first = page.getByRole("article").filter({ hasText: "First" })
+    await first.getByLabel("Existing module").selectOption("company:new-1")
+    await expect(first).toContainText("Create a revision with the corrected values")
   })
 })

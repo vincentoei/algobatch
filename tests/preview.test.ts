@@ -508,3 +508,45 @@ test("a reference editor and compact picker keep requested selection toggles sep
     modules: [{ settings: { "Randomize Questions": "No", "Allow blank answers": "No" } }, { item: second }],
   })
 })
+
+test("a changed Answer Key after editor verification blocks assembly and cannot be acknowledged away", async () => {
+  const { draft, live, plan, choices, review } = await mixedPlan(second)
+  const question = { Question: "Test?", Scoring: "Single", A: "Yes", B: "No", C: "", D: "", E: "", F: "", G: "", H: "",
+    Answer: "A", "Score A": "", "Score B": "", "Score C": "", "Score D": "", "Score E": "", "Score F": "", "Score G": "", "Score H": "" }
+  live.library.push({ source: "company", id: "42", name: "Logic", type: "Multiple Choice", metadata: "1 question · 20 min",
+    creationStage: "verified", content: { type: "Multiple Choice", questions: [question] } })
+  const verified = new Map([[4, "42"]])
+  expect(workbookAssembly(plan, verified, live)).toBeDefined()
+  question.Answer = "B"
+  expect(workbookAssembly(plan, verified, live)).toBeUndefined()
+  const retry = previewPlan(draft, live, {
+    ...choices, 4: { action: "reuse", key: "company:42", acknowledged: true, exclude: true },
+  }, review)
+  expect(retry.ready).toBe(false)
+  expect(retry.modules[0].issues).toContain("revise")
+})
+
+test("reapproval offers the verified revision by Company ID without recreating it", async () => {
+  const { draft, live, choices, review } = await mixedPlan(second)
+  const original = { ...first, name: "Logic", id: "failed", type: "Multiple Choice", metadata: "1 question · 20 min",
+    creationStage: "unverified" } as const
+  live.library.push(original)
+  const revision = { ...choices, 4: { action: "revision", name: "Logic v2" } } as const
+  expect(moduleCreations(previewPlan(draft, live, revision, review))?.[0].settings.Name).toBe("Logic v2")
+  live.library.push(
+    { ...original, id: "42", name: "Logic v2", creationStage: "verified" },
+    { ...original, id: "other", name: "Logic v2", creationStage: undefined },
+    { ...original, id: "43", name: "Logic v3" },
+    { ...original, id: "44", name: "Other v2", creationStage: "verified" },
+  )
+  const retry = previewPlan(draft, live, revision, review)
+  expect(retry.ready).toBe(false)
+  expect(retry.modules[0].matches.map(match => match.id)).toEqual(["failed", "42"])
+  const reuse = { ...choices, 4: { action: "reuse", key: "company:42", acknowledged: true, exclude: true } } as const
+  const corrected = previewPlan(draft, live, reuse, review)
+  expect(await approvePlan(corrected, previewPlan(draft, live, reuse, review))).toBeDefined()
+  expect(moduleCreations(corrected)).toEqual([])
+  expect(workbookAssembly(corrected, new Map(), live)?.modules.map(row => row.item.id)).toEqual(["42", "1"])
+  live.library.splice(2, 1)
+  expect(previewPlan(draft, live, reuse, review).ready).toBe(false)
+})

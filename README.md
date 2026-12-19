@@ -145,8 +145,14 @@ the workbook if needed and choose **Check organization** again. Select a
 new revision for the failed Module. For each verified creation, select its
 Company ID, confirm the exclusion of its imported questions and review any
 unavailable comparisons. Approve the corrected plan before continuing.
-If every new Module already verified, choose **Assemble assessment** to
-finish without creating any more Modules.
+If a revision was verified before another interruption, select that
+revision by Company ID in **Existing module**. If every new Module already
+verified, choose **Assemble assessment** to finish without creating any
+more Modules.
+
+When the library shows question content, Algobatch compares it with the
+approved questions again before assembly. A changed Answer Key or other
+content mismatch clears verification for that Module and blocks assembly.
 
 ## Create Company Modules
 

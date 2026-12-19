@@ -51,6 +51,7 @@ export type Difference = {
 export type CreationResult =
   | { state: "operator" | "changed" | "error" }
   | { state: "rejected" | "quota" | "subscription" | "throttled", url?: string, discrepancy?: Difference }
+  | { state: "contentChanged", url: string }
   | { state: "verified", url: string }
   | { state: "pending", stage: string, url?: string }
   | { state: "missing", question?: number, field: string, url?: string, discrepancy?: Difference }

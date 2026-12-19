@@ -22,6 +22,7 @@ const copy = {
     revise: "Review the saved module. Create a revision with the corrected values before using it.",
     stopped: "Run stopped. Check the last attempt in Algobash before starting any remaining modules.",
 
+    contentChanged: "Module content changed. Review the saved record and create a corrected revision.",
     verified: "Verified module", pending: "Creation already attempted. Check the existing record before proceeding.",
     difference: "Value differs from the approved plan", missing: "Could not verify. Check the module in Algobash.",
     execute: "Create and verify module", operator: "Creation is restricted to the designated operator.",
@@ -52,6 +53,7 @@ const copy = {
     revise: "Periksa modul tersimpan. Buat revisi dengan nilai yang benar sebelum menggunakannya.",
     stopped: "Proses dihentikan. Periksa upaya terakhir di Algobash sebelum memulai modul yang tersisa.",
 
+    contentChanged: "Isi modul berubah. Periksa modul tersimpan dan buat revisi dengan nilai yang benar.",
     verified: "Modul terverifikasi", pending: "Pembuatan sudah dicoba. Periksa modul yang ada sebelum melanjutkan.",
     difference: "Nilai berbeda dari rencana yang disetujui", missing: "Tidak dapat memverifikasi. Periksa modul di Algobash.",
     execute: "Buat dan verifikasi modul", operator: "Hanya operator yang ditunjuk yang dapat membuat modul.",

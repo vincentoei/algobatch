@@ -4,7 +4,7 @@ import { assembleAssessment, pickerLink } from "./assembly.cjs"
 import type { Assembly } from "./assessment.js"
 import { allocation, categoryField, companyMenu, closeAccount, readReference, referenceLink } from "./weighted.cjs"
 import { runModule, editorId, type Creation, type Checkpoint, type Progress } from "./editor.cjs"
-import { readControls } from "./workspace.cjs"
+import { readControls, type Workspace } from "./workspace.cjs"
 import { searchLibrary, readSelection, type ExistingModule } from "./library.cjs"
 import type { CreationResult } from "./preload.cjs"
 import type { SessionStore } from "./session.js"
@@ -319,9 +319,8 @@ export class Recruiter {
     return result
   }
 
-  async workspace(names?: string[]) {
-    const live = await this.creationWorkspace()
-    if (!names || !live.reference || !this.page || await pickerLink(this.page).count() !== 1) return live
+  async pickerWorkspace(live: Workspace, names: string[]) {
+    if (!live.reference || !this.page || await pickerLink(this.page).count() !== 1) return live
     // Compact library cards omit counts. Read matching details by ID without opening the picker.
     const requested = new Set(names.map(moduleNameKey))
     const matches = live.library.filter(item => requested.has(moduleNameKey(item.name)))
@@ -332,7 +331,7 @@ export class Recruiter {
       choices: { ...live.choices, ...evidence.choices } }
   }
 
-  private async creationWorkspace() {
+  async creationWorkspace() {
     const page = this.page
     if (!page || !this.identity) throw Error("Offline")
     const library = await this.search("")
