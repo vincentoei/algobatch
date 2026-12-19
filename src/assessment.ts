@@ -1,8 +1,9 @@
+import { assessmentSettings, selectionSettings, type Fields, type Review } from "./assessment-settings.js"
 import { moduleKey } from "./module-key.js"
 import type { ExistingModule } from "./library.cjs"
 import type { Workspace } from "./workspace.cjs"
 
-export type AssessmentEvidence = Pick<Workspace, "library" | "limits" | "choices" | "defaults">
+export type AssessmentEvidence = Pick<Workspace, "library" | "limits" | "choices" | "defaults" | "identity" | "operations">
 
 function total(modules: (ExistingModule | undefined)[], pattern: RegExp) {
   let value = 0
@@ -25,12 +26,40 @@ export function assessmentPlan(title: string, selected: ExistingModule[], live?:
   const capacity = live?.limits.Modules
   const ready = capacity !== undefined && modules.length <= capacity && !!title.trim() &&
     modules.length > 0 && modules.every(Boolean)
+  const totals = moduleTotals(modules)
+  return {
+    title: title.trim(), modules, capacity, ready, ...totals,
+    warning: threshold !== undefined && totals.minutes > threshold,
+  }
+}
+
+export function moduleTotals(modules: (ExistingModule | undefined)[]) {
   const minutes = moduleMinutes(modules)
   const questions = total(modules, /(?<![\w.,-])(\d+)\s*(?:questions?|soal)\b/gi)
   return {
-    title: title.trim(), modules, capacity, ready,
     minutes: minutes.value, partialMinutes: minutes.partial,
     questions: questions.value, partialQuestions: questions.partial,
-    warning: threshold !== undefined && minutes.value > threshold,
   }
 }
+
+export type AssemblyInput = { fields: Fields, selections?: Review["selections"] }
+
+export function assemblyPlan({ fields, selections }: AssemblyInput, selected: ExistingModule[], live: AssessmentEvidence) {
+  const plan = assessmentPlan(fields.Title, selected, live)
+  const checked = assessmentSettings(fields, live)
+  if (!plan.ready || plan.partialMinutes || plan.partialQuestions || checked.issues.length ||
+    !live.operations.includes("Assessment") || new Set(selected.map(moduleKey)).size !== selected.length) return
+  const modules = []
+  for (const item of plan.modules) {
+    if (!item) return
+    const choice = selectionSettings(item.type, {}, live, selections?.[moduleKey(item)])
+    if (choice.issues.length) return
+    const { questions, minutes } = moduleTotals([item])
+    modules.push({ item, questions, minutes, settings: choice.settings })
+  }
+  const { library, ...workspace } = live
+  return { workspace, modules, fields, settings: { ...checked.settings, Title: plan.title } as Fields,
+    minutes: plan.minutes, questions: plan.questions }
+}
+
+export type Assembly = NonNullable<ReturnType<typeof assemblyPlan>>

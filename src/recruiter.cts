@@ -1,3 +1,5 @@
+import { assembleAssessment } from "./assembly.cjs"
+import type { Assembly } from "./assessment.js"
 import { allocation, categoryField, companyMenu, closeAccount, readReference, referenceLink } from "./weighted.cjs"
 import { runModule, editorId, type Creation, type Checkpoint, type Progress } from "./editor.cjs"
 import { readControls } from "./workspace.cjs"
@@ -240,6 +242,7 @@ export class Recruiter {
     const { page, identity } = this
     if (!page || !identity || typeof query !== "string" || query.length > 250 ||
       (await this.check()).state !== "verified") throw Error("Invalid search")
+    if (new URL(page.url()).searchParams.get("ca") === "create") throw Error("Assessment open")
     // The library omits the workspace heading. Check the signed-in account on
     // every page and require full Dashboard verification before releasing results.
     await this.requireAvailability(page)
@@ -264,9 +267,18 @@ export class Recruiter {
     if (!page) throw Error("Offline")
     const library = await this.search("")
     await this.requireAvailability(page)
-    const { limits, choices, defaults } = await readControls(page)
+    const { limits, choices, defaults, operations } = await readControls(page)
     if ((await this.check()).state !== "verified") throw Error("Unverified workspace")
-    return { library, limits, choices, defaults }
+    return { identity: this.identity!, library, limits, choices, defaults, operations }
+  }
+
+  async assemble(plan: Assembly, checkpoint: (id?: string) => void) {
+    const page = this.page
+    if (!page) throw Error("Offline")
+    await assembleAssessment(page, plan, async () => {
+      await this.requireAvailability(page)
+      if ((await this.check()).state !== "verified") throw Error("Unverified workspace")
+    }, checkpoint)
   }
 
   async workspace() {

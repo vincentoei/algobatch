@@ -1086,7 +1086,7 @@ setTimeout(() => {
       }
       const target = sessionStorage.mode === "conflict" ? "other" : id
       return '<div><div><div title="SQL"></div><a href="'+location.search+'&show='+id+'"><p title="'+name+'">'+name+'</p></a></div>'+
-        '<p>3 questions · 20 min</p><button onclick="localStorage.write=1">Edit</button>'+
+        (sessionStorage.assembly && id === "m10" ? '<p>2 questions · 10 min</p>' : '<p>3 questions · 20 min</p>')+'<button onclick="localStorage.write=1">Edit</button>'+
         '<a href="'+route+target+'">Preview</a><a href="'+location.search+'&show='+id+'">Detail</a></div>'
     }).join('')
   if (sessionStorage.mode === "demo" || sessionStorage.mode === "menu" && n === 2) {
@@ -1520,6 +1520,54 @@ for (const [scenario, message] of [
 }
 
 const editorFixture = `<script>
+if (sessionStorage.assembly && location.pathname === "/") {
+  document.querySelector('[aria-label="Randomize Questions"]').outerHTML = '<input type=checkbox aria-label="Randomize Questions">'
+  Array.from(document.querySelectorAll("button")).find(b => b.innerText === "Asesmen Baru").onclick = () => {
+    sessionStorage.opened = Number(sessionStorage.opened || 0) + 1
+    const fault = sessionStorage.problem
+    history.pushState({}, "", fault === "no identity" ? "?ca=create" : "?ca=create&assessmentId=draft17")
+    document.querySelector("nav").insertAdjacentHTML("afterend",
+      '<form onsubmit="event.preventDefault(); sessionStorage.published=1; location.href=&quot;/invitations&quot;">' +
+      '<input aria-label="Assessment title" value="Untitled Test"><input type=checkbox aria-label=Webcam checked>' +
+      '<input type=checkbox aria-label=Layar><input type=checkbox aria-label="Sequential completion">' +
+      '<select aria-label=Start><option>Immediate</option></select><input type=date aria-label=Deadline value="2028-04-15">' +
+      '<input aria-label="Deadline timezone" value="Asia/Jakarta"><input aria-label="Deadline cutoff" value="17:30">' +
+      '<input placeholder=Cari><section aria-label="Module results"></section><ol aria-label="Selected modules">' +
+      '<li>Empty slot</li>'.repeat(fault === "slots" ? 1 : 15) + '</ol><button>Simpan</button></form>')
+    const form = document.querySelector("form")
+    const results = form.querySelector("section")
+    if (fault === "tutorial") form.setAttribute("data-tutorial", "")
+    const added = []
+    form.querySelector("[placeholder=Cari]").oninput = () => {
+      results.innerHTML = ""
+      for (const id of ["m10", "m1", "m11"]) {
+        const row = document.createElement("article")
+        const source = id === "m10" ? "algobash" : "company"
+        row.innerHTML = '<a href="/modules?group='+source+'&show='+id+'">Untitled Module</a><button type=button>Gunakan modul</button>'
+        results.append(row)
+        row.querySelector("button").onclick = () => {
+          const slot = form.querySelectorAll("li")[added.length]
+          added.push(id)
+          sessionStorage.added = added.join(",")
+          slot.innerHTML = row.querySelector("a").outerHTML + '<p>'+(id === "m1" ? "1 question · 20 min" : "2 questions · 10 min")+'</p>' +
+            (id === "m1" ? '<input type=checkbox aria-label="Randomize Questions"><input type=checkbox checked aria-label="Randomize Options">' : "")
+          if (fault === "organization") document.querySelector("[aria-label=Organization]").innerText = "Other"
+          if (added.length === 2) {
+            if (fault === "order") slot.parentElement.prepend(slot)
+            if (fault === "title") form.querySelector("input").value = "Other"
+            if (fault === "minutes") slot.querySelector("p").innerText = "2 questions · 11 min"
+            if (fault === "count") slot.querySelector("p").innerText = "3 questions · 10 min"
+            if (fault === "randomization") form.querySelector("li input").checked = false
+            if (fault === "proctoring") form.querySelector("[aria-label=Webcam]").checked = true
+            if (fault === "extra") form.querySelectorAll("li")[2].innerHTML = "<p>Unexpected Module</p>"
+          }
+          results.innerHTML = ""
+        }
+      }
+    }
+  }
+}
+
 if (sessionStorage.mode === "reference") {
   const scoringLabel = sessionStorage.mixed?.startsWith("confirms") ? "Penilaian Skor" : "Weighted"
   document.querySelector('[aria-label=Organization]').remove()
@@ -2320,5 +2368,108 @@ test("new selections distinguish retained defaults and explain unavailable contr
     await expect(row).toContainText("Retained default · No")
     await expect(row).toContainText("Workspace default · Yes")
     await expect(page.getByText(/Fullscreen.*Unavailable.*Algobash/)).toBeVisible()
+  })
+})
+
+async function prepareAssembly(page: Page, desktop: ElectronApplication, fault = "") {
+  await desktop.evaluate(() => { process.env.ALGOBATCH_OPERATOR = "ada@example.test" })
+  await connectPreview(page, desktop)
+  await changeDashboard(desktop, `sessionStorage.assembly = "pair"; sessionStorage.capacity = "15"; sessionStorage.problem = ${JSON.stringify(fault)}`)
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  await button("Module Library").click()
+  await page.getByLabel("Assessment title").fill("Hiring / April")
+  await button("Search modules").click()
+  for (const label of ["Company · m1", "Algobash · m10"]) {
+    const card = page.getByRole("article").filter({ hasText: label }).first()
+    await card.getByRole("checkbox").check()
+    await card.getByRole("button").click()
+    await expect(page.getByText("Selected · " + label, { exact: true })).toBeVisible()
+  }
+  await button("Check assessment").click()
+  await page.getByLabel("Webcam", { exact: true }).selectOption("No")
+  await page.getByLabel("Screen", { exact: true }).selectOption("No")
+  await page.getByLabel("Randomize Questions", { exact: true }).selectOption("Yes")
+  await page.getByLabel("Deadline", { exact: true }).fill("2028-02-29")
+  await button("Check assessment").click()
+  await expect(button("Check assessment")).toBeEnabled()
+  await expect(page.getByText("3 questions · 30 min", { exact: true })).toBeVisible()
+  await changeDashboard(desktop, 'if (sessionStorage.opened) throw Error("Early creation")')
+  return button("Approve and assemble")
+}
+
+test("assemble the approved library pair and leave the verified form unsaved", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    const approve = await prepareAssembly(page, desktop)
+    await approve.click({ timeout: 3000 })
+    await expect(page.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 12000 })
+    await changeDashboard(desktop, `
+      if (sessionStorage.opened !== "1" || sessionStorage.published || sessionStorage.added !== "m1,m10" ||
+        document.querySelector('[aria-label="Assessment title"]').value !== "Hiring / April" ||
+        document.querySelector('form [aria-label=Deadline]').value !== "2028-02-29" ||
+        !document.querySelector('li input').checked || document.querySelector('form [aria-label=Webcam]').checked)
+        throw Error("Incorrect assembly")
+    `)
+    expect(await desktop.evaluate(() => (globalThis as typeof globalThis & { writes: string[] }).writes)).toEqual([])
+    const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"), { readOnly: true })
+    try {
+      expect(db.prepare("SELECT stage, remote_id FROM assessment_attempts").all()).toEqual([
+        { stage: "verified", remote_id: "draft17" },
+      ])
+    } finally { db.close() }
+  })
+})
+
+for (const fault of ["slots", "tutorial", "extra", "order", "title", "minutes", "count", "randomization", "proctoring"]) {
+  test("assembly blocks " + fault + " mismatch without publishing", async ({}, info) => {
+    await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+      const approve = await prepareAssembly(page, desktop, fault)
+      await approve.click()
+      await expect(page.getByText(/Assembly stopped/)).toBeVisible({ timeout: 12000 })
+      await changeDashboard(desktop, `
+        if (sessionStorage.published || sessionStorage.opened !== "1" ||
+          (sessionStorage.added || "") !== "${["slots", "tutorial"].includes(fault) ? "" : "m1,m10"}") throw Error("Unexpected action")
+      `)
+      expect(await desktop.evaluate(() => (globalThis as typeof globalThis & { writes: string[] }).writes)).toEqual([])
+    })
+  })
+}
+
+test("assembly rechecks capacity before opening creation controls", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    const approve = await prepareAssembly(page, desktop)
+    await changeDashboard(desktop, 'sessionStorage.capacity = "1"')
+    await approve.click()
+    await expect(page.getByText(/Assembly stopped/)).toBeVisible({ timeout: 12000 })
+    await changeDashboard(desktop, 'if (sessionStorage.opened) throw Error("Unexpected creation")')
+  })
+})
+
+test("assembly stops adding when the organization changes and retains the issued identity", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    const approve = await prepareAssembly(page, desktop, "organization")
+    await approve.click()
+    await expect(page.getByText(/Assembly stopped|Check the email and exact workspace/i).first()).toBeVisible({ timeout: 10000 })
+    await changeDashboard(desktop, 'if (sessionStorage.added !== "m1" || sessionStorage.published) throw Error("Unexpected action")')
+    const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"), { readOnly: true })
+    try {
+      expect(db.prepare("SELECT stage, remote_id FROM assessment_attempts").all()).toEqual([
+        { stage: "opened", remote_id: "draft17" },
+      ])
+    } finally { db.close() }
+  })
+})
+
+test("Bahasa Indonesia assembly keeps an unsaved form without a remote identity", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await prepareAssembly(page, desktop, "no identity")
+    await page.getByRole("button", { name: "Back" }).click()
+    await page.getByRole("button", { name: "Settings" }).click()
+    await page.getByLabel("Display language").selectOption("id")
+    await page.getByRole("button", { name: "Kembali" }).click()
+    await page.getByRole("button", { name: "Pustaka Modul" }).click()
+    await page.getByRole("button", { name: "Periksa asesmen" }).click()
+    await page.getByRole("button", { name: "Setujui dan susun" }).click()
+    await expect(page.getByText(/Siap ditinjau di Algobash/)).toBeVisible({ timeout: 10000 })
+    await changeDashboard(desktop, 'if (sessionStorage.published || location.search !== "?ca=create") throw Error("Unexpected submission")')
   })
 })

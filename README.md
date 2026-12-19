@@ -68,6 +68,21 @@ Excel time that differs from the cutoff blocks approval. Expected Minutes
 compares the selected durations locally. A partial total cannot establish a
 match. Passing Score (0–100) appears only in the local report.
 
+### Assemble an Assessment from the library
+
+The designated operator (see **Create Company Modules**) can choose
+**Approve and assemble** after checking the selection and settings. Every
+Module needs a confirmed identity, question count and duration. Algobatch
+rechecks the workspace and records the attempt on this laptop before opening
+the form. It checks the visible slots, adds each Module by its library and ID,
+then compares the ordered selection, title, counts, minutes and settings.
+
+Review the open form yourself. Algobatch leaves Save to you and never opens
+invitations. If assembly stops, check the form before taking any further
+action. A local checkpoint prevents another attempt with the same title in
+this organization, even if Algobash issued no Assessment ID. An open form
+or checkpoint does not establish that a draft was saved or published.
+
 ## Preview an Assessment Workbook
 
 Open New Import to download the blank template or worked example. Keep the
