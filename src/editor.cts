@@ -32,7 +32,7 @@ export function approvedFields({ settings, questions }: Creation) {
 }
 
 type Operation =
-  | { kind: "create", existing: Set<string>, allocate?: () => Promise<void> }
+  | { kind: "create", existing: Set<string>, weighted: boolean, allocate: () => Promise<boolean>, blockedBeforeClick: () => void }
   | { kind: "reconcile", url: string }
 
 export async function runModule(page: Page, creation: Creation, operation: Operation,
@@ -40,7 +40,7 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
   const { settings } = creation
   const { questions, jobs } = approvedFields(creation)
   const expected: Record<string, string> = { ...settings, Minutes: String(Number(settings.Minutes)) }
-  const weighted = operation.kind === "reconcile" || operation.allocate ? weightedEditor(page) : undefined
+  const weighted = operation.kind === "reconcile" || operation.weighted ? weightedEditor(page) : undefined
   const form = weighted ? page.locator("body") : page.getByRole("form", { name: type })
   const field = (key: string) => form.getByLabel(key, { exact: true }).filter({ visible: true })
   const saved = /^(Module saved|Module saved successfully|Modul berhasil disimpan|Berhasil menyimpan modul)[.!]?$/i
@@ -69,8 +69,10 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       await confirmCompany(captured)
       return await reloadAndCompare(url)
     }
-    if (operation.allocate) await operation.allocate()
-    else await page.getByRole("button", { name: type }).click({ noWaitAfter: true })
+    if (await alerts.count() || !await operation.allocate()) {
+      operation.blockedBeforeClick()
+      return { state: "changed" }
+    }
     await page.waitForURL(target => !!editorId(target.href), { waitUntil: "commit" })
     url = page.url()
     const id = editorId(url)

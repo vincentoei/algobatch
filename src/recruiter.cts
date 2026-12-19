@@ -75,8 +75,8 @@ async function inspect(page: Page, identity: Identity, options: Inspection = {})
   return { state: "verified", identity, locale: moduleLanguage === assessmentLanguage ? moduleLanguage : "mixed" }
 }
 
-export class WorkspaceLimit extends Error {
-  constructor(readonly state: "quota" | "subscription" | "throttled") {
+export class WorkspaceBlock extends Error {
+  constructor(readonly state: "changed" | "quota" | "subscription" | "throttled") {
     super(state)
   }
 }
@@ -115,7 +115,9 @@ export class Recruiter {
 
   private async requireAvailability(page: Page) {
     const limit = await this.checkLimits(page)
-    if (limit) throw new WorkspaceLimit(limit)
+    if (limit) throw new WorkspaceBlock(limit)
+    // Searching the library navigates away and can erase a dashboard warning.
+    if (await page.locator('[role=alert]:visible,[role=alertdialog]:visible').count()) throw new WorkspaceBlock("changed")
   }
 
   private permitted(url: string) {
@@ -221,7 +223,7 @@ export class Recruiter {
     const wait = this.retryAt - Date.now()
     if (wait > 5000) {
       this.deferredDashboard = true
-      throw new WorkspaceLimit("throttled")
+      throw new WorkspaceBlock("throttled")
     }
     if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait))
     this.deferredDashboard = false
@@ -307,7 +309,7 @@ export class Recruiter {
   }
 
   async run(creation: Creation, operation:
-    | { kind: "create", existing: Set<string>, weighted: boolean }
+    | { kind: "create", existing: Set<string>, weighted: boolean, blockedBeforeClick: () => void }
     | { kind: "reconcile", url: string }, checkpoint: Checkpoint, progress?: Progress): Promise<CreationResult> {
     const weighted = operation.kind === "reconcile" || operation.weighted
     const { page, identity } = this
@@ -339,18 +341,32 @@ export class Recruiter {
     page.setDefaultTimeout(weighted ? 10000 : 4000)
     try {
       const allocate = async () => {
-        const { link, cards } = await companyMenu(page, verify, creation.settings.Name)
-        if (cards.some(card => card.name === creation.settings.Name)) throw Error()
-        await link.click({ trial: true })
-        this.allocating = true
-        await link.evaluate((node, target) => {
-          if (!(node instanceof HTMLAnchorElement) || node.href !== target || node.target ||
-            location.pathname !== "/modules" || !node.checkVisibility() || !node.isConnected) throw Error()
+        let control = page.getByRole("button", { name: /^(Multiple Choice|Pilihan Ganda)$/i })
+        if (weighted) {
+          const { link, cards } = await companyMenu(page, verify, creation.settings.Name)
+          if (cards.some(card => card.name === creation.settings.Name)) throw Error()
+          control = link
+        }
+        const url = page.url()
+        await control.click({ trial: true })
+        await verify()
+        this.allocating = weighted
+        // Playwright may wait for a control. Check for late alerts and click
+        // in the same browser task on both allocation paths.
+        return control.evaluate((node, { url, target }) => {
+          if (location.href !== url || !(node instanceof HTMLElement) || !node.isConnected ||
+            !node.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ||
+            node.closest(":disabled,[aria-disabled=true],[inert],[hidden],[aria-hidden=true]")) return false
+          if (target && (!(node instanceof HTMLAnchorElement) || node.href !== target || node.target ||
+            location.pathname !== "/modules")) return false
+          for (const alert of document.querySelectorAll('[role=alert],[role=alertdialog]')) {
+            if (alert.checkVisibility({ visibilityProperty: true }) && alert.getClientRects().length) return false
+          }
           node.click()
-        }, allocation)
+          return true
+        }, { url, target: weighted ? allocation : undefined })
       }
-      const task = operation.kind === "reconcile" ? operation :
-        { ...operation, allocate: weighted ? allocate : undefined }
+      const task = operation.kind === "reconcile" ? operation : { ...operation, allocate }
       const outcome = await runModule(page, creation, task, verify, (stage, url) => {
         this.allocating = false
         checkpoint(stage, url)

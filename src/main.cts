@@ -5,7 +5,7 @@ import { moduleNameKey, validateWorkbook } from "./workbook-validation.js"
 import { moduleKey } from "./module-key.js"
 import type { ExistingModule } from "./library.cjs"
 import { SessionStore } from "./session.js"
-import { Recruiter, WorkspaceLimit } from "./recruiter.cjs"
+import { Recruiter, WorkspaceBlock } from "./recruiter.cjs"
 import { chromium } from "playwright-core"
 import { parsePreset } from "./preset.js"
 import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, session } from "electron"
@@ -294,6 +294,12 @@ function registerRecruiter() {
             const key = creationKey(live.identity.organization, item.name)
             item.outcome = previousAttempt(key, fingerprint) ?? await recruiter.run(creation, {
               kind: "create", existing, weighted: !!live.reference,
+              blockedBeforeClick: () => withDatabase(db => {
+                // Only a confirmed non-click can release this intent. An
+                // uncertain dispatch must still prevent duplicate creation.
+                db.prepare("DELETE FROM module_creation WHERE target = ? AND fingerprint = ? AND stage = 'intent' AND url IS NULL")
+                  .run(key, fingerprint)
+              }),
             }, (stage, url) => {
               if (stage === "created") {
                 const id = editorId(url)!
@@ -310,7 +316,7 @@ function registerRecruiter() {
               publish()
             })
           } catch (error) {
-            item.outcome = { state: error instanceof WorkspaceLimit ? error.state : "error" }
+            item.outcome = { state: error instanceof WorkspaceBlock ? error.state : "error" }
           }
           if (!item.outcome || !["verified", "pending", "difference", "rejected"].includes(item.outcome.state)) {
             progress.stopped = true
@@ -352,7 +358,7 @@ function registerRecruiter() {
       results = []
       if (command === "openModule") return false
       if (command === "attempt" || command === "reconcile") return null
-      if (command === "createModule") return { state: error instanceof WorkspaceLimit ? error.state : "error" }
+      if (command === "createModule") return { state: error instanceof WorkspaceBlock ? error.state : "error" }
       return ["workspace", "search", "selection", "select"].includes(command) ? null : { state: "failed" }
     })
     return pending

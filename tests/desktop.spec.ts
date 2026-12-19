@@ -1036,6 +1036,14 @@ setTimeout(() => {
     return
   }
   if (sessionStorage.mode === "reference" && company) {
+    if (sessionStorage.menuAlert && query === "Logic 12") {
+      results.addEventListener("click", event => {
+        if (event.target.textContent === "Module Baru") {
+          document.body.insertAdjacentHTML("beforeend", '<p role=alertdialog>Dashboard changed</p>')
+          sessionStorage.alertShown = "yes"
+        }
+      })
+    }
     if (sessionStorage.weighted && (query === "Logic 12" || query === "")) {
       results.innerHTML = '<div><div><div title="Pilihan Ganda"></div><a href="'+location.search+'&show='+(sessionStorage.staleCard ? "other" : "fresh")+'"><p title="Logic 12">Logic 12</p></a></div></div>'
       if (query) return
@@ -1297,7 +1305,7 @@ test("Bahasa Indonesia preview offers verified reuse, revision and confirmed rem
   })
 })
 
-for (const outcome of ["wrong link", "verified", "saved without toast", "unrecognized notice", "late confirmation", "wrong key", "extra question", "unexpected A", "unexpected B"]) {
+for (const outcome of ["wrong link", "menu alert", "verified", "saved without toast", "unrecognized notice", "late confirmation", "wrong key", "extra question", "unexpected A", "unexpected B"]) {
   test("Single Module uses a read-only Company reference and checks " + outcome, async ({}, info) => {
     test.setTimeout(65000)
     const book = new ExcelJS.Workbook()
@@ -1329,6 +1337,7 @@ for (const outcome of ["wrong link", "verified", "saved without toast", "unrecog
       })
       if (outcome !== "wrong link") {
         if (outcome.startsWith("unexpected")) await changeDashboard(desktop, `sessionStorage.unexpected = "${outcome.at(-1)}"`)
+        if (outcome === "menu alert") await changeDashboard(desktop, 'sessionStorage.menuAlert = "yes"')
         if (outcome === "extra question") await changeDashboard(desktop, 'sessionStorage.extra = "yes"')
         if (outcome === "unrecognized notice") await changeDashboard(desktop, 'sessionStorage.otherNotice = "yes"')
         if (outcome === "late confirmation") await changeDashboard(desktop, 'sessionStorage.staleCard = sessionStorage.noToast = "yes"')
@@ -1336,6 +1345,14 @@ for (const outcome of ["wrong link", "verified", "saved without toast", "unrecog
         if (outcome === "wrong key") await changeDashboard(desktop, 'sessionStorage.wrongKey = "yes"')
         await click("Approve automation plan")
         await click("Create and verify module")
+        if (outcome === "menu alert") {
+          await expect(page.getByRole("alert")).toContainText("Workspace changed", { timeout: 15000 })
+          await changeDashboard(desktop, 'if (!sessionStorage.alertShown || sessionStorage.creates) throw Error("Unsafe allocation")')
+          await changeDashboard(desktop, 'delete sessionStorage.menuAlert')
+          await click("Check organization")
+          await expect(page.getByRole("button", { name: "Approve automation plan" })).toBeEnabled({ timeout: 12000 })
+          return
+        }
         if (outcome === "late confirmation") {
           await expect(page.getByRole("alert")).toContainText("Save confirmation", { timeout: 26000 })
           await expect(page.getByRole("link", { name: "Verified module" })).toHaveCount(0)
@@ -1715,6 +1732,9 @@ if (sessionStorage.mode === "preview") {
     choice.insertAdjacentHTML("beforebegin", '<button aria-haspopup="menu" aria-expanded="false">Module Baru</button>')
     choice.previousElementSibling.onclick = () => { choice.hidden = false }
   }
+  if (sessionStorage.batch === "dashboard alert" && sessionStorage.creates && location.pathname === "/") {
+    document.body.insertAdjacentHTML("afterbegin", '<p role=alert>Unexpected dashboard change</p>')
+  }
   choice.onclick = () => {
     sessionStorage.creates = Number(sessionStorage.creates || 0) + 1
     location.href = "/modules/edit/weighted?moduleId=new-" + sessionStorage.creates
@@ -2046,6 +2066,7 @@ test("Modules-only stops before allocation on workspace drift and reports in Bah
 })
 
 for (const [scenario, message] of [
+  ["dashboard alert", "Workspace changed"],
   ["rename", "Workspace changed"],
   ["library throttle", "Rate limited"],
   ["interrupted", "Question 1 · Answer · Expected B · Observed A"],
@@ -2054,11 +2075,11 @@ for (const [scenario, message] of [
     await batch(info, [2, 1, 1], scenario, async (page, desktop) => {
       const run = page.getByRole("region", { name: "Module progress" })
       await expect(run).toContainText("Batch 3 · Not started", { timeout: 15000 })
+      await changeDashboard(desktop, 'if (sessionStorage.creates !== "1") throw Error("Unexpected allocation")')
       await expect(run).toContainText(message)
       if (scenario === "interrupted") await expect(run).toContainText("Question 2 · Answer")
       if (scenario === "library throttle") await changeDashboard(desktop,
         'if (!sessionStorage.limited || performance.timeOrigin - Number(sessionStorage.limited) < 1900) throw Error("Early navigation")')
-      await changeDashboard(desktop, 'if (sessionStorage.creates !== "1") throw Error()')
     })
   })
 }
