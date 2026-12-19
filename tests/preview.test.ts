@@ -412,3 +412,11 @@ test("library-only assembly requires both creation and reuse permission", () => 
     expect(assemblyPlan(request, live.library, { ...live, operations })).toBeUndefined()
   }
 })
+
+test("compact Company card minutes are known even when questions are missing", () => {
+  const card = { ...first, metadata: "Pilihan Ganda · Dimiliki · 15m · Business Analyst" }
+  expect(assessmentPlan("Hiring", [card])).toMatchObject({ minutes: 15, partialMinutes: false, partialQuestions: true })
+  for (const metadata of ["1h 15m", "1h15m", "1.5m", "15ms", "15m · 20m"]) {
+    expect(assessmentPlan("Hiring", [{ ...card, metadata }]).partialMinutes).toBe(true)
+  }
+})

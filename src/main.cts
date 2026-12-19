@@ -343,18 +343,18 @@ function registerRecruiter() {
         progress.current = undefined
         return plan.modules.length === 1 ? progress.modules[0].outcome : { state: "batch", progress }
       }
-      if (command === "assessment") return recruiter.assessment()
-      if (command === "assemble") {
+      if (command === "assessment" || command === "assemble") {
         const status = await recruiter.check()
-        if (status.state !== "verified") return "blocked"
+        if (status.state !== "verified") throw Error()
         const { account, organization } = status.identity
-        if (account !== process.env.ALGOBATCH_OPERATOR) return "operator"
         const selected: Selection[] = withDatabase(db => {
           const row = db.prepare("SELECT value FROM preferences WHERE key = ?")
             .get(JSON.stringify(["assessment", account, organization]))
           return JSON.parse(String(row?.value))
         })
-        const plan = assemblyPlan(input, selected, await recruiter.assessment())
+        if (command === "assessment") return recruiter.assessment(selected)
+        if (account !== process.env.ALGOBATCH_OPERATOR) return "operator"
+        const plan = assemblyPlan(input, selected, await recruiter.assessment(selected))
         if (!plan || createHash("sha256").update(JSON.stringify(plan)).digest("hex") !== input.fingerprint) return "blocked"
         const key = JSON.stringify([organization, moduleNameKey(plan.settings.Title)])
         const intent = () => withDatabase(db => {

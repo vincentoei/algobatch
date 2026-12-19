@@ -2,13 +2,14 @@ import { AssessmentSettingsForm, SelectionReview } from "./assessment-settings-f
 import { assessmentReport, type Fields, type Review } from "./assessment-settings"
 import { useEffect, useState } from "react"
 import { planFingerprint } from "./preview"
-import { assemblyPlan, assessmentPlan, type AssessmentEvidence } from "./assessment"
+import { pickerReview, assemblyPlan, assessmentPlan, type AssessmentEvidence } from "./assessment"
 import { moduleKey } from "./module-key"
 import { Button } from "./components/ui/button"
 import type { Language, Selection } from "./preload.cjs"
 
 const copy = {
   en: {
+    picker: "Count available slots after approval, before editing. These are requested settings. Assembly stops if the form differs or has a scheduled start or deadline.",
     approve: "Approve and assemble", ready: "Ready for review in Algobash. Only you can save the assessment.",
     blocked: "Assembly stopped. Recheck the workspace, permissions and selection.",
     form: "Assembly stopped. Could not verify the form or capacity.",
@@ -28,6 +29,7 @@ const copy = {
     drag: "Drag to reorder", local: "Local preview only. No changes made in Algobash.",
   },
   id: {
+    picker: "Hitung slot yang tersedia setelah persetujuan, sebelum mengisi formulir. Penyusunan berhenti jika pengaturan berbeda, waktu mulai dijadwalkan, atau ada tenggat.",
     approve: "Setujui dan susun", ready: "Siap ditinjau di Algobash. Hanya Anda yang dapat menyimpan asesmen.",
     blocked: "Penyusunan dihentikan. Periksa kembali ruang kerja, izin, dan pilihan modul.",
     form: "Penyusunan dihentikan. Formulir atau kapasitas tidak dapat diverifikasi.",
@@ -78,7 +80,7 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
   language: Language, selected: Selection[], busy: boolean, arrange: (keys: string[]) => void
 }) {
   const t = copy[language]
-  const [review, setReview] = useState<Review>({})
+  const [requested, setReview] = useState<Review>({})
   const [fields, setFields] = useState<Fields>({})
   const [title, setTitle] = useState("")
   const [threshold, setThreshold] = useState<number>()
@@ -91,6 +93,7 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
   const current = check?.selection === selected
   const keys = selected.map(moduleKey)
   const plan = assessmentPlan(title, selected, live, threshold)
+  const review = live?.picker ? pickerReview(live, requested) : requested
   const { selections, ...toggles } = review
   const input = { ...fields, Title: title, ...toggles }
   const request = { fields: input, selections }
@@ -155,6 +158,7 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
         </div>
       </li>)}
     </ol>
+    {live?.picker && <p className="font-medium">{t.picker}</p>}
     {live && <AssessmentSettingsForm {...{ language, live, review, change, input }}
       edit={(key, value) => { setFields({ ...fields, [key]: value }); invalidate() }}
       report={assessmentReport(input, plan.minutes, plan.partialMinutes)} />}
@@ -163,12 +167,12 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
       <strong>{plan.questions} {t.questions}{partial(plan.partialQuestions)} · {plan.minutes} {t.min}{partial(plan.partialMinutes)}</strong>
       {plan.warning && <p className="text-amber-900">{t.warning} {threshold} {t.min}</p>}
       {failed && <p role="alert">{t.error}</p>}
-      {live && plan.capacity === undefined && <p role="alert">{t.unknown}</p>}
+      {live && !live.picker && plan.capacity === undefined && <p role="alert">{t.unknown}</p>}
       {plan.capacity !== undefined && keys.length > plan.capacity && <p role="alert">{t.exceeded} ({plan.capacity})</p>}
       {live && !plan.ready && keys.length > 0 && (plan.modules.includes(undefined) || !plan.capacity || keys.length > plan.capacity) &&
         <p>{t.retry}</p>}
       {current && plan.ready && (plan.partialMinutes || plan.partialQuestions) && <p>{t.incomplete}</p>}
-      {current && ready && !outcome && <p>{t.local}</p>}
+      {current && ready && !checking && !outcome && <p>{t.local}</p>}
       {current && outcome && <p role={outcome === "ready" ? "status" : "alert"}>{t[outcome]}
         {["form", "wrongTitle", "selection", "settings"].includes(outcome) && " " + t.recorded}</p>}
     </div>

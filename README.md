@@ -49,9 +49,17 @@ The warning threshold is saved locally and can also be changed in Settings.
 Partial totals include only the known values. The warning uses known minutes.
 
 Choose **Check assessment** to refresh library identities and check the
-workspace limit. Remove missing Modules or select replacements before
-previewing. An unknown limit blocks confirmation. The preview is local
-and makes no changes in Algobash.
+workspace limit. Compact cards show durations such as `15m`. Algobatch
+opens the selected Modules’ read-only details to verify question counts
+by ID. Remove missing Modules or select replacements before previewing.
+The preview makes no changes in Algobash.
+
+When **New Assessment** links to the Module picker, capacity and settings
+are visible only after approval. Review the requested settings first.
+Algobatch counts the visible numbered slots and checks the Assessment
+settings before editing. This picker supports immediate start with no
+deadline. Assembly stops if capacity is unknown or insufficient, or if
+the form or selected Module settings differ from the approved values.
 
 ### Review Assessment settings
 

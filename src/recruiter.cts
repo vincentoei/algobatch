@@ -1,9 +1,10 @@
-import { assembleAssessment } from "./assembly.cjs"
+import { assessmentControls, selectionControls } from "./assessment-controls.js"
+import { assembleAssessment, pickerLink } from "./assembly.cjs"
 import type { Assembly } from "./assessment.js"
 import { allocation, categoryField, companyMenu, closeAccount, readReference, referenceLink } from "./weighted.cjs"
 import { runModule, editorId, type Creation, type Checkpoint, type Progress } from "./editor.cjs"
 import { readControls } from "./workspace.cjs"
-import { searchLibrary } from "./library.cjs"
+import { searchLibrary, readSelection, type ExistingModule } from "./library.cjs"
 import type { CreationResult } from "./preload.cjs"
 import type { SessionStore } from "./session.js"
 import { chromium, type Browser, type ElementHandle, type Page } from "playwright-core"
@@ -191,6 +192,8 @@ export class Recruiter {
     }
     if (this.page.url() !== this.reviewUrl) this.reviewUrl = undefined
     let status: Status = this.denied ? { state: "blocked" } : await inspect(this.page, this.identity, {
+      // Like the library, the Module picker has an account menu but no organization heading.
+      library: this.verified && new URL(this.page.url()).searchParams.get("ca") === "create",
       openMenu: this.openMenu && !this.needsLogin, editor: !!this.reviewUrl,
       weighted: !!this.reviewUrl && !!process.env.ALGOBATCH_REFERENCE_MODULE,
     })
@@ -238,7 +241,7 @@ export class Recruiter {
       .first().waitFor({ timeout: 8000 })
   }
 
-  async search(query: string) {
+  async search(query: string, selected?: ExistingModule) {
     const { page, identity } = this
     if (!page || !identity || typeof query !== "string" || query.length > 250 ||
       (await this.check()).state !== "verified") throw Error("Invalid search")
@@ -253,7 +256,11 @@ export class Recruiter {
       }
     }
     try {
-      return await searchLibrary(page, verify, query)
+      if (!selected) return await searchLibrary(page, verify, query)
+      const [item] = await searchLibrary(page, verify, query, [selected.source], selected)
+      if (!item) return []
+      await closeAccount(page)
+      return [await readSelection(page, item)]
     } finally {
       if (new URL(page.url()).pathname === "/modules" && !this.needsLogin && !this.denied) {
         await this.returnToDashboard(page)
@@ -262,9 +269,18 @@ export class Recruiter {
     }
   }
 
-  async assessment() {
+  async assessment(selected: ExistingModule[]) {
     const page = this.page
     if (!page) throw Error("Offline")
+    const picker = pickerLink(page)
+    if (await picker.count() === 1) {
+      const library = []
+      for (const item of selected) library.push(...await this.search(item.name, item))
+      await this.requireAvailability(page)
+      if (await picker.count() !== 1) throw Error("Missing assessment link")
+      const choices = Object.fromEntries([...assessmentControls, ...selectionControls].map(name => [name, ["Yes", "No"]]))
+      return { identity: this.identity!, library, limits: {}, choices, operations: ["Assessment"], picker: true }
+    }
     const library = await this.search("")
     await this.requireAvailability(page)
     const { limits, choices, defaults, operations } = await readControls(page)

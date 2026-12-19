@@ -1,3 +1,4 @@
+import { assessmentPicker, Mismatch } from "./assessment-picker.cjs"
 import type { Frame, Locator, Page } from "playwright-core"
 import { moduleTotals, type Assembly } from "./assessment.js"
 import { assemblyButtons, assessmentControls, indonesianControls } from "./assessment-controls.js"
@@ -58,9 +59,13 @@ async function verifyLink(scope: Locator, selection: Selection) {
 
 export type AssemblyResult = "ready" | "previous" | "form" | "wrongTitle" | "selection" | "settings"
 
+export function pickerLink(page: Page) {
+  return page.locator('a[href="/modules?ca=create"]' + usable).filter({ hasText: /^(Asesmen Baru|New Assessment)$/i })
+}
+
 export async function assembleAssessment(page: Page, plan: Assembly, verify: () => Promise<void>,
   intent: () => number | bigint, checkpoint: (id?: string) => void): Promise<AssemblyResult> {
-  const open = page.getByRole("button", { name: new RegExp("^(" + assemblyButtons.Assessment.join("|") + ")$", "i") })
+  const open = plan.workspace.picker ? pickerLink(page) : page.getByRole("button", { name: new RegExp("^(" + assemblyButtons.Assessment.join("|") + ")$", "i") })
     .and(page.locator(usable))
   await open.click({ trial: true, timeout })
   await verify()
@@ -94,16 +99,13 @@ export async function assembleAssessment(page: Page, plan: Assembly, verify: () 
     await open.click({ timeout })
     await page.waitForURL(url => url.searchParams.get("ca") === "create", { timeout })
     if (!remote) checkpoint()
+    if (plan.workspace.picker) return await assessmentPicker(page, plan, guard).fill()
     return await populate(page, plan, guard)
   } catch (error) {
     return error instanceof Mismatch ? error.field : "form"
   } finally {
     page.off("framenavigated", capture)
   }
-}
-
-class Mismatch extends Error {
-  constructor(readonly field: "selection" | "settings" | "wrongTitle") { super(field) }
 }
 
 async function populate(page: Page, plan: Assembly, verify: () => Promise<void>): Promise<"ready"> {

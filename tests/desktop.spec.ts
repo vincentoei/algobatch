@@ -686,8 +686,59 @@ test("failed autosave keeps edits visible and the next save recovers them until 
   })
 })
 
+const pickerFixture = `<script>
+sessionStorage.opened = Number(sessionStorage.opened || 0) + 1
+const problem = sessionStorage.problem
+const size = problem === "small" ? 1 : problem === "empty" ? 0 : 15
+const flags = labels => labels.map(label=>'<label><input type=checkbox '+(label.startsWith("Kerjakan") ? "checked" : "")+'>'+label+'</label>').join("")
+document.body.insertAdjacentHTML("beforeend",
+  '<div id="panel"><div><div><input aria-label="Judul Ujian" value="Untitled Test"></div><button>Sekarang</button><button>Tdk. ada deadline</button></div>' +
+  '<button type=button onclick="list.hidden=false; config.hidden=true">1 Modul</button><div id="list"><div id="rows"></div></div>' +
+  '<button type=button onclick="list.hidden=true; config.hidden=false">2 Konfigurasi</button><div hidden id="config"><div>' +
+  flags(["Snapshot webcam","Snapshot layar","Layar penuh","Tautan unik untuk setiap peserta","Kerjakan modul secara berurutan",
+     "AI SummarizationNEW","Hanya Desktop/PC","Izinkan peserta melihat nilainya"]) +
+  '</div></div><div><button onclick="sessionStorage.published=1;location.href=&quot;/invitations&quot;">Simpan</button></div></div>' +
+  '<button id="source">Semua Grup</button><button hidden id="company">Perusahaan</button><input placeholder="Cari"><section id="cards"></section>')
+const picked = []
+const search = document.querySelector("[placeholder=Cari]")
+const url = new URL(location.href)
+function render() {
+  const order = problem === "wrong order" && picked.length === 2 ? [...picked].reverse() : picked
+  rows.innerHTML = order.map(id=>'<div><button type=button><p>Pair</p></button><p>15m</p><p>'+(id==="mc"?2:1)+' Soal</p>' +
+    '<button aria-label="Pengaturan" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden"></button>' +
+    '<div hidden>'+(id==="mc"?flags(["Acak urutan pertanyaan","Acak urutan pilihan","Izinkan jawaban kosong"]):"")+'</div></div>').join("") +
+    Array.from({length:size},(_,i)=>'<div '+(i<picked.length?"hidden":"")+'><div>#'+(i+1)+' Slot modul</div></div>').join("")
+  if(problem==="proctoring" && picked.length===2) config.querySelector("input").checked=true
+}
+render()
+source.onclick=()=>company.hidden=false
+company.onclick=()=>{
+  company.hidden=true
+  source.innerText="Perusahaan"
+  url.searchParams.set("group","company")
+  history.replaceState({}, "", url)
+}
+search.oninput=()=>{
+  url.searchParams.set("search",search.value)
+  history.replaceState({}, "", url)
+  cards.innerHTML=""
+  for(const id of ["essay","mc"]) {
+    const row=document.createElement("div")
+    row.innerHTML='<div><a href="'+location.search+'&show='+id+'"><p title="Pair">Pair</p></a></div><div><button aria-label="Gunakan modul"></button></div>'
+    cards.append(row)
+    row.querySelector("button").onclick=()=>{
+      picked.push(id)
+      sessionStorage.added=picked.join(",")
+      url.searchParams.append("mod",problem==="identity"?"wrong":id)
+      history.replaceState({}, "",url)
+      render()
+    }
+  }
+}
+</script>`
+
 async function dashboardFixture(desktop: ElectronApplication) {
-  await desktop.evaluate(({ app }, { library, editor }) => {
+  await desktop.evaluate(({ app }, { library, editor, picker }) => {
     const load = process.getBuiltinModule("module").createRequire(app.getAppPath() + "/package.json")
     const { chromium } = load("playwright-core") as typeof import("playwright-core")
     const launch = chromium.launch.bind(chromium)
@@ -733,6 +784,8 @@ async function dashboardFixture(desktop: ElectronApplication) {
                 document.querySelector("[aria-label=Organization]").remove()
               } else if (sessionStorage.librarySession) {
                 dashboard()
+                if (sessionStorage.mode === "picker") document.body.insertAdjacentHTML("beforeend",
+                  '<a href="/modules?ca=create"><span>Asesmen Baru</span></a>')
                 if (sessionStorage.mode === "preview") document.body.insertAdjacentHTML("beforeend",
                   '<input type="number" aria-label="' + (sessionStorage.capacityLabel || "Modules") + '" max="' + (sessionStorage.capacity || 3) + '">' +
                   '<button>Pilihan Ganda</button><input type="number" aria-label="Minutes" max="25">' +
@@ -760,14 +813,14 @@ async function dashboardFixture(desktop: ElectronApplication) {
                 }
                 if (sessionStorage.mode === "switch") document.querySelector("[aria-label=Organization]").textContent = "Other"
               }
-              </script>${url.pathname === "/modules" ? library : editor}</body></html>`,
+              </script>${url.pathname === "/modules" ? (url.searchParams.has("ca") ? picker : library) : editor}</body></html>`,
           })
         })
         context.on("page", page => Object.assign(globalThis, { recruiterPage: page }))
       })
       return browser
     }
-  }, { library: libraryFixture, editor: editorFixture })
+  }, { library: libraryFixture, editor: editorFixture, picker: pickerFixture })
 }
 
 async function recruiterClick(desktop: ElectronApplication, text: string) {
@@ -1062,6 +1115,22 @@ setTimeout(() => {
     results.innerHTML += '<div><div><div title="Pilihan Ganda"></div><a href="'+location.search+'&show=m1"><p title="Synthetic">Synthetic</p></a></div></div>' +
       '<button onclick="this.nextSibling.hidden=!this.nextSibling.hidden">Module Baru</button><a hidden href="/modules/edit/weighted">Pilihan Ganda</a>' +
       (params.get("show") ? '<a href="/modules/edit/weighted?moduleId='+(sessionStorage.wrongLink ? "m2" : "m1")+'">Edit</a>' : '')
+    return
+  }
+  if (sessionStorage.mode === "picker") {
+    if (!company) { results.innerHTML = "<p>No modules found</p>"; return }
+    results.innerHTML = ["essay","mc"].map(id =>
+      '<div><div><div title="'+(id==="mc"?"Pilihan Ganda":"Esai dan Papan Tulis")+'"></div>' +
+      '<a href="'+location.search+'&show='+id+'"><p title="Pair">Pair</p></a></div><p>Dimiliki</p><p>15m</p></div>').join("")
+    for (const link of results.querySelectorAll("a")) link.onclick = event => {
+      event.preventDefault()
+      history.pushState({}, "", link.href)
+      const id = new URL(link.href).searchParams.get("show")
+      const target = sessionStorage.problem === "wrong detail" ? "other" : id
+      results.insertAdjacentHTML("afterend", '<div role="dialog"><h1>Pair</h1><a href="/modules/view/weighted?moduleId='+target+'">Pratinjau modul</a>' +
+        '<table><tr><td>DURASI</td><td>15m</td></tr><tr><td># SOAL</td><td id="count"></td></tr></table></div>')
+      setTimeout(()=>document.querySelector("#count").innerText = (id==="mc"?2:1)+" Soal",80)
+    }
     return
   }
   if (query === null || !'Untitled Module'.includes(query)) {
@@ -2514,3 +2583,58 @@ test("an interrupted assessment opening retains intent and blocks a second creat
     await changeDashboard(desktop, 'if (sessionStorage.opened !== "1") throw Error("Repeated creation")')
   })
 })
+
+async function checkPicker(page: Page, desktop: ElectronApplication, problem = "") {
+  await desktop.evaluate(() => { process.env.ALGOBATCH_OPERATOR = "ada@example.test" })
+  await connectPreview(page, desktop)
+  await changeDashboard(desktop, `sessionStorage.mode = "picker"; sessionStorage.problem = ${JSON.stringify(problem)}`)
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  await button("Module Library").click()
+  await page.getByLabel("Assessment title").fill("Synthetic pair")
+  await button("Search modules").click()
+  for (const id of ["mc", "essay"]) {
+    const card = page.getByRole("article").filter({ hasText: "Company · " + id })
+    await card.getByRole("checkbox").check()
+    await card.getByRole("button").click()
+    await expect(page.getByText("Selected · Company · " + id, { exact: true })).toBeVisible()
+  }
+  await expect(page.getByText("0 questions (partial) · 30 min", { exact: true })).toBeVisible()
+  await button("Check assessment").click()
+  await expect(button("Check assessment")).toBeEnabled({ timeout: 10000 })
+  await changeDashboard(desktop, 'if (location.search.includes("ca=create") || sessionStorage.opened) throw Error("Early opening")')
+  return button
+}
+
+test("compact picker reads delayed counts by detail identity before approval", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await checkPicker(page, desktop)
+    await expect(page.getByText("3 questions · 30 min", { exact: true })).toBeVisible()
+  })
+})
+
+test("compact picker rejects a different identity in a same-name detail dialog", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    const button = await checkPicker(page, desktop, "wrong detail")
+    await expect(page.getByText(/Could not check the workspace/)).toBeVisible()
+    await expect(button("Approve and assemble")).toHaveCount(0)
+  })
+})
+
+for (const problem of ["", "small", "empty", "identity", "wrong order", "proctoring"]) {
+  test("compact picker checks numbered slots and ordered identities · " + (problem || "success"), async ({}, info) => {
+    await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+      const button = await checkPicker(page, desktop, problem)
+      await expect(page.getByText(/Count available slots/)).toBeVisible()
+      await page.getByLabel("Webcam", { exact: true }).selectOption("No")
+      await page.getByLabel("Screen", { exact: true }).selectOption("No")
+      await button("Check assessment").click()
+      await button("Approve and assemble").click({ timeout: 8000 })
+      await expect(page.getByText(problem ? /Assembly stopped/ : /Ready for review/)).toBeVisible({ timeout: 12000 })
+      const added = ["small", "empty"].includes(problem) ? "" : problem === "identity" ? "mc" : "mc,essay"
+      await changeDashboard(desktop, `
+        if (sessionStorage.opened !== "1" || sessionStorage.published || (sessionStorage.added || "") !== "${added}") throw Error("Unexpected action")
+        if (!sessionStorage.added && document.querySelector('[aria-label="Judul Ujian"]').value !== "Untitled Test") throw Error("Premature title")
+      `)
+    })
+  })
+}

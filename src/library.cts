@@ -91,7 +91,7 @@ export async function readPage(page: Page, verify: () => Promise<void>, target: 
 }
 
 export async function searchLibrary(page: Page, verify: () => Promise<void>, query: string,
-  sources: ExistingModule["source"][] = ["company", "algobash"]) {
+  sources: ExistingModule["source"][] = ["company", "algobash"], selected?: ExistingModule) {
   const target = new URL("/modules", page.url())
   const found = new Map<string, ExistingModule>()
   for (const source of sources) {
@@ -109,6 +109,10 @@ export async function searchLibrary(page: Page, verify: () => Promise<void>, que
         pageKeys.add(key)
         found.set(key, card)
       }
+      if (selected && found.has(moduleKey(selected))) {
+        const item = found.get(moduleKey(selected))!
+        return item.name === selected.name ? [item] : []
+      }
       if (cards.length && found.size === before) throw Error("Repeated page")
       const pagination = page.getByRole("navigation", { name: /pagination|halaman/i })
       const controls = await pagination.count() ? pagination : page
@@ -119,5 +123,36 @@ export async function searchLibrary(page: Page, verify: () => Promise<void>, que
     }
   }
   await verify()
-  return [...found.values()]
+  return selected ? [] : [...found.values()]
+}
+
+// Match the entire ID even when two same-name cards share a prefix.
+export function moduleAnchor(page: Page, item: ExistingModule) {
+  if (!/^[\w-]+$/.test(item.id)) throw Error("Invalid identity")
+  return page.locator(`a:is([href$="show=${item.id}"],[href*="show=${item.id}&"]):visible`).filter({
+    has: page.locator("p[title]:visible").and(page.getByText(item.name, { exact: true })),
+  })
+}
+
+// Compact cards omit the question count. The read-only detail dialog loads
+// that cell asynchronously, after both the heading and the duration appear.
+export async function readSelection(page: Page, item: ExistingModule) {
+  const link = moduleAnchor(page, item)
+  const href = new URL(await link.evaluate(node => (node as HTMLAnchorElement).href, undefined, { timeout }))
+  const current = new URL(page.url())
+  if (href.pathname !== "/modules" || moduleId(href.href, current.origin) !== item.id ||
+    href.searchParams.getAll("group").join() !== item.source || href.searchParams.has("ca")) throw Error("Wrong detail")
+  await link.click({ timeout })
+  const dialog = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: item.name, exact: true }) })
+  const value = (key: RegExp) => dialog.getByRole("row").filter({ has: page.getByText(key) }).locator("td:visible").last()
+  const count = value(/^#\s*(Soal|Questions?)$/i).filter({ hasText: /^\s*[1-9]\d*\s+(Soal|Questions?)\s*$/i })
+  const questions = await count.innerText({ timeout })
+  const duration = await value(/^(Durasi|Duration)$/i).innerText({ timeout })
+  const preview = dialog.locator('a[href*="/modules/view/"][href*="moduleId="]:visible')
+  const id = moduleId(await preview.evaluate(node => (node as HTMLAnchorElement).href, undefined, { timeout }), current.origin)
+  const detail = new URL(page.url())
+  if (id !== item.id || detail.origin !== current.origin || detail.pathname !== "/modules" || detail.searchParams.getAll("show").join() !== id ||
+    detail.searchParams.get("group") !== item.source || !item.metadata.split(" · ").includes(duration.trim()) ||
+    await page.locator("[data-onboarding]:visible,[data-tutorial]:visible,[data-demo]:visible").count()) throw Error("Unverified detail")
+  return { ...item, metadata: item.metadata + " · " + questions.trim() }
 }

@@ -1,9 +1,10 @@
-import { assessmentSettings, selectionSettings, type Fields, type Review } from "./assessment-settings.js"
+import { additional, selectionControls, sequence } from "./assessment-controls.js"
+import { multipleChoice, assessmentSettings, selectionSettings, type Fields, type Review } from "./assessment-settings.js"
 import { moduleKey } from "./module-key.js"
 import type { ExistingModule } from "./library.cjs"
 import type { Workspace } from "./workspace.cjs"
 
-export type AssessmentEvidence = Pick<Workspace, "library" | "limits" | "choices" | "defaults" | "identity" | "operations">
+export type AssessmentEvidence = Pick<Workspace, "library" | "limits" | "choices" | "defaults" | "identity" | "operations"> & { picker?: boolean }
 
 function total(modules: (ExistingModule | undefined)[], pattern: RegExp) {
   let value = 0
@@ -17,14 +18,14 @@ function total(modules: (ExistingModule | undefined)[], pattern: RegExp) {
 }
 
 export function moduleMinutes(modules: (ExistingModule | undefined)[]) {
-  return total(modules, /(?<![\w.,-])(\d+)\s*(?:min(?:ute)?s?|menit)\b/gi)
+  return total(modules, /(?<![\w.,-])(?<!\d\s*(?:h|hours?|jam)\s*)(\d+)\s*(?:min(?:ute)?s?|menit|m)\b/gi)
 }
 
-export function assessmentPlan(title: string, selected: ExistingModule[], live?: Pick<AssessmentEvidence, "library" | "limits">, threshold?: number) {
+export function assessmentPlan(title: string, selected: ExistingModule[], live?: Pick<AssessmentEvidence, "library" | "limits" | "picker">, threshold?: number) {
   const library = live && new Map(live.library.map(item => [moduleKey(item), item]))
   const modules = selected.map(item => library ? library.get(moduleKey(item)) : item)
   const capacity = live?.limits.Modules
-  const ready = capacity !== undefined && modules.length <= capacity && !!title.trim() &&
+  const ready = (capacity === undefined ? !!live?.picker : modules.length <= capacity) && !!title.trim() &&
     modules.length > 0 && modules.every(Boolean)
   const totals = moduleTotals(modules)
   return {
@@ -42,13 +43,23 @@ export function moduleTotals(modules: (ExistingModule | undefined)[]) {
   }
 }
 
+// These are requested conditions, never evidence of the workspace defaults.
+export function pickerReview(live: AssessmentEvidence, review: Review): Review {
+  const selections: Record<string, Fields> = {}
+  for (const item of live.library.filter(item => multipleChoice(item.type))) {
+    const key = moduleKey(item)
+    selections[key] = { ...Object.fromEntries(selectionControls.map(name => [name, "No"])), ...review.selections?.[key] }
+  }
+  return { [sequence]: "Yes", ...Object.fromEntries(additional.map(name => [name, "No"])), ...review, selections }
+}
+
 export type AssemblyInput = { fields: Fields, selections?: Review["selections"] }
 
 export function assemblyPlan({ fields, selections }: AssemblyInput, selected: ExistingModule[], live: AssessmentEvidence) {
   const plan = assessmentPlan(fields.Title, selected, live)
   const checked = assessmentSettings(fields, live)
   if (!plan.ready || plan.partialMinutes || plan.partialQuestions || checked.issues.length ||
-    !live.operations.includes("Assessment") || !live.operations.includes("Reuse") ||
+    !live.operations.includes("Assessment") || (!live.picker && !live.operations.includes("Reuse")) ||
     new Set(selected.map(moduleKey)).size !== selected.length) return
   const modules = []
   for (const item of plan.modules) {
