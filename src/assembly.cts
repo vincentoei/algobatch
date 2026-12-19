@@ -32,13 +32,12 @@ async function toggles(scope: Locator, settings: Fields, apply: boolean, compari
       const labels = value === "Yes" ? ["Yes", "Ya"] : ["No", "Tidak"]
       const matches = await control.locator("option:enabled:not([hidden])").evaluateAll((options, labels) =>
         (options as HTMLOptionElement[]).filter(option => labels.includes(option.label.trim()))
-          .map(option => ({ index: option.index, selected: option.selected })), labels)
+          .map(option => ({ index: option.index, selected: option.selected, label: option.label.trim() })), labels)
       if (matches.length !== 1) throw new Mismatch("settings")
       if (apply) await control.selectOption({ index: matches[0].index }, { timeout })
       else {
         if (!matches[0].selected) throw new Mismatch("settings")
-        const actual = await control.evaluate(node => (node as HTMLSelectElement).selectedOptions[0].label)
-        comparisons?.push({ field: key, expected: value, actual, position })
+        comparisons?.push({ field: key, expected: value, actual: matches[0].label, position })
       }
     } else throw new Mismatch("settings")
   }

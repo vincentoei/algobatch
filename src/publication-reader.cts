@@ -1,4 +1,5 @@
-import type { Locator, Page } from "playwright-core"
+import { moduleKey } from "./module-key.js"
+import type { Frame, Locator, Page } from "playwright-core"
 import { reconcilePublication, type PublicationTarget } from "./publication.js"
 
 const listUrl = "https://team2.algobash.com/assessments"
@@ -26,8 +27,8 @@ async function moduleOrder(main: Locator) {
     const source = url.searchParams.getAll("group").join()
     const id = url.searchParams.getAll("show").join()
     if (url.origin !== new URL(listUrl).origin || url.pathname !== "/modules" ||
-      !["algobash", "company"].includes(source) || !/^[\w-]+$/.test(id)) throw Error("Unknown module")
-    keys.push(source + ":" + id)
+      (source !== "algobash" && source !== "company") || !/^[\w-]+$/.test(id)) throw Error("Unknown module")
+    keys.push(moduleKey({ source, id }))
   }
   return keys
 }
@@ -65,4 +66,33 @@ export async function readPublication(page: Page, target: PublicationTarget, ver
   const detail = { id: detailId(page.url())!, title: title.trim(), ...await summary(main), modules: await moduleOrder(main) }
   await guard(detailUrl)
   return reconcilePublication(target, list, detail)
+}
+
+// A form without a draft ID can acquire one only through the direct redirect
+// following a human decision. The gesture itself never determines the outcome.
+export async function observeDecision(page: Page, formUrl: string, picker: boolean) {
+  let decision: { time: number, save: boolean } | undefined
+  let redirect: string | undefined
+  await page.exposeBinding("algobatchDecision", ({ frame }, save: boolean) => {
+    if (frame === page.mainFrame() && frame.url() === formUrl) decision = { time: Date.now(), save }
+  })
+  await page.evaluate(picker => {
+    const title = document.querySelector('input:is([aria-label="Judul Ujian"],[aria-label="Assessment title"],[aria-label="Judul asesmen"])')
+    const scope = picker ? title?.parentElement?.parentElement?.parentElement : title?.closest("form")
+    scope?.addEventListener("click", event => {
+      if (!event.isTrusted || !(event.target instanceof Element)) return
+      const button = event.target.closest("button")
+      const label = button?.innerText.trim() ?? ""
+      if (!/^(Save|Simpan|Cancel(?: assessment)?|Batal)$/i.test(label)) return
+      const observer = window as unknown as { algobatchDecision: (save: boolean) => void }
+      observer.algobatchDecision(/^(Save|Simpan)$/i.test(label))
+    }, { capture: true, passive: true })
+  }, picker)
+  const observe = (frame: Frame) => {
+    if (frame !== page.mainFrame() || frame.url() === formUrl) return
+    page.off("framenavigated", observe)
+    if (decision && Date.now() - decision.time < 30000) redirect = detailId(frame.url())
+  }
+  page.on("framenavigated", observe)
+  return () => ({ redirect, save: decision?.save, waiting: decision && Date.now() - decision.time >= 2000 })
 }

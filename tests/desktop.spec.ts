@@ -855,7 +855,7 @@ async function dashboardFixture(desktop: ElectronApplication) {
               </script>${url.pathname === "/modules" ? (url.searchParams.has("ca") ? picker : library) : editor}</body></html>`,
           })
         })
-        context.on("page", page => Object.assign(globalThis, { recruiterPage: page }))
+        context.once("page", page => Object.assign(globalThis, { recruiterPage: page }))
       })
       return browser
     }
@@ -1659,16 +1659,17 @@ for (const [scenario, message] of [
 
 const editorFixture = `<script>
 if (location.pathname === "/assessments") {
+  dashboard()
   const detail = new URLSearchParams(location.search).get("assessmentId")
-  const status = sessionStorage.cancelled ? "Draf" : "Aktif"
+  const status = localStorage.cancelled ? "Draf" : "Aktif"
   const summary = '<span aria-label="Status">'+status+'</span><span aria-label="Durasi">30 menit</span>'
   if (detail) {
-    sessionStorage.views = Number(sessionStorage.views || 0) + 1
+    localStorage.views = Number(localStorage.views || 0) + 1
     document.body.insertAdjacentHTML("beforeend", '<main><h1>Hiring / April</h1>'+summary+
       '<ol aria-label="Modul"><li><a href="/modules?group=company&show=m1">Untitled Module</a></li>'+
       '<li><a href="/modules?group=algobash&show=m10">Untitled Module</a></li></ol></main>')
   } else {
-    const id = sessionStorage.wrong ? "draft170" : "draft17"
+    const id = localStorage.wrong ? "draft170" : "draft17"
     document.body.insertAdjacentHTML("beforeend", '<main><article><a href="/assessments?assessmentId='+id+'">Hiring / April</a>'+summary+'</article></main>')
   }
 }
@@ -1690,14 +1691,14 @@ if (sessionStorage.assembly && location.pathname === "/") {
     const form = document.querySelector("form")
     form.insertAdjacentHTML("beforeend", '<button type="button">Cancel assessment</button>')
     form.lastChild.onclick = () => {
-      sessionStorage.cancelled = "1"
+      localStorage.cancelled = "1"
       location.href = "/assessments?assessmentId=draft17"
     }
-    if (fault === "publication") {
+    if (fault === "publication" || fault === "stayed") {
       form.onsubmit = event => {
         event.preventDefault()
         sessionStorage.saves = Number(sessionStorage.saves || 0) + 1
-        setTimeout(() => location.href = "/assessments?assessmentId=draft17", 1200)
+        if (fault !== "stayed") setTimeout(() => location.href = "/assessments?assessmentId=draft17", 1200)
       }
     }
     const results = form.querySelector("section")
@@ -2673,7 +2674,11 @@ test("Bahasa Indonesia assembly keeps an unsaved form without a remote identity"
     await page.getByText("Bandingkan formulir terverifikasi").click()
     await expect(page.getByRole("row").filter({ hasText: "Kamera" })).toHaveText("KameraTidakTidak")
     await recruiterClick(desktop, "Cancel assessment")
-    await expect(page.getByText("Dikonfirmasi belum diterbitkan")).toBeVisible()
+    await expect(page.getByText("Dikonfirmasi belum diterbitkan draft17")).toBeVisible()
+    const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"), { readOnly: true })
+    try {
+      expect(db.prepare("SELECT stage, remote_id FROM assessment_attempts").get()).toEqual({ stage: "unpublished", remote_id: "draft17" })
+    } finally { db.close() }
     await changeDashboard(desktop, 'if (sessionStorage.published) throw Error("Unexpected Save")')
   })
 })
@@ -2972,18 +2977,49 @@ test("human Save redirects late, wrong list identity requires read-only recheck"
   await withDesktop(info.outputPath("profile"), async (page, desktop) => {
     await (await prepareAssembly(page, desktop, "publication")).click()
     await expect(page.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 12000 })
-    await changeDashboard(desktop, 'if (sessionStorage.saves) throw Error("Automated Save"); sessionStorage.wrong = "1"')
+    await changeDashboard(desktop, 'if (sessionStorage.saves) throw Error("Automated Save"); localStorage.wrong = "1"')
     await recruiterClick(desktop, "Simpan")
     await page.getByRole("button", { name: "Check publication", exact: true }).click({ timeout: 1000 })
     await expect(page.getByText(/Assessment published/)).toHaveCount(0)
     await expect(page.getByText(/Publication unconfirmed/)).toBeVisible({ timeout: 6000 })
     await expect.poll(() => desktop.evaluate(async () => {
       const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
-      return recruiterPage.evaluate(() => sessionStorage.views).catch(() => undefined)
-    })).toBe("2")
-    await changeDashboard(desktop, 'delete sessionStorage.wrong')
+      return recruiterPage.evaluate(() => localStorage.views).catch(() => undefined)
+    })).toBe("3")
+    await changeDashboard(desktop, 'delete localStorage.wrong')
     await page.getByRole("button", { name: "Recheck publication" }).click()
     await expect(page.getByText(/Assessment published/)).toBeVisible()
-    await changeDashboard(desktop, 'if (sessionStorage.saves !== "1" || Number(sessionStorage.views) < 2) throw Error("Expected one Save and fresh detail")')
+    await changeDashboard(desktop, 'if (sessionStorage.saves !== "1" || Number(localStorage.views) < 2) throw Error("Expected one Save and fresh detail")')
+  })
+})
+
+test("an unrelated matching detail after an identity-free review cannot confirm publication", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await (await prepareAssembly(page, desktop, "no identity")).click()
+    await expect(page.getByText(/Ready for review/)).toBeVisible({ timeout: 12000 })
+    await changeDashboard(desktop, 'location.href = "/assessments?assessmentId=draft17"')
+    await expect(page.getByText(/Publication unconfirmed/)).toBeVisible()
+    await page.getByRole("button", { name: "Recheck publication" }).click()
+    await expect(page.getByText(/Publication unconfirmed/)).toBeVisible()
+  })
+})
+
+test("a missed redirect can be checked without disturbing the form and closure retains confirmation", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await (await prepareAssembly(page, desktop, "stayed")).click()
+    await expect(page.getByText(/Ready for review/)).toBeVisible({ timeout: 12000 })
+    await recruiterClick(desktop, "Simpan")
+    await expect(page.getByText(/Assessment published/)).toBeVisible({ timeout: 8000 })
+    await changeDashboard(desktop, 'if (!document.querySelector("form") || sessionStorage.saves !== "1") throw Error("Form lost or resubmitted")')
+    await desktop.evaluate(async () => {
+      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+      await recruiterPage.close()
+    })
+    await expect(page.getByText(/Could not check Algobash/)).toBeVisible()
+    await expect(page.getByText(/Assessment published/)).toBeVisible()
+    const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"), { readOnly: true })
+    try {
+      expect(db.prepare("SELECT stage, remote_id FROM assessment_attempts").get()).toEqual({ stage: "published", remote_id: "draft17" })
+    } finally { db.close() }
   })
 })

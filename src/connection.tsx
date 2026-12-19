@@ -81,18 +81,21 @@ export function Connection({ language, library, onVerified, hidden }: { hidden: 
         </label>)}
       <Button disabled={busy}>{busy ? t.waiting : t.connect}</Button>
     </form> : <div className="flex items-center justify-between gap-4">
-      <p role="status" className="break-all">{status.state === "verified"
-        ? [t.verified, status.identity.organization, status.identity.account,
-          status.locale === "mixed" ? "Bahasa Indonesia / English" : status.locale === "id" ? "Bahasa Indonesia" : "English"].join(" · ")
-        : status.state === "review" && status.publication && status.publication.outcome !== "ready"
-          ? t[status.publication.outcome] : t[status.state]}</p>
+      <div>
+        {status.state !== "review" && <p role="status" className="break-all">{status.state === "verified"
+          ? [t.verified, status.identity.organization, status.identity.account,
+            status.locale === "mixed" ? "Bahasa Indonesia / English" : status.locale === "id" ? "Bahasa Indonesia" : "English"].join(" · ")
+          : t[status.state]}</p>}
+        {status.publication && <p role="status" className="font-medium">
+          {status.publication.outcome === "ready" ? t.review : t[status.publication.outcome]} {status.publication.id}
+        </p>}
+      </div>
       <Button disabled={busy} className="shrink-0" onClick={() => update(window.recruiter.signOut())}>{t.signOut}</Button>
     </div>}
-    {status.publication && ["ready", "unconfirmed"].includes(status.publication.outcome) && <>
-      {status.state !== "review" && <p role="alert">{t.unconfirmed}</p>}
-      <Button className="mt-2" disabled={busy} onClick={() => update(window.recruiter.recheckPublication())}
-        >{status.publication.outcome === "ready" ? t.check : t.recheck}</Button>
-    </>}
+    {status.publication && ["ready", "unconfirmed"].includes(status.publication.outcome) &&
+      <Button className="mt-2" disabled={busy} onClick={() => update(window.recruiter.recheckPublication())}>
+        {status.publication.outcome === "ready" ? t.check : t.recheck}
+      </Button>}
     {status.publication && <details className="mt-3">
       <summary className="cursor-pointer font-medium text-teal-800">{t.compare}</summary>
       <table className="mt-2 w-full table-fixed text-left text-sm wrap-anywhere">
@@ -101,7 +104,9 @@ export function Connection({ language, library, onVerified, hidden }: { hidden: 
           <tr key={index} className="border-t align-top">
             <th className="py-2 font-medium">{position && position + ". "}{label(field, language)}</th>
             {[expected, actual].map((value, i) => <td className="p-2" key={i}>
-              {field === "Title" ? value : label(value, language) || "—"}
+              {field === "Title" ? value : field === "Module"
+                ? value.replace(/ Q$/, language === "id" ? " soal" : " questions")
+                : label(value, language) || "—"}
             </td>)}
           </tr>)}</tbody>
       </table>

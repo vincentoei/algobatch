@@ -259,7 +259,7 @@ async function assemble(recruiter: Recruiter, plan: Assembly, fingerprint: strin
     if (db.prepare(`UPDATE assessment_attempts SET stage = ?, remote_id = COALESCE(?, remote_id)
       WHERE key = ? AND fingerprint = ?`).run(stage, id ?? null, key, fingerprint).changes !== 1) throw Error()
   })
-  const result = await recruiter.assemble(plan, intent, id => checkpoint("opened", id))
+  const result = await recruiter.assemble(plan, intent, checkpoint)
   if (result !== "ready") return result
   checkpoint("verified")
   return "ready"

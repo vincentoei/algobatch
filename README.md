@@ -98,8 +98,8 @@ values checked at handoff. Compare them with the same Chromium window.
 Only you can choose Save or cancel in Algobash. Either choice leaves
 verified Company Modules available for reuse.
 
-Allow time for the redirect after Save. Algobatch checks the Assessment
-list and fetches the detail page again. **Assessment published** requires
+Allow time for the redirect after Save. Algobatch reads the Assessment
+list and detail page in a separate tab of the same browser session. **Assessment published** requires
 a matching ID, title, active status, duration and ordered Module identities.
 **Confirmed unpublished** requires the same checks with an explicit draft
 or unpublished status. Closing the browser alone proves neither outcome.
@@ -107,9 +107,11 @@ or unpublished status. Closing the browser alone proves neither outcome.
 If the form stays open, choose **Check publication**. If publication is
 unconfirmed, do not save again. Choose **Recheck publication** and sign in
 again if prompted. Recheck reads the dashboard without submitting the form.
-Without a draft ID or a direct detail redirect, Algobatch cannot resolve the
-outcome by title. Check the dashboard manually. The comparison and recheck
-are available during this desktop session until sign-out.
+If the form has no draft ID, Algobatch needs a direct detail redirect
+within 30 seconds of an observed Save or cancellation. A title alone cannot
+resolve the outcome. Check the dashboard manually if evidence is missing.
+The ID and outcome are recorded locally. The comparison and recheck are
+available during this desktop session until sign-out.
 
 ## Preview an Assessment Workbook
 
