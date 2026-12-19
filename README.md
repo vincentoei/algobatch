@@ -79,7 +79,7 @@ changes and starts no Run. Use **Check organization** to refresh after
 external changes. Leaving the preview, changing a choice or losing the
 verified session clears approval.
 
-## Create one Company Module
+## Create Company Modules
 
 For early development, designate one recruiter on one laptop. Set
 `ALGOBATCH_OPERATOR` to that recruiter's exact dashboard email before
@@ -97,20 +97,29 @@ requires a visible, enabled scoring choice on the reference. Leave both
 randomization fields, Description and Instructions blank. This path retains
 the editor defaults and does not establish organization-wide maxima.
 
-Leave Assessment blank and prepare one new Multiple Choice Module. Enter
+Leave Assessment blank and prepare one or more new Multiple Choice Modules. Enter
 questions in workbook order. For Single, enter the correct letter in Answer.
 For Weighted, leave Answer blank and fill each option's score, including
 zero. At least one score must be positive. You can mix both modes.
 
-After approval, **Create and verify module** rechecks the
-plan and starts the remote write. Keep Chromium open and leave the editor
-alone until verification ends. The result links to the captured Module in
-the same isolated Chromium session.
+After approval, choose **Create and verify modules** (**Create and verify
+module** for a single Module). Algobatch rechecks the workspace before each
+creation and works in workbook order. Keep the isolated Chromium editor open
+and untouched. You can work in other applications. The progress view shows
+elapsed time, the current Module and question, and counts verified after
+reopening. Open a result link after the Run to inspect that Module.
+
+A rejected Module or a wrong Answer Key leaves independent Modules eligible
+to continue. Check the first reported difference locally. Create a revision
+for corrected content. Unexpected controls, missing evidence, quota and
+subscription blocks stop new creations. Rate limits stop the Run and delay
+further requests. Check the last attempt before preparing the remaining
+Modules. Never repeat an uncertain save.
 
 If the editor notification goes missing when using a reference, Algobatch
 checks the Company library for one matching title and the captured ID.
 It reopens that ID and compares the saved content and settings with the
-approved plan. To check again later, open the original workbook and choose
+approved plan. For a single-Module Run, reopen the original workbook and choose
 **Check organization** on the same laptop. This read-only check requires
 the same operator, workspace evidence and approved plan fingerprint.
 

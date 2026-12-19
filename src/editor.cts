@@ -3,10 +3,11 @@ import { searchLibrary } from "./library.cjs"
 import { weightedEditor } from "./weighted.cjs"
 import { questionEditor, questionFields } from "./questions.cjs"
 import type { Locator, Page } from "playwright-core"
-import type { CreationResult } from "./preload.cjs"
+import type { CreationResult, Difference } from "./preload.cjs"
 import type { singleCreation } from "./preview.js"
 
 export type Creation = NonNullable<ReturnType<typeof singleCreation>>
+export type Progress = (phase: "writing" | "checking" | "verified", question: number) => void
 export type Checkpoint = (stage: "created" | "picker" | "saving" | "verified", url: string) => void
 
 export function editorId(href: string) {
@@ -31,19 +32,21 @@ export function approvedFields({ settings, questions }: Creation) {
 }
 
 type Operation =
-  | { kind: "create", existing: Set<string>, allocate?: () => Promise<void> }
+  | { kind: "create", existing: Set<string>, weighted: boolean, allocate: () => Promise<boolean>, blockedBeforeClick: () => void }
   | { kind: "reconcile", url: string }
 
 export async function runModule(page: Page, creation: Creation, operation: Operation,
-  verify: (picker?: boolean) => Promise<void>, checkpoint: Checkpoint): Promise<CreationResult> {
+  verify: (picker?: boolean) => Promise<void>, checkpoint: Checkpoint, progress?: Progress): Promise<CreationResult> {
   const { settings } = creation
   const { questions, jobs } = approvedFields(creation)
   const expected: Record<string, string> = { ...settings, Minutes: String(Number(settings.Minutes)) }
-  const weighted = operation.kind === "reconcile" || operation.allocate ? weightedEditor(page) : undefined
+  const weighted = operation.kind === "reconcile" || operation.weighted ? weightedEditor(page) : undefined
   const form = weighted ? page.locator("body") : page.getByRole("form", { name: type })
   const field = (key: string) => form.getByLabel(key, { exact: true }).filter({ visible: true })
   const saved = /^(Module saved|Module saved successfully|Modul berhasil disimpan|Berhasil menyimpan modul)[.!]?$/i
   const confirmation = weighted ? page.getByText(saved).filter({ visible: true }) : page.getByRole("status").filter({ hasText: saved })
+  const alerts = page.locator('[role=alert]:visible,[role=alertdialog]:visible')
+  let discrepancy: Difference | undefined
   let question: number | undefined
   let currentQuestionUrl: string | undefined
   let evidence = "moduleId"
@@ -51,6 +54,7 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
   try {
     await verify()
     async function guard() {
+      if (await alerts.count()) throw Error()
       if (page.url() !== currentQuestionUrl) {
         evidence = "moduleId"
         throw Error()
@@ -65,8 +69,10 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       await confirmCompany(captured)
       return await reloadAndCompare(url)
     }
-    if (operation.allocate) await operation.allocate()
-    else await page.getByRole("button", { name: type }).click({ noWaitAfter: true })
+    if (await alerts.count() || !await operation.allocate()) {
+      operation.blockedBeforeClick()
+      return { state: "changed" }
+    }
     await page.waitForURL(target => !!editorId(target.href), { waitUntil: "commit" })
     url = page.url()
     const id = editorId(url)
@@ -134,6 +140,7 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
     await checkIdentity()
     for (const [index, q] of questions.entries()) {
       question = questions.length > 1 ? index + 1 : undefined
+      progress?.("writing", index + 1)
       if (index) await advance(index, true)
       await editor.enter(q, index === 0)
       const mismatch = await editor.compare(q)
@@ -170,7 +177,7 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       }
     }
 
-    function difference(expected: string, observed: string): CreationResult {
+    function difference(expected: string, observed: string): Difference {
       return { state: "difference", field: evidence, question, expected, observed, url }
     }
 
@@ -203,7 +210,14 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
     await dispatch(form.getByRole("button", { name: save }), "saving")
     evidence = "confirmation"
     try {
-      await confirmation.waitFor()
+      await confirmation.or(alerts).first().waitFor()
+      if (await alerts.count()) {
+        await checkIdentity()
+        const notices = await alerts.allInnerTexts()
+        if (notices.length === 1 && /^(Module rejected|Modul ditolak)[.!]?$/i.test(notices[0].trim()) &&
+          !await confirmation.count()) return { state: "rejected", url }
+        throw Error()
+      }
     } catch (error) {
       if (!weighted || !(error instanceof errors.TimeoutError)) throw error
       await checkIdentity()
@@ -233,17 +247,21 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       if (persisted) return persisted
       for (const [index, q] of questions.entries()) {
         question = questions.length > 1 ? index + 1 : undefined
+        progress?.("checking", index + 1)
         if (index) await advance(index, false)
         else if (questions.length > 1) await editor.active(0)
         const mismatch = await editor.compare(q)
-        if (mismatch) return difference(mismatch.expected, mismatch.observed)
+        const issue = mismatch && difference(mismatch.expected, mismatch.observed)
         await checkIdentity()
         await guard()
+        if (issue) discrepancy ??= issue
+        else progress?.("verified", index + 1)
       }
+      if (discrepancy) return discrepancy
       checkpoint("verified", captured)
       return { state: "verified", url: captured }
     }
   } catch {
-    return { state: "missing", field: evidence, question, url }
+    return { state: "missing", field: evidence, question, url, discrepancy }
   }
 }

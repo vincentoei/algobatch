@@ -92,6 +92,7 @@ export function WorkbookImport({ active, language, action, verified }: { verifie
   const [confirmDelete, setConfirmDelete] = useState(false)
   const latest = useRef(0)
   const [failed, setFailed] = useState(false)
+  const [running, setRunning] = useState(false)
   const [review, setReview] = useState(false)
   const [approved, setApproved] = useState(false)
   const [save, setSave] = useState<"saving" | "saved" | "failed">()
@@ -320,7 +321,7 @@ export function WorkbookImport({ active, language, action, verified }: { verifie
             <PresetPicker language={language} disabled={loading || !!editing || !!repair || save === "saving"} apply={preset => change({ kind: "preset", preset })} />
           )}
           <p>{review ? t.review : t.help}</p>
-          {review && active && <AutomationPreview key={String(verified)} verified={verified} draft={draft} language={language} />}
+          {review && <AutomationPreview onRunning={setRunning} verified={verified && active} draft={draft} language={language} />}
           {review && !verified && draft.canApplyPreset && <p className="text-sm text-amber-900">{t.availability}</p>}
           {assessment && (
             <p className="font-medium">
@@ -331,7 +332,7 @@ export function WorkbookImport({ active, language, action, verified }: { verifie
           <div className="flex flex-wrap items-center gap-3">
             {review ? (
               <>
-                <Button variant="ghost" onClick={() => setReview(false)}>{t.back}</Button>
+                <Button variant="ghost" disabled={running} onClick={() => setReview(false)}>{t.back}</Button>
                 <Button disabled={approved} onClick={() => setApproved(true)}>{approved ? t.approved : t.approve}</Button>
               </>
             ) : (

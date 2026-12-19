@@ -1,7 +1,7 @@
 import { expect, test } from "vitest"
 import ExcelJS from "exceljs"
 import { WorkbookDraft } from "../src/workbook"
-import { singleCreation, previewPlan, approvePlan, type Workspace } from "../src/preview"
+import { moduleCreations, singleCreation, previewPlan, approvePlan, type Workspace } from "../src/preview"
 
 async function workbook() {
   const book = new ExcelJS.Workbook()
@@ -234,4 +234,18 @@ test("one Module keeps mixed questions and zero in order within observed limits"
   ])
   live.limits.Questions = 1
   expect(check()).toBeUndefined()
+})
+
+test("Modules-only execution preserves workbook order and excludes assessment plans", async () => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  for (const [index, name] of ["Logic Z", "Logic A"].entries()) {
+    book.getWorksheet("Modules")!.getRow(4 + index).values =
+      [name, name, "New", "Multiple Choice", "", "", "", 20, "English", "Easy", "Logic", "BA", "No", "Yes"]
+    book.getWorksheet("Multiple Choice")!.getRow(4 + index).values =
+      [name, name + "?", "Single", "Yes", "No", "", "", "", "", "", "", "A"]
+  }
+  const plan = previewPlan(new WorkbookDraft(book), workspace())
+  expect(moduleCreations(plan)?.map(item => item.settings.Name)).toEqual(["Logic Z", "Logic A"])
+  expect(moduleCreations({ ...plan, assessment: { Title: "Campaign" } })).toBeUndefined()
 })

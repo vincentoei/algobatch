@@ -42,20 +42,40 @@ contextBridge.exposeInMainWorld("workbook", workbook)
 
 export type Selection = Pick<ExistingModule, "source" | "id" | "name">
 
+export type Difference = {
+  state: "difference", question?: number, field: string, url?: string, expected: string, observed: string
+}
+
 export type CreationResult =
   | { state: "operator" | "changed" | "error" }
+  | { state: "rejected" | "quota" | "subscription" | "throttled", url?: string, discrepancy?: Difference }
   | { state: "verified", url: string }
   | { state: "pending", stage: string, url?: string }
-  | { state: "missing", question?: number, field: string, url?: string }
-  | { state: "difference", question?: number, field: string, url?: string, expected: string, observed: string }
+  | { state: "missing", question?: number, field: string, url?: string, discrepancy?: Difference }
+  | Difference
+
+export type BatchProgress = {
+  modules: { name: string, total: number, outcome?: CreationResult }[]
+  stopped?: boolean
+  verified: number
+  current?: { index: number, question: number, phase: "writing" | "checking" }
+}
 
 const recruiter = {
   openModule: (name: string, url: string): Promise<boolean> => ipcRenderer.invoke("recruiter", "openModule", { name, url }),
   reconcile: (name: string, snapshot: string): Promise<CreationResult | null> =>
     ipcRenderer.invoke("recruiter", "reconcile", { name, snapshot }),
   attempt: (name: string): Promise<CreationResult | null> => ipcRenderer.invoke("recruiter", "attempt", name),
-  createModule: (approval: { sheets: Sheet[], decisions: Decisions, fingerprint: string }): Promise<CreationResult> =>
-    ipcRenderer.invoke("recruiter", "createModule", approval),
+  createModule: async (approval: { sheets: Sheet[], decisions: Decisions, fingerprint: string },
+    progress: (value: BatchProgress) => void): Promise<CreationResult | { state: "batch", progress: BatchProgress }> => {
+    const receive = (_event: Electron.IpcRendererEvent, value: BatchProgress) => progress(value)
+    ipcRenderer.on("module-progress", receive)
+    try {
+      return await ipcRenderer.invoke("recruiter", "createModule", approval)
+    } finally {
+      ipcRenderer.off("module-progress", receive)
+    }
+  },
   workspace: (): Promise<Workspace | null> => ipcRenderer.invoke("recruiter", "workspace"),
   selection: (): Promise<Selection | undefined | null> => ipcRenderer.invoke("recruiter", "selection"),
   select: (source: ExistingModule["source"], id: string, acknowledged: boolean): Promise<Selection | null> =>

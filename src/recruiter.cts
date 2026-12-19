@@ -1,7 +1,8 @@
 import { allocation, categoryField, companyMenu, closeAccount, readReference, referenceLink } from "./weighted.cjs"
-import { runModule, editorId, type Creation, type Checkpoint } from "./editor.cjs"
+import { runModule, editorId, type Creation, type Checkpoint, type Progress } from "./editor.cjs"
 import { readControls } from "./workspace.cjs"
 import { searchLibrary } from "./library.cjs"
+import type { CreationResult } from "./preload.cjs"
 import type { SessionStore } from "./session.js"
 import { chromium, type Browser, type ElementHandle, type Page } from "playwright-core"
 
@@ -74,6 +75,12 @@ async function inspect(page: Page, identity: Identity, options: Inspection = {})
   return { state: "verified", identity, locale: moduleLanguage === assessmentLanguage ? moduleLanguage : "mixed" }
 }
 
+export class WorkspaceBlock extends Error {
+  constructor(readonly state: "changed" | "quota" | "subscription" | "throttled") {
+    super(state)
+  }
+}
+
 export class Recruiter {
   private browser?: Browser
   private page?: Page
@@ -87,6 +94,31 @@ export class Recruiter {
   private allocating = false
   private editing = false
   private reviewUrl?: string
+  private retryAt = 0
+  private deferredDashboard = false
+  private paymentRequired = false
+  private throttled = false
+
+  private async checkLimits(page: Page) {
+    if (this.throttled || Date.now() < this.retryAt) return "throttled"
+    if (this.paymentRequired) return "subscription"
+    const notices = await page.locator('[role=alert]:visible,[role=alertdialog]:visible,[role=status]:visible,h1:visible,h2:visible').allInnerTexts()
+    for (const text of notices) {
+      if (/quota (?:exceeded|reached)|kuota (?:habis|terlampaui)/i.test(text)) return "quota"
+      if (/subscription (?:required|expired|inactive)|langganan (?:berakhir|tidak aktif)/i.test(text)) return "subscription"
+      if (/too many requests|rate limit|terlalu banyak permintaan/i.test(text)) {
+        this.retryAt = Date.now() + 5000
+        return "throttled"
+      }
+    }
+  }
+
+  private async requireAvailability(page: Page) {
+    const limit = await this.checkLimits(page)
+    if (limit) throw new WorkspaceBlock(limit)
+    // Searching the library navigates away and can erase a dashboard warning.
+    if (await page.locator('[role=alert]:visible,[role=alertdialog]:visible').count()) throw new WorkspaceBlock("changed")
+  }
 
   private permitted(url: string) {
     return this.allocating && url === allocation || allowed(url, this.editing || url === this.reviewUrl)
@@ -114,8 +146,19 @@ export class Recruiter {
     this.page = await context.newPage()
     const page = this.page
     page.on("response", response => {
-      if (this.page !== page || response.status() !== 401 || new URL(response.url()).origin !== origin) return
+      if (this.page !== page || ![401, 402, 429].includes(response.status()) || new URL(response.url()).origin !== origin) return
       if (response.frame() !== page.mainFrame() || !["document", "xhr", "fetch"].includes(response.request().resourceType())) return
+      if (response.status() === 429) {
+        this.throttled = true
+        const retry = response.headers()["retry-after"] ?? ""
+        const until = /^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry)
+        this.retryAt = Math.max(this.retryAt, Date.now() + 1000, until || Date.now() + 5000)
+        return
+      }
+      if (response.status() === 402) {
+        this.paymentRequired = true
+        return
+      }
       this.needsLogin = true
       // A stale header can outlive the authenticated session, even across a restart.
       try { this.store.clear() } catch { this.cleanup = true }
@@ -140,6 +183,10 @@ export class Recruiter {
     if (this.cleanup) return { state: "cleanup" }
     if (!this.identity) return { state: "offline" }
     if (!this.page || this.page.isClosed()) return { state: "failed" }
+    if (this.deferredDashboard) {
+      if (Date.now() < this.retryAt) return { state: "paused" }
+      await this.returnToDashboard(this.page)
+    }
     if (this.page.url() !== this.reviewUrl) this.reviewUrl = undefined
     let status: Status = this.denied ? { state: "blocked" } : await inspect(this.page, this.identity, {
       openMenu: this.openMenu && !this.needsLogin, editor: !!this.reviewUrl,
@@ -171,6 +218,16 @@ export class Recruiter {
   }
 
   private async returnToDashboard(page: Page) {
+    // A read-only library or reference check can be throttled too. For a
+    // long delay, let session polling finish navigation without taking focus.
+    const wait = this.retryAt - Date.now()
+    if (wait > 5000) {
+      this.deferredDashboard = true
+      throw new WorkspaceBlock("throttled")
+    }
+    if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait))
+    this.deferredDashboard = false
+    this.throttled = false
     // Session polling resumes as soon as the IPC command finishes. Wait for
     // the workspace heading before letting it invalidate the creation result.
     this.openMenu = true
@@ -185,7 +242,9 @@ export class Recruiter {
       (await this.check()).state !== "verified") throw Error("Invalid search")
     // The library omits the workspace heading. Check the signed-in account on
     // every page and require full Dashboard verification before releasing results.
+    await this.requireAvailability(page)
     const verify = async () => {
+      await this.requireAvailability(page)
       if (this.denied || this.needsLogin || (await inspect(page, identity, { openMenu: true, library: true })).state !== "verified") {
         throw Error("Unverified library")
       }
@@ -204,6 +263,7 @@ export class Recruiter {
     const page = this.page
     if (!page || !this.identity) throw Error("Offline")
     const library = await this.search("")
+    await this.requireAvailability(page)
     const name = process.env.ALGOBATCH_REFERENCE_MODULE
     const position = process.env.ALGOBATCH_REFERENCE_POSITION
     if (name && position && this.identity.account === process.env.ALGOBATCH_OPERATOR) {
@@ -212,6 +272,7 @@ export class Recruiter {
       const { id } = matches[0]
       const identity = this.identity
       const verify = async () => {
+        await this.requireAvailability(page)
         if (this.denied || this.needsLogin || (await inspect(page, identity, {
           openMenu: true, library: true, editor: !!this.reviewUrl, weighted: !!this.reviewUrl,
         })).state !== "verified") throw Error("Unverified reference")
@@ -248,13 +309,16 @@ export class Recruiter {
   }
 
   async run(creation: Creation, operation:
-    | { kind: "create", existing: Set<string>, weighted: boolean }
-    | { kind: "reconcile", url: string }, checkpoint: Checkpoint) {
+    | { kind: "create", existing: Set<string>, weighted: boolean, blockedBeforeClick: () => void }
+    | { kind: "reconcile", url: string }, checkpoint: Checkpoint, progress?: Progress): Promise<CreationResult> {
     const weighted = operation.kind === "reconcile" || operation.weighted
     const { page, identity } = this
     if (!page || !identity) throw Error()
+    let limit: "quota" | "subscription" | "throttled" | undefined
     let pickerMenu: ElementHandle | null = null
     const verify = async (picker = false) => {
+      limit = await this.checkLimits(page)
+      if (limit) throw Error("Workspace unavailable")
       const status = await inspect(page, identity, {
         editor: true, picker, weighted, openMenu: weighted, library: weighted,
         pickerMenu: picker ? pickerMenu ?? undefined : undefined,
@@ -277,22 +341,42 @@ export class Recruiter {
     page.setDefaultTimeout(weighted ? 10000 : 4000)
     try {
       const allocate = async () => {
-        const { link, cards } = await companyMenu(page, verify, creation.settings.Name)
-        if (cards.some(card => card.name === creation.settings.Name)) throw Error()
-        await link.click({ trial: true })
-        this.allocating = true
-        await link.evaluate((node, target) => {
-          if (!(node instanceof HTMLAnchorElement) || node.href !== target || node.target ||
-            location.pathname !== "/modules" || !node.checkVisibility() || !node.isConnected) throw Error()
+        let control = page.getByRole("button", { name: /^(Multiple Choice|Pilihan Ganda)$/i })
+        if (weighted) {
+          const { link, cards } = await companyMenu(page, verify, creation.settings.Name)
+          if (cards.some(card => card.name === creation.settings.Name)) throw Error()
+          control = link
+        }
+        const url = page.url()
+        await control.click({ trial: true })
+        await verify()
+        this.allocating = weighted
+        // Playwright may wait for a control. Check for late alerts and click
+        // in the same browser task on both allocation paths.
+        return control.evaluate((node, { url, target }) => {
+          if (location.href !== url || !(node instanceof HTMLElement) || !node.isConnected ||
+            !node.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ||
+            node.closest(":disabled,[aria-disabled=true],[inert],[hidden],[aria-hidden=true]")) return false
+          if (target && (!(node instanceof HTMLAnchorElement) || node.href !== target || node.target ||
+            location.pathname !== "/modules")) return false
+          for (const alert of document.querySelectorAll('[role=alert],[role=alertdialog]')) {
+            if (alert.checkVisibility({ visibilityProperty: true }) && alert.getClientRects().length) return false
+          }
           node.click()
-        }, allocation)
+          return true
+        }, { url, target: weighted ? allocation : undefined })
       }
-      const task = operation.kind === "reconcile" ? operation :
-        { ...operation, allocate: weighted ? allocate : undefined }
-      return await runModule(page, creation, task, verify, (stage, url) => {
+      const task = operation.kind === "reconcile" ? operation : { ...operation, allocate }
+      const outcome = await runModule(page, creation, task, verify, (stage, url) => {
         this.allocating = false
         checkpoint(stage, url)
-      })
+      }, progress)
+      limit ??= await this.checkLimits(page)
+      if (limit) return {
+        state: limit, url: "url" in outcome ? outcome.url : undefined,
+        discrepancy: outcome.state === "difference" ? outcome : "discrepancy" in outcome ? outcome.discrepancy : undefined,
+      }
+      return outcome
     } finally {
       this.allocating = false
       this.editing = false
@@ -328,6 +412,7 @@ export class Recruiter {
   async close() {
     await this.browser?.close()
     this.reviewUrl = undefined
+    this.paymentRequired = this.throttled = this.deferredDashboard = false
     this.browser = this.page = this.identity = undefined
     this.verified = this.paused = this.needsLogin = this.denied = false
     this.openMenu = true
