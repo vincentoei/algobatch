@@ -1,5 +1,5 @@
 import { assessmentControls, selectionControls, indonesianControls, additional } from "./assessment-controls"
-import { assessmentReport, assessmentSettings, multipleChoice, uniqueChoice,
+import { assessmentReport, assessmentSettings, multipleChoice, toggleChoice,
   type Controls, type Fields, type Review } from "./assessment-settings"
 import type { Language } from "./preload.cjs"
 
@@ -20,11 +20,11 @@ const copy = {
   },
 }
 const translations: Fields = {
-  ...indonesianControls, Yes: "Ya", No: "Tidak", Deadline: "Tenggat",
+  ...indonesianControls, Yes: "Ya", No: "Tidak", Immediate: "Langsung", "No deadline": "Tanpa tenggat",
   "Expected Minutes": "Perkiraan menit", "Passing Score": "Nilai kelulusan",
 }
 function label(key: string, language: Language) {
-  return language === "id" ? translations[key] ?? key : key
+  return language === "id" && Object.hasOwn(translations, key) ? translations[key] : key
 }
 
 type Props = { language: Language, live: Controls, review: Review, change: (value: Review) => void }
@@ -34,18 +34,15 @@ function Toggle({ language, live, name, value, set }: Pick<Props, "language" | "
   name: string, value?: string, set: (value: string) => void
 }) {
   const t = copy[language]
-  const options = ["Yes", "No"].filter(option => uniqueChoice(live, name, option))
-  const initial = live.defaults?.[name]
-  const current = value?.trim() || (name !== "Webcam" && name !== "Screen" ? initial : "")
-  const supported = current && options.includes(current)
+  const { options, initial, current, supported } = toggleChoice(live, name, value)
   const title = label(name, language)
   if (!options.length) return <p className="text-amber-900">{title} · {t.missing}</p>
   return <label className="grid content-start gap-1">{title}
-    <select className={style} aria-label={title} value={supported ? current : ""} onChange={event => set(event.target.value)}>
+    <select className={style} aria-label={title} value={supported ?? ""} onChange={event => set(event.target.value)}>
       <option disabled value="">{t.choose}</option>
       {options.map(option => <option key={option} value={option}>{label(option, language)}</option>)}
     </select>
-    {initial && options.includes(initial) && <small>{supported && !value ? t.retained : t.default} · {label(initial, language)}</small>}
+    {initial && options.includes(initial) && <small>{supported && !value?.trim() ? t.retained : t.default} · {label(initial, language)}</small>}
     {current && !supported && <small>{label(current, language)} · {t.missing}</small>}
   </label>
 }
@@ -61,11 +58,13 @@ export function SelectionReview({ language, live, review, change, id, type, fiel
   </div>
 }
 
-export function AssessmentReview({ language, live, review, change, input, report, edit }: Props & {
+export function AssessmentSettingsForm({ language, live, review, change, input, report, edit }: Props & {
   input: Fields, report: ReturnType<typeof assessmentReport>, edit?: (key: string, value: string) => void
 }) {
   const t = copy[language]
   const { settings, issues } = assessmentSettings(input, live)
+  const unavailable = additional.filter(name => !live.choices[name])
+  const retained = ["Start", "Deadline"].filter(key => !input[key]?.trim() && live.defaults?.[key])
   const zone = live.defaults?.["Deadline timezone"]
   const cutoff = live.defaults?.["Deadline cutoff"]
   return <div className="my-3 space-y-2">
@@ -76,11 +75,17 @@ export function AssessmentReview({ language, live, review, change, input, report
             value={input[key] ?? ""} onChange={event => edit(key, event.target.value)} />
         </label>)}
     </div>}
+    {!!retained.length && <p>{t.retained} · {retained.map(key =>
+      label(key, language) + " · " + label(live.defaults![key], language)).join(" · ")}</p>}
     {input.Deadline && <p>{label("Deadline", language)} · {input.Deadline} · {zone || "—"} · {cutoff || "—"} · {settings.Deadline || t.manual}</p>}
     <div className="grid gap-3 sm:grid-cols-3">
-      {assessmentControls.filter(key => !additional.some(name => name === key) || live.choices[key]).map(name => <Toggle key={name} {...{ language, live, name }} value={input[name]}
-        set={value => change({ ...review, [name]: value })} />)}
+      {assessmentControls.filter(key => !unavailable.some(name => name === key)).map(name =>
+        <Toggle key={name} {...{ language, live, name }} value={input[name]}
+          set={value => change({ ...review, [name]: value })} />)}
     </div>
+    {!!unavailable.length && <p className="text-amber-900">
+      {unavailable.map(key => label(key, language)).join(", ")} · {t.missing}
+    </p>}
     {report.comparison && <p>{label("Expected Minutes", language)} · {input["Expected Minutes"]} · {report.comparison !== "unknown" && report.minutes} · {t[report.comparison]}</p>}
     {report.score && <p>{label("Passing Score", language)} · {report.score} · {t.local}</p>}
     {issues.some(key => ["Expected Minutes", "Passing Score"].includes(key)) && <p role="alert">{t.invalid}</p>}

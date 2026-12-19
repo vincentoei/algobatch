@@ -1,5 +1,5 @@
 import { indonesianControls } from "./assessment-controls"
-import { AssessmentReview, SelectionReview } from "./assessment-review"
+import { AssessmentSettingsForm, SelectionReview } from "./assessment-settings-form"
 import type { Review } from "./assessment-settings"
 import { useEffect, useState } from "react"
 import { Button } from "./components/ui/button"
@@ -74,10 +74,10 @@ const indonesian = new Map(Object.entries({
   Answer: "Kunci jawaban", confirmation: "Konfirmasi penyimpanan", moduleId: "ID modul",
   intent: "Pembuatan dimulai", created: "Modul dibuat", picker: "Pemilihan posisi", saving: "Penyimpanan", verified: "Terverifikasi",
   Minutes: "Menit", Questions: "Soal", Options: "Pilihan", Modules: "Modul", Assessment: "Asesmen",
-  ...indonesianControls, Title: "Judul", Deadline: "Tenggat", Webcam: "Kamera", Screen: "Layar", "Expected Minutes": "Perkiraan menit",
+  ...indonesianControls, Title: "Judul", "Expected Minutes": "Perkiraan menit",
   "Passing Score": "Nilai kelulusan", Category: "Kategori", Positions: "Posisi", Language: "Bahasa",
   Difficulty: "Kesulitan", Name: "Nama", Type: "Jenis", Source: "Sumber", Role: "Peran", Level: "Tingkat",
-  "Randomize Questions": "Acak soal", "Randomize Options": "Acak pilihan", Scoring: "Penilaian",
+  Scoring: "Penilaian",
   "Multiple Choice": "Pilihan Ganda", Essay: "Esai", Question: "Soal", "AI Scoring": "Penilaian AI",
   Description: "Deskripsi", Instructions: "Petunjuk", "AI Guidance": "Panduan AI", Format: "Format",
 }))
@@ -248,11 +248,7 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
           <h3 className="font-semibold">{index + 1}. {t[item.action]} · {item.settings?.Name ?? item.name}</h3>
           {status(item.issues)}
           {item.settings && <Settings language={language} fields={item.settings} />}
-          {plan.assessment && item.settings && (item.selected || item.settings.Type) &&
-            <SelectionReview {...{ language, review, change }} live={plan.workspace}
-              id={item.selected ? moduleKey(item.selected) : "row:" + item.number}
-              type={item.selected ? item.selected.type : item.settings.Type.trim()}
-              fields={item.exclusion?.fields ?? item.settings} />}
+          {item.selection && <SelectionReview {...{ language, review, change }} live={plan.workspace} {...item.selection} />}
           {item.settings?.Type?.trim() === "Essay" && item.questions.map((question, i) =>
             <Settings key={i} language={language} fields={{ Format: question.Format, "AI Scoring": question["AI Scoring"] }} />)}
           {!!item.matches.length && <label className="block">{t.existing}
@@ -283,7 +279,7 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
       {plan.assessment && <>
         <h3 className="border-t border-slate-200 pt-3 font-semibold">{label("Assessment", language)}</h3>
         <Settings language={language} fields={{ Title: plan.assessment.Title }} />
-        <AssessmentReview {...{ language, review, change }} live={plan.workspace} input={plan.input!} report={plan.report!} />
+        <AssessmentSettingsForm {...{ language, review, change }} live={plan.workspace} input={plan.input!} report={plan.report!} />
         <p>{t.local}</p>
         <p className="text-amber-900">{t.assisted} · {t.review}</p>
       </>}

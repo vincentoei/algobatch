@@ -742,6 +742,7 @@ async function dashboardFixture(desktop: ElectronApplication) {
                     .map(([key,value]) => '<select aria-label="'+key+'"><option>'+value+'</option></select>').join("") +
                   '<button>Asesmen Baru</button><button>Gunakan modul</button>' +
                   '<select aria-label="Webcam"><option>Yes</option><option>No</option></select><select aria-label="Screen"><option>No</option></select>' +
+                  '<select aria-label="Start"><option>Immediate</option></select><input type="date" aria-label="Deadline" value="2028-04-15">' +
                   '<input aria-label="Deadline timezone" readonly value="Asia/Jakarta"><input aria-label="Deadline cutoff" type="time" value="17:30">' +
                   '<input type="checkbox" aria-label="Sequential completion" ' + (sessionStorage.sequence || "") + '>')
                 if (location.pathname === "/" && sessionStorage.fault === "orphan" && sessionStorage.creates) {
@@ -2271,5 +2272,29 @@ test("assessment settings require review and recheck tenant defaults before appr
     await expect(page.getByText(/Workspace changed/)).toBeVisible()
     await expect(toggle("Sequential completion")).toHaveValue("Yes")
     await expect(approve).toBeDisabled()
+  })
+})
+
+test("new selections distinguish retained defaults and explain unavailable controls", async ({}, info) => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Modules")!.getRow(4).values =
+    ["M", "Logic", "New", "Multiple Choice", "", "", "", 20, "English", "Easy", "Logic", "BA", "", "Yes"]
+  book.getWorksheet("Multiple Choice")!.getRow(4).values = ["M", "Test?", "Single", "Yes", "No", "", "", "", "", "", "", "A"]
+  book.getWorksheet("Assessment")!.getRow(4).values = ["Exam", "", "Yes", "No"]
+  const path = info.outputPath("defaults.xlsx")
+  await book.xlsx.writeFile(path)
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await connectPreview(page, desktop)
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click()
+    await click("New Import")
+    await page.locator('input[type=file]').setInputFiles(path)
+    await click("Continue")
+    await click("Check organization")
+    const row = page.getByRole("article").filter({ hasText: "Create · Logic" })
+    await expect(page.getByText(/Start · Immediate.*Deadline · 2028-04-15/)).toBeVisible()
+    await expect(row).toContainText("Retained default · No")
+    await expect(row).toContainText("Workspace default · Yes")
+    await expect(page.getByText(/Fullscreen.*Unavailable.*Algobash/)).toBeVisible()
   })
 })

@@ -9,10 +9,21 @@ export function uniqueChoice(live: Controls, key: string, value: string) {
   return !!value.trim() && live.choices[key]?.filter(label => label === value.trim()).length === 1
 }
 
+export function toggleChoice(live: Controls, key: string, requested?: string) {
+  const options = ["Yes", "No"].filter(option => uniqueChoice(live, key, option))
+  const initial = live.defaults?.[key]
+  const explicit = proctoring.some(name => name === key)
+  const current = requested?.trim() || (explicit ? undefined : initial)
+  const supported = current && options.includes(current) ? current : undefined
+  return { options, initial, explicit, current, supported }
+}
+
 function resolveDeadline(value: string, defaults: Fields = {}) {
   const zone = defaults["Deadline timezone"]
   const cutoff = defaults["Deadline cutoff"]
-  if (!validDeadline(value) || !zone || !/^([01]\d|2[0-3]):[0-5]\d$/.test(cutoff)) return
+  // Short labels such as EST can denote a fixed offset or a regional clock.
+  if (!zone || !(zone === "UTC" || zone.includes("/") || /^[+-]\d{2}:\d{2}$/.test(zone))) return
+  if (!validDeadline(value) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(cutoff)) return
   try {
     const date = Temporal.PlainDate.from(value)
     const local = date.toPlainDateTime(cutoff)
@@ -27,11 +38,10 @@ export function assessmentSettings(input: Fields, live: Controls) {
   const issues: string[] = []
   const settings: Fields = { Title: input.Title }
   for (const key of assessmentControls) {
-    const explicit = proctoring.some(name => name === key)
-    const value = input[key]?.trim() || (explicit ? "" : live.defaults?.[key])
-    if (!explicit && !value && !live.choices[key]) continue
-    if (!value || !["Yes", "No"].includes(value) || !uniqueChoice(live, key, value)) issues.push(key)
-    else settings[key] = value
+    const { explicit, current, supported } = toggleChoice(live, key, input[key])
+    if (!explicit && !current && !live.choices[key]) continue
+    if (supported) settings[key] = supported
+    else issues.push(key)
   }
   if (input["Expected Minutes"]?.trim() && !parseMinutes(input["Expected Minutes"])) issues.push("Expected Minutes")
   if (input["Passing Score"]?.trim() && !validScore(input["Passing Score"])) issues.push("Passing Score")
@@ -45,7 +55,8 @@ export function assessmentSettings(input: Fields, live: Controls) {
 
 export function assessmentReport(input: Fields, minutes: number, partial: boolean) {
   const expected = input["Expected Minutes"]?.trim()
-  const comparison: "match" | "different" | "unknown" | undefined = !expected ? undefined : partial ? "unknown" : Number(expected) === minutes ? "match" : "different"
+  const comparison: "match" | "different" | "unknown" | undefined =
+    !expected ? undefined : partial ? "unknown" : Number(expected) === minutes ? "match" : "different"
   return { minutes, comparison, score: input["Passing Score"]?.trim() }
 }
 
@@ -64,9 +75,9 @@ export function selectionSettings(type: string | undefined, fields: Fields, live
     const requested = overrides?.[key] || fields[key]?.trim()
     if (key === "Allow blank answers" && !requested && !live.choices[key]) continue
     if (!multipleChoice(type) && !requested) continue
-    const value = requested || live.defaults?.[key]
-    if (!multipleChoice(type) || !value || !["Yes", "No"].includes(value) || !uniqueChoice(live, key, value)) issues.push(key)
-    else settings[key] = value
+    const { supported } = toggleChoice(live, key, requested)
+    if (multipleChoice(type) && supported) settings[key] = supported
+    else issues.push(key)
   }
   return { settings, issues }
 }

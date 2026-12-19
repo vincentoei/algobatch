@@ -1,4 +1,4 @@
-import { randomization } from "./assessment-controls.js"
+import { randomization, selectionControls } from "./assessment-controls.js"
 import { moduleMinutes } from "./assessment.js"
 import { assessmentSettings, assessmentReport, selectionSettings, type Review, uniqueChoice } from "./assessment-settings.js"
 import { moduleKey } from "./module-key.js"
@@ -118,32 +118,33 @@ export function previewPlan(draft: Draft, live: Workspace, decisions: Decisions 
     const issues: string[] = []
     const selected = action === "reuse" ? matches.find(item => moduleKey(item) === decision?.key) : undefined
     const exclude = action === "reuse" || action === "remove"
+    // A repeated library identity can have different settings in each workbook row.
+    const selection = assessment && (selected || !exclude) ? {
+      id: number + ":" + (selected ? moduleKey(selected) : "new"),
+      type: selected ? selected.type : fields.Type.trim(),
+      fields: Object.fromEntries(selectionControls.map(key => [key, fields[key] ?? ""])),
+    } : undefined
     if (revision && !exclude) taken.add(moduleNameKey(revision))
     if (exclude && questions.length && !decision?.exclude) issues.push("exclude")
     if (action === "reuse") {
       if (!live.operations.includes("Reuse")) issues.push("reuse")
       if (!selected) issues.push("identity")
       else if (!selected.recommended && !decision?.acknowledged) issues.push("acknowledge")
-      // Reuse can change Assessment settings only. Verify the selected card's
-      // type independently of the workbook, including after a name collision.
-      if (assessment && selected) {
-        const selection = selectionSettings(selected.type, fields, live, selections?.[moduleKey(selected)])
-        issues.push(...selection.issues)
-        Object.assign(settings, selection.settings)
-      }
     } else if (action !== "remove") {
       if (action === "revision" && revision && revision === decision?.name) settings.Name = revision
       else if (collision || action === "revision") issues.push("collision")
-      if (assessment && fields.Type.trim() === "Multiple Choice") {
-        const selection = selectionSettings(fields.Type.trim(), fields, live, selections?.["row:" + number])
-        issues.push(...selection.issues)
-        Object.assign(settings, selection.settings)
-      }
+    }
+    if (selection) {
+      const result = selectionSettings(selection.type, selection.fields, live, selections?.[selection.id])
+      issues.push(...result.issues)
+      Object.assign(settings, result.settings)
+    }
+    if (!exclude) {
       for (const issue of creationIssues(live, settings, questions)) {
         if (!issues.includes(issue)) issues.push(issue)
       }
     }
-    return { number, name, ref, action, matches, revision, selected, issues,
+    return { number, name, ref, action, selection, matches, revision, selected, issues,
       exclusion: exclude ? { fields, questions } : undefined,
       settings: action === "remove" ? undefined : settings, questions: exclude ? [] : questions,
       excluded: exclude && decision?.exclude ? questions.length : 0, imported: questions.length }

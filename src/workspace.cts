@@ -50,11 +50,14 @@ export async function readControls(page: Page): Promise<Omit<Workspace, "library
       }
     }
     const defaults: Record<string, string> = {}
-    for (const key of ["Deadline timezone", "Deadline cutoff"]) {
+    for (const key of ["Start", "Deadline", "Deadline timezone", "Deadline cutoff"]) {
       const input = control(key)
-      if (input instanceof HTMLInputElement && ["text", "time"].includes(input.type)) defaults[key] = input.value.trim()
-      if (input instanceof HTMLSelectElement && !input.multiple && input.selectedOptions[0]?.matches("option:enabled:not([hidden])")) {
+      const timing = key === "Start" || key === "Deadline"
+      if (input instanceof HTMLInputElement && ["text", "time", "date", "datetime-local"].includes(input.type)) {
         defaults[key] = input.value.trim()
+      }
+      if (input instanceof HTMLSelectElement && !input.multiple && input.selectedOptions[0]?.matches("option:enabled:not([hidden])")) {
+        defaults[key] = (timing ? input.selectedOptions[0].label : input.value).trim()
       }
     }
     const choices: Workspace["choices"] = {}

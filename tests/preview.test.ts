@@ -343,7 +343,7 @@ test("selection overrides use observed defaults and cannot change existing conte
   live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
   const choice = { 4: { action: "reuse", key: "company:1", acknowledged: true, exclude: true } } as const
   const check = (settings = {}) => previewPlan(draft, live, choice, {
-    Webcam: "Yes", Screen: "No", selections: { "company:1": settings },
+    Webcam: "Yes", Screen: "No", selections: { "4:company:1": settings },
   })
   expect(check().modules[0].settings).toEqual({ "Randomize Questions": "Yes", "Randomize Options": "Yes" })
   expect(check({ "Randomize Questions": "No", Minutes: "90" }).modules[0].settings)
@@ -364,4 +364,39 @@ test("workspace controls retain only verified values and unavailable overrides b
   expect(plan.modules[0].settings?.["Allow blank answers"]).toBe("No")
   delete live.choices.Fullscreen
   expect(previewPlan(draft, live, {}, { ...review, Fullscreen: "No" }).issues).toContain("Fullscreen")
+})
+
+test("two selections of the same Existing Module keep separate assessment settings", async () => {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Assessment")!.getRow(4).values = ["Exam", "", "Yes", "No"]
+  for (const row of [4, 5]) book.getWorksheet("Modules")!.getRow(row).values = ["M" + row, "SQL", "Company"]
+  const live = workspace()
+  live.library.push({ ...first, type: "Multiple Choice" })
+  live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
+  live.defaults = { "Randomize Questions": "No", "Randomize Options": "No" }
+  const reuse = { action: "reuse", key: "company:1", acknowledged: true } as const
+  const plan = previewPlan(new WorkbookDraft(book), live, { 4: reuse, 5: reuse }, {
+    selections: { "4:company:1": { "Randomize Questions": "Yes" } },
+  })
+  expect(plan.ready).toBe(true)
+  expect(plan.modules.map(item => item.settings?.["Randomize Questions"])).toEqual(["Yes", "No"])
+})
+
+test("ambiguous timezone abbreviations, missing cutoffs and conflicting clock times stay unresolved", async () => {
+  const draft = await workbook()
+  draft.edit("Assessment", "A4", "Exam")
+  draft.edit("Assessment", "B4", "2028-02-29T12:30:00.000")
+  const live = workspace()
+  live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
+  const check = (zone: string, cutoff: string) => {
+    live.defaults = { "Deadline timezone": zone, "Deadline cutoff": cutoff }
+    return previewPlan(draft, live, {}, { Webcam: "No", Screen: "Yes" })
+  }
+  expect(check("EST", "12:30").issues).toContain("Deadline")
+  expect(check("Asia/Jakarta", "").issues).toContain("Deadline")
+  expect(check("Asia/Jakarta", "12:31").issues).toContain("Deadline")
+  expect(check("Asia/Jakarta", "12:30").assessment?.Deadline).toBe("2028-02-29T05:30:00Z")
+  draft.edit("Assessment", "B4", "2028-03-12")
+  expect(check("America/New_York", "02:30").issues).toContain("Deadline")
 })

@@ -1,4 +1,4 @@
-import { AssessmentReview, SelectionReview } from "./assessment-review"
+import { AssessmentSettingsForm, SelectionReview } from "./assessment-settings-form"
 import { assessmentReport, assessmentSettings, selectionSettings, type Fields, type Review } from "./assessment-settings"
 import { useEffect, useState } from "react"
 import { assessmentPlan, type AssessmentEvidence } from "./assessment"
@@ -122,7 +122,7 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
         </div>
       </li>)}
     </ol>
-    {live && <AssessmentReview {...{ language, live, review, change, input }}
+    {live && <AssessmentSettingsForm {...{ language, live, review, change, input }}
       edit={(key, value) => { setFields({ ...fields, [key]: value }); invalidate() }}
       report={assessmentReport(input, plan.minutes, plan.partialMinutes)} />}
     <div aria-live="polite">

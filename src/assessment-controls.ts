@@ -10,5 +10,5 @@ export const indonesianControls: Record<string, string> = {
   Fullscreen: "Layar penuh", "Unique links": "Tautan unik", "Desktop restriction": "Hanya desktop",
   "Score visibility": "Tampilkan nilai", "AI summarization": "Ringkasan AI", "Allow blank answers": "Izinkan jawaban kosong",
   "Randomize Questions": "Acak soal", "Randomize Options": "Acak pilihan",
-  "Deadline timezone": "Zona waktu tenggat", "Deadline cutoff": "Jam tenggat",
+  Start: "Mulai", Deadline: "Tenggat", "Deadline timezone": "Zona waktu tenggat", "Deadline cutoff": "Jam tenggat",
 }
