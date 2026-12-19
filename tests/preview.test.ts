@@ -2,7 +2,7 @@ import { assemblyPlan, assessmentPlan } from "../src/assessment"
 import { expect, test } from "vitest"
 import ExcelJS from "exceljs"
 import { WorkbookDraft } from "../src/workbook"
-import { moduleCreations, singleCreation, previewPlan, approvePlan, type Workspace } from "../src/preview"
+import { workbookAssembly, moduleCreations, singleCreation, previewPlan, approvePlan, type Workspace } from "../src/preview"
 
 async function workbook() {
   const book = new ExcelJS.Workbook()
@@ -427,4 +427,126 @@ test("Indonesian card hours contribute to the whole duration, including a traili
   for (const metadata of ["1j 90m", "-1j 20m", "1j 15m · 20m", "1.5j 15m"]) {
     expect(assessmentPlan("Hiring", [{ ...first, metadata }]).partialMinutes).toBe(true)
   }
+})
+
+async function mixedPlan(existing: Workspace["library"][number]) {
+  const draft = await workbook()
+  draft.edit("Assessment", "A4", "Campaign")
+  draft.edit("Modules", "A5", "existing")
+  draft.edit("Modules", "B5", "SQL")
+  draft.edit("Modules", "C5", existing.source === "company" ? "Company" : "Algobash")
+  const live = workspace()
+  live.library = [existing]
+  live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
+  const choices = { 5: { action: "reuse", key: existing.source + ":1", acknowledged: true } } as const
+  const review = { Webcam: "No", Screen: "Yes" }
+  return { draft, live, choices, review, plan: previewPlan(draft, live, choices, review) }
+}
+
+test("mixed assembly binds the verified Company ID in workbook order and rejects a same-name replacement", async () => {
+  const { live, plan } = await mixedPlan(second)
+  expect(moduleCreations(plan)?.map(item => item.settings.Name)).toEqual(["Logic"])
+  live.library.push({ source: "company", id: "42", name: "Logic", type: "Multiple Choice", metadata: "1 question · 20 min" })
+  const verified = new Map([[4, "42"]])
+  expect(workbookAssembly(plan, verified, live)).toMatchObject({
+    modules: [{ item: { id: "42" }, settings: { "Randomize Options": "Yes" } }, { item: second }],
+    settings: { Screen: "Yes" }, minutes: 35, questions: 6,
+  })
+  expect(workbookAssembly(plan, new Map(), live)).toBeUndefined()
+  live.library[1].id = "43"
+  expect(workbookAssembly(plan, verified, live)).toBeUndefined()
+})
+
+test("a failed Company verification cannot be waived as inaccessible content on reapproval", async () => {
+  const { plan, live } = await mixedPlan({ ...first, creationStage: "unverified" })
+  expect(plan.ready).toBe(false)
+  expect(plan.modules[1].issues).toContain("revise")
+  const request = { fields: { Title: "Campaign", Webcam: "No", Screen: "Yes" } }
+  expect(assemblyPlan(request, live.library, live)).toBeUndefined()
+})
+
+test("a corrected assessment can finish without recreating any verified Company Modules", async () => {
+  const { draft, live, choices, review } = await mixedPlan(second)
+  live.library.push({ ...first, id: "42", name: "Logic", type: "Multiple Choice", creationStage: "verified" })
+  const plan = previewPlan(draft, live, {
+    ...choices, 4: { action: "reuse", key: "company:42", acknowledged: true, exclude: true },
+  }, review)
+  expect(moduleCreations(plan)).toEqual([])
+  expect(workbookAssembly(plan, new Map(), live)?.modules.map(row => row.item.id)).toEqual(["42", "1"])
+})
+
+test("an interleaved repeat keeps the selection settings of each approved row", async () => {
+  const { draft, live, choices, review } = await mixedPlan({ ...first, type: "Multiple Choice" })
+  live.limits.Modules = 3
+  live.defaults = { "Randomize Questions": "No", "Randomize Options": "No" }
+  draft.edit("Modules", "A6", "repeat")
+  draft.edit("Modules", "B6", "SQL")
+  draft.edit("Modules", "C6", "Company")
+  const plan = previewPlan(draft, live, { ...choices, 6: choices[5] }, {
+    ...review, selections: { "5:company:1": { "Randomize Questions": "Yes" } },
+  })
+  live.library.push({ ...first, id: "42", name: "Logic", type: "Multiple Choice", metadata: "1 question · 20 min" })
+  const assembled = workbookAssembly(plan, new Map([[4, "42"]]), live)
+  expect(assembled?.modules.map(row => row.settings["Randomize Questions"])).toEqual(["No", "Yes", "No"])
+})
+
+test("a reference editor and compact picker keep requested selection toggles separate from editor defaults", async () => {
+  const { draft, live, choices, review } = await mixedPlan(second)
+  draft.edit("Modules", "M4", "")
+  draft.edit("Modules", "N4", "")
+  live.reference = { id: "ref", name: "Reference", minutes: [20], options: 2 }
+  live.picker = true
+  live.limits = {}
+  for (const key of ["Allow blank answers", "Sequential completion", "Fullscreen", "Unique links",
+    "Desktop restriction", "Score visibility", "AI summarization"]) live.choices[key] = ["Yes", "No"]
+  const plan = previewPlan(draft, live, choices, review)
+  expect(plan.ready).toBe(true)
+  expect(moduleCreations(plan)?.[0].settings["Randomize Questions"]).toBe("")
+  live.library.push({ ...first, id: "42", name: "Logic", type: "Pilihan Ganda", metadata: "1 soal · 20m" })
+  expect(workbookAssembly(plan, new Map([[4, "42"]]), live)).toMatchObject({
+    workspace: { picker: true }, settings: { "Sequential completion": "Yes" },
+    modules: [{ settings: { "Randomize Questions": "No", "Allow blank answers": "No" } }, { item: second }],
+  })
+})
+
+test("a changed Answer Key after editor verification blocks assembly and cannot be acknowledged away", async () => {
+  const { draft, live, plan, choices, review } = await mixedPlan(second)
+  const question = { Question: "Test?", Scoring: "Single", A: "Yes", B: "No", C: "", D: "", E: "", F: "", G: "", H: "",
+    Answer: "A", "Score A": "", "Score B": "", "Score C": "", "Score D": "", "Score E": "", "Score F": "", "Score G": "", "Score H": "" }
+  live.library.push({ source: "company", id: "42", name: "Logic", type: "Multiple Choice", metadata: "1 question · 20 min",
+    creationStage: "verified", content: { type: "Multiple Choice", questions: [question] } })
+  const verified = new Map([[4, "42"]])
+  expect(workbookAssembly(plan, verified, live)).toBeDefined()
+  question.Answer = "B"
+  expect(workbookAssembly(plan, verified, live)).toBeUndefined()
+  const retry = previewPlan(draft, live, {
+    ...choices, 4: { action: "reuse", key: "company:42", acknowledged: true, exclude: true },
+  }, review)
+  expect(retry.ready).toBe(false)
+  expect(retry.modules[0].issues).toContain("revise")
+})
+
+test("reapproval offers the verified revision by Company ID without recreating it", async () => {
+  const { draft, live, choices, review } = await mixedPlan(second)
+  const original = { ...first, name: "Logic", id: "failed", type: "Multiple Choice", metadata: "1 question · 20 min",
+    creationStage: "unverified" } as const
+  live.library.push(original)
+  const revision = { ...choices, 4: { action: "revision", name: "Logic v2" } } as const
+  expect(moduleCreations(previewPlan(draft, live, revision, review))?.[0].settings.Name).toBe("Logic v2")
+  live.library.push(
+    { ...original, id: "42", name: "Logic v2", creationStage: "verified" },
+    { ...original, id: "other", name: "Logic v2", creationStage: undefined },
+    { ...original, id: "43", name: "Logic v3" },
+    { ...original, id: "44", name: "Other v2", creationStage: "verified" },
+  )
+  const retry = previewPlan(draft, live, revision, review)
+  expect(retry.ready).toBe(false)
+  expect(retry.modules[0].matches.map(match => match.id)).toEqual(["failed", "42"])
+  const reuse = { ...choices, 4: { action: "reuse", key: "company:42", acknowledged: true, exclude: true } } as const
+  const corrected = previewPlan(draft, live, reuse, review)
+  expect(await approvePlan(corrected, previewPlan(draft, live, reuse, review))).toBeDefined()
+  expect(moduleCreations(corrected)).toEqual([])
+  expect(workbookAssembly(corrected, new Map(), live)?.modules.map(row => row.item.id)).toEqual(["42", "1"])
+  live.library.splice(2, 1)
+  expect(previewPlan(draft, live, reuse, review).ready).toBe(false)
 })

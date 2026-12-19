@@ -51,6 +51,7 @@ export type Difference = {
 export type CreationResult =
   | { state: "operator" | "changed" | "error" }
   | { state: "rejected" | "quota" | "subscription" | "throttled", url?: string, discrepancy?: Difference }
+  | { state: "contentChanged", url: string }
   | { state: "verified", url: string }
   | { state: "pending", stage: string, url?: string }
   | { state: "missing", question?: number, field: string, url?: string, discrepancy?: Difference }
@@ -58,6 +59,8 @@ export type CreationResult =
 
 export type BatchProgress = {
   modules: { name: string, total: number, outcome?: CreationResult }[]
+  block?: import("./recruiter.cjs").WorkspaceBlock["state"]
+  assembly?: import("./assembly.cjs").AssemblyResult | "blocked"
   stopped?: boolean
   verified: number
   current?: { index: number, question: number, phase: "writing" | "checking" }
@@ -68,7 +71,7 @@ const recruiter = {
   reconcile: (name: string, snapshot: string): Promise<CreationResult | null> =>
     ipcRenderer.invoke("recruiter", "reconcile", { name, snapshot }),
   attempt: (name: string): Promise<CreationResult | null> => ipcRenderer.invoke("recruiter", "attempt", name),
-  createModule: async (approval: { sheets: Sheet[], decisions: Decisions, fingerprint: string },
+  createModule: async (approval: { sheets: Sheet[], decisions: Decisions, review?: import("./assessment-settings.js").Review, fingerprint: string },
     progress: (value: BatchProgress) => void): Promise<CreationResult | { state: "batch", progress: BatchProgress }> => {
     const receive = (_event: Electron.IpcRendererEvent, value: BatchProgress) => progress(value)
     ipcRenderer.on("module-progress", receive)
@@ -78,7 +81,7 @@ const recruiter = {
       ipcRenderer.off("module-progress", receive)
     }
   },
-  workspace: (): Promise<Workspace | null> => ipcRenderer.invoke("recruiter", "workspace"),
+  workspace: (names?: string[]): Promise<Workspace | null> => ipcRenderer.invoke("recruiter", "workspace", names),
   assemble: (input: AssemblyInput, fingerprint: string): Promise<import("./assembly.cjs").AssemblyResult | "blocked" | "operator"> =>
     ipcRenderer.invoke("recruiter", "assemble", { ...input, fingerprint }),
   assessment: (): Promise<AssessmentEvidence | null> => ipcRenderer.invoke("recruiter", "assessment"),

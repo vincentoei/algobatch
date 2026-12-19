@@ -7,9 +7,10 @@ import { moduleKey } from "./module-key"
 import { Button } from "./components/ui/button"
 import type { Language, Selection } from "./preload.cjs"
 
-const copy = {
+export const assessmentCopy = {
   en: {
     picker: "Count available slots after approval, before editing. These are requested settings. Assembly stops if the form differs or has a scheduled start or deadline.",
+    failedCreation: "This module did not pass verification. Choose a verified revision.",
     approve: "Approve and assemble", ready: "Ready for review in Algobash. Only you can save the assessment.",
     blocked: "Assembly stopped. Recheck the workspace, permissions and selection.",
     form: "Assembly stopped. Could not verify the form or capacity.",
@@ -30,6 +31,7 @@ const copy = {
   },
   id: {
     picker: "Hitung slot yang tersedia setelah persetujuan, sebelum mengisi formulir. Penyusunan berhenti jika pengaturan berbeda, waktu mulai dijadwalkan, atau ada tenggat.",
+    failedCreation: "Modul ini belum lolos verifikasi. Pilih revisi yang sudah terverifikasi.",
     approve: "Setujui dan susun", ready: "Siap ditinjau di Algobash. Hanya Anda yang dapat menyimpan asesmen.",
     blocked: "Penyusunan dihentikan. Periksa kembali ruang kerja, izin, dan pilihan modul.",
     form: "Penyusunan dihentikan. Formulir atau kapasitas tidak dapat diverifikasi.",
@@ -62,7 +64,7 @@ export function DurationThreshold({ language, onChange }: { language: Language, 
     }).catch(() => { if (active) setFailed(true) })
     return () => { active = false }
   }, [onChange])
-  return <label className="grid w-fit gap-1 font-medium">{copy[language].threshold}
+  return <label className="grid w-fit gap-1 font-medium">{assessmentCopy[language].threshold}
     <input className="rounded-lg border border-slate-400 bg-white p-2" type="number" min="1" value={value}
       onChange={event => {
         const input = event.currentTarget
@@ -72,14 +74,14 @@ export function DurationThreshold({ language, onChange }: { language: Language, 
         onChange?.(minutes)
         void window.preferences.durationThreshold(minutes ?? null).then(() => setFailed(false)).catch(() => setFailed(true))
       }} />
-    {failed && <span role="alert">{copy[language].preferenceError}</span>}
+    {failed && <span role="alert">{assessmentCopy[language].preferenceError}</span>}
   </label>
 }
 
 export function AssessmentBuilder({ language, selected, busy, arrange }: {
   language: Language, selected: Selection[], busy: boolean, arrange: (keys: string[]) => void
 }) {
-  const t = copy[language]
+  const t = assessmentCopy[language]
   const [requested, setReview] = useState<Review>({})
   const [fields, setFields] = useState<Fields>({})
   const [title, setTitle] = useState("")
@@ -147,6 +149,7 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
           <p>{t.selected} · {t[item.source]} · {item.id}</p>
           <strong>{i + 1}. {plan.modules[i]?.name ?? item.name}</strong>
           <p>{plan.modules[i]?.metadata || "—"} · {t.unverified}</p>
+          {plan.modules[i]?.creationStage === "unverified" && <p role="alert">{t.failedCreation}</p>}
           {!plan.modules[i] && <p role="alert">{t.missing}</p>}
         </div>
         {live && plan.modules[i] && <SelectionReview {...{ language, live, review, change }}

@@ -1,7 +1,8 @@
-import { assemblyPlan } from "./assessment.js"
+import { assessmentControls } from "./assessment-controls.js"
+import { assemblyPlan, type Assembly, type AssessmentEvidence } from "./assessment.js"
 import { approvedFields, editorId } from "./editor.cjs"
 import { createHash } from "node:crypto"
-import { moduleCreations, singleCreation, previewPlan, samePlan } from "./preview.js"
+import { assessmentNames, creationContentChanged, verifiedRevision, workbookAssembly, moduleCreations, singleCreation, previewPlan, samePlan } from "./preview.js"
 import { moduleNameKey, validateWorkbook } from "./workbook-validation.js"
 import { moduleKey } from "./module-key.js"
 import type { ExistingModule } from "./library.cjs"
@@ -203,16 +204,65 @@ function creationKey(organization: string, name: string) {
   return JSON.stringify([organization, "Multiple Choice", moduleNameKey(name)])
 }
 
+function ensureCreationTable(db: DatabaseSync) {
+  db.exec(`CREATE TABLE IF NOT EXISTS module_creation (
+    target TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, stage TEXT NOT NULL, url TEXT
+  )`)
+}
+
+async function workbookWorkspace(recruiter: Recruiter, names?: string[]) {
+  if (names !== undefined && (!Array.isArray(names) || names.some(name => typeof name !== "string"))) throw Error()
+  const live = withCreationStages(await recruiter.creationWorkspace())
+  if (!names || !live.reference) return live
+  const revisions = live.library.filter(item => names.some(name => verifiedRevision(item, name)))
+  return recruiter.pickerWorkspace(live, [...names, ...revisions.map(item => item.name)])
+}
+
+function withCreationStages<T extends AssessmentEvidence>(live: T) {
+  // An acknowledgement of unavailable library content cannot clear a failed read-back.
+  const stages = withDatabase(db => {
+    ensureCreationTable(db)
+    const rows = db.prepare(`SELECT url, stage FROM module_creation
+      WHERE json_extract(target, '$[0]') = ? AND url IS NOT NULL`)
+      .all(live.identity.organization)
+    return new Map(rows.map(row => [editorId(String(row.url)), row.stage]))
+  })
+  for (const item of live.library) {
+    if (item.source === "company" && stages.has(item.id)) {
+      item.creationStage = stages.get(item.id) === "verified" ? "verified" : "unverified"
+    }
+  }
+  return live
+}
+
 function previousAttempt(key: string, fingerprint?: string): Extract<CreationResult, { state: "pending" }> | undefined {
   return withDatabase(db => {
-    db.exec(`CREATE TABLE IF NOT EXISTS module_creation (
-      target TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, stage TEXT NOT NULL, url TEXT
-    )`)
+    ensureCreationTable(db)
     if (fingerprint && db.prepare("INSERT OR IGNORE INTO module_creation VALUES (?, ?, 'intent', NULL)")
       .run(key, fingerprint).changes) return
     const row = db.prepare("SELECT stage, url FROM module_creation WHERE target = ?").get(key)
     if (row) return { state: "pending", stage: String(row.stage), url: typeof row.url === "string" ? row.url : undefined }
   })
+}
+
+async function assemble(recruiter: Recruiter, plan: Assembly, fingerprint: string) {
+  const { organization } = plan.workspace.identity
+  const key = JSON.stringify([organization, moduleNameKey(plan.settings.Title)])
+  const intent = () => withDatabase(db => {
+    db.exec(`CREATE TABLE IF NOT EXISTS assessment_attempts (
+      key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, remote_id TEXT, stage TEXT NOT NULL
+    )`)
+    return db.prepare("INSERT OR IGNORE INTO assessment_attempts (key, fingerprint, stage) VALUES (?, ?, 'intent')")
+      .run(key, fingerprint).changes
+  })
+  const checkpoint = (stage: string, id?: string) => withDatabase(db => {
+    if (db.prepare(`UPDATE assessment_attempts SET stage = ?, remote_id = COALESCE(?, remote_id)
+      WHERE key = ? AND fingerprint = ?`).run(stage, id ?? null, key, fingerprint).changes !== 1) throw Error()
+  })
+  const result = await recruiter.assemble(plan, intent, id => checkpoint("opened", id))
+  if (result !== "ready") return result
+  checkpoint("verified")
+  return "ready"
 }
 
 function registerRecruiter() {
@@ -266,20 +316,22 @@ function registerRecruiter() {
         })
       }
       if (command === "createModule") {
-        const { sheets, decisions, fingerprint } = input
+        const { sheets, decisions, fingerprint, review } = input
         const { errors, warnings, naming } = validateWorkbook(sheets)
         if (errors.length || typeof fingerprint !== "string") throw Error()
+        if (review && Object.keys(review).some(key => key !== "selections" && !assessmentControls.some(name => name === key))) throw Error()
         for (const [row, decision] of Object.entries(decisions) as [string, Record<string, unknown>][]) {
           if (!naming.has(Number(row)) || String(Number(row)) !== row ||
             !["revision", "remove", "reuse"].includes(String(decision.action))) throw Error()
         }
-        const live = await recruiter.workspace()
-        if (live.identity.account !== process.env.ALGOBATCH_OPERATOR) return { state: "operator" }
         const draft = {
           sheets, moduleNaming: (row: number) => naming.get(row),
-          preview: { ok: true as const, modulesOnly: true, sheets, warnings },
+          preview: { ok: true, warnings },
         }
-        const plan = previewPlan(draft, live, decisions)
+        const names = assessmentNames(draft, decisions)
+        const live = await workbookWorkspace(recruiter, names)
+        if (live.identity.account !== process.env.ALGOBATCH_OPERATOR) return { state: "operator" }
+        const plan = previewPlan(draft, live, decisions, review)
         const creations = moduleCreations(plan)
         if (!creations || createHash("sha256").update(JSON.stringify(plan)).digest("hex") !== fingerprint) {
           return { state: "changed" }
@@ -287,9 +339,34 @@ function registerRecruiter() {
         creations.forEach(approvedFields)
         const existing = new Set(live.library.map(item => item.id))
         const allocated = new Map<string, string>()
+        const verified = new Map<number, string>()
         const progress: BatchProgress = {
           modules: creations.map(item => ({ name: item.settings.Name, total: item.questions.length })),
           verified: 0,
+        }
+        const recheckPlan = (fresh: typeof live) => {
+          if (plan.assessment) {
+            for (const [index, creation] of creations.entries()) {
+              const id = verified.get(creation.number)
+              const item = progress.modules[index]
+              if (!id || item.outcome?.state !== "verified") continue
+              const card = fresh.library.find(card => card.source === "company" && card.id === id)
+              if (!card || !creationContentChanged(card, creation)) continue
+              const { url } = item.outcome
+              verified.delete(creation.number)
+              progress.verified -= item.total
+              item.outcome = { state: "contentChanged", url }
+              withDatabase(db => {
+                const key = creationKey(live.identity.organization, item.name)
+                if (db.prepare(`UPDATE module_creation SET stage = 'changed'
+                  WHERE target = ? AND fingerprint = ? AND url = ? AND stage = 'verified'`)
+                  .run(key, fingerprint, url).changes !== 1) throw Error()
+              })
+            }
+          }
+          // Ignore only this Run's allocations when checking for new collisions.
+          const library = fresh.library.filter(card => card.source !== "company" || allocated.get(card.id) !== card.name)
+          return samePlan(plan, previewPlan(draft, { ...fresh, library }, decisions, review))
         }
         const publish = () => event.sender.send("module-progress", progress)
         for (const [index, creation] of creations.entries()) {
@@ -298,11 +375,9 @@ function registerRecruiter() {
           publish()
           try {
             if (index) {
-              const fresh = await recruiter.workspace()
+              const fresh = await workbookWorkspace(recruiter, names)
               for (const card of fresh.library) existing.add(card.id)
-              // A renamed record can collide with a remaining approved name.
-              fresh.library = fresh.library.filter(card => card.source !== "company" || allocated.get(card.id) !== card.name)
-              if (!samePlan(plan, previewPlan(draft, fresh, decisions))) {
+              if (!recheckPlan(fresh)) {
                 item.outcome = { state: "changed" }
                 progress.stopped = true
                 break
@@ -318,6 +393,7 @@ function registerRecruiter() {
                   .run(key, fingerprint)
               }),
             }, (stage, url) => {
+              if (stage === "verified") verified.set(creation.number, editorId(url)!)
               if (stage === "created") {
                 const id = editorId(url)!
                 allocated.set(id, item.name)
@@ -341,7 +417,19 @@ function registerRecruiter() {
           }
         }
         progress.current = undefined
-        return plan.modules.length === 1 ? progress.modules[0].outcome : { state: "batch", progress }
+        if (plan.assessment) {
+          progress.assembly = "blocked"
+          if (progress.modules.every(item => item.outcome?.state === "verified")) {
+            try {
+              const fresh = await workbookWorkspace(recruiter, names)
+              const assembly = recheckPlan(fresh) && workbookAssembly(plan, verified, fresh)
+              if (assembly) progress.assembly = await assemble(recruiter, assembly, fingerprint)
+            } catch (error) {
+              if (error instanceof WorkspaceBlock) progress.block = error.state
+            }
+          }
+        }
+        return !plan.assessment && plan.modules.length === 1 ? progress.modules[0].outcome : { state: "batch", progress }
       }
       if (command === "assessment" || command === "assemble") {
         const status = await recruiter.check()
@@ -352,28 +440,13 @@ function registerRecruiter() {
             .get(JSON.stringify(["assessment", account, organization]))
           return JSON.parse(String(row?.value))
         })
-        if (command === "assessment") return recruiter.assessment(selected)
+        if (command === "assessment") return withCreationStages(await recruiter.assessment(selected))
         if (account !== process.env.ALGOBATCH_OPERATOR) return "operator"
-        const plan = assemblyPlan(input, selected, await recruiter.assessment(selected))
+        const plan = assemblyPlan(input, selected, withCreationStages(await recruiter.assessment(selected)))
         if (!plan || createHash("sha256").update(JSON.stringify(plan)).digest("hex") !== input.fingerprint) return "blocked"
-        const key = JSON.stringify([organization, moduleNameKey(plan.settings.Title)])
-        const intent = () => withDatabase(db => {
-          db.exec(`CREATE TABLE IF NOT EXISTS assessment_attempts (
-            key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, remote_id TEXT, stage TEXT NOT NULL
-          )`)
-          return db.prepare("INSERT OR IGNORE INTO assessment_attempts (key, fingerprint, stage) VALUES (?, ?, 'intent')")
-            .run(key, input.fingerprint).changes
-        })
-        const checkpoint = (stage: string, id?: string) => withDatabase(db => {
-          if (db.prepare(`UPDATE assessment_attempts SET stage = ?, remote_id = COALESCE(?, remote_id)
-            WHERE key = ? AND fingerprint = ?`).run(stage, id ?? null, key, input.fingerprint).changes !== 1) throw Error()
-        })
-        const result = await recruiter.assemble(plan, intent, id => checkpoint("opened", id))
-        if (result !== "ready") return result
-        checkpoint("verified")
-        return "ready"
+        return assemble(recruiter, plan, input.fingerprint)
       }
-      if (command === "workspace") return recruiter.workspace()
+      if (command === "workspace") return workbookWorkspace(recruiter, input)
       if (command === "search") {
         results = []
         results = await recruiter.search(input)

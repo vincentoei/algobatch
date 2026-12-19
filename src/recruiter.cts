@@ -1,9 +1,10 @@
+import { moduleNameKey } from "./workbook-validation.js"
 import { assessmentControls, selectionControls } from "./assessment-controls.js"
 import { assembleAssessment, pickerLink } from "./assembly.cjs"
 import type { Assembly } from "./assessment.js"
 import { allocation, categoryField, companyMenu, closeAccount, readReference, referenceLink } from "./weighted.cjs"
 import { runModule, editorId, type Creation, type Checkpoint, type Progress } from "./editor.cjs"
-import { readControls } from "./workspace.cjs"
+import { readControls, type Workspace } from "./workspace.cjs"
 import { searchLibrary, readSelection, type ExistingModule } from "./library.cjs"
 import type { CreationResult } from "./preload.cjs"
 import type { SessionStore } from "./session.js"
@@ -318,7 +319,19 @@ export class Recruiter {
     return result
   }
 
-  async workspace() {
+  async pickerWorkspace(live: Workspace, names: string[]) {
+    if (!live.reference || !this.page || await pickerLink(this.page).count() !== 1) return live
+    // Compact library cards omit counts. Read matching details by ID without opening the picker.
+    const requested = new Set(names.map(moduleNameKey))
+    const matches = live.library.filter(item => requested.has(moduleNameKey(item.name)))
+    const evidence = await this.assessment(matches)
+    if (!evidence.picker || evidence.library.length !== matches.length) throw new WorkspaceBlock("changed")
+    for (const [index, item] of matches.entries()) Object.assign(item, evidence.library[index])
+    return { ...live, picker: true, operations: [...live.operations, "Assessment", "Reuse"],
+      choices: { ...live.choices, ...evidence.choices } }
+  }
+
+  async creationWorkspace() {
     const page = this.page
     if (!page || !this.identity) throw Error("Offline")
     const library = await this.search("")

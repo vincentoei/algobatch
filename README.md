@@ -129,6 +129,31 @@ changes and starts no Run. Use **Check organization** to refresh after
 external changes. Leaving the preview, changing a choice or losing the
 verified session clears approval.
 
+### Combine new and Existing Modules
+
+Fill in the Assessment row and list new Multiple Choice, Company and
+Algobash Modules in the order you want them to appear. In Automation
+Preview, check the organization and choose each Existing Module by source
+and ID. Review the settings and approve the plan. The designated operator
+can then choose **Create modules and assemble assessment**.
+
+Algobatch verifies the new Modules and checks the approved selection again
+before opening the Assessment. Only you can save the form in Algobash.
+
+If a Module fails verification, check its reported differences. Correct
+the workbook if needed and choose **Check organization** again. Select a
+new revision for the failed Module. For each verified creation, select its
+Company ID, confirm the exclusion of its imported questions and review any
+unavailable comparisons. Approve the corrected plan before continuing.
+If a revision was verified before another interruption, select that
+revision by Company ID in **Existing module**. If every new Module already
+verified, choose **Assemble assessment** to finish without creating any
+more Modules.
+
+When the library shows question content, Algobatch compares it with the
+approved questions again before assembly. A changed Answer Key or other
+content mismatch clears verification for that Module and blocks assembly.
+
 ## Create Company Modules
 
 For early development, designate one recruiter on one laptop. Set
