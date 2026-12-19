@@ -28,7 +28,10 @@ export async function readControls(page: Page): Promise<Omit<Workspace, "library
     const controls = Array.from(document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input,select"))
       .filter(node => visible(node) && !node.matches(':disabled,[aria-disabled=true]'))
     function control(key: string) {
-      const matches = controls.filter(node => (node.getAttribute("aria-label") ?? node.labels?.[0]?.firstChild?.textContent)?.trim() === key)
+      const matches = controls.filter(node => {
+        const label = (node.getAttribute("aria-label") ?? node.labels?.[0]?.firstChild?.textContent)?.trim()
+        return label === key || (key === "Modules" && label === "Modul")
+      })
       return matches.length === 1 ? matches[0] : undefined
     }
     const limits: Limits = {}

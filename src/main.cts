@@ -13,7 +13,7 @@ import { chmodSync, readFileSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import type { BatchProgress, CreationResult, Language } from "./preload.cjs"
+import type { BatchProgress, CreationResult, Language, Selection } from "./preload.cjs"
 
 function withDatabase<T>(operation: (db: DatabaseSync) => T) {
   const path = join(app.getPath("userData"), "algobatch.sqlite")
@@ -74,6 +74,21 @@ function registerRecovery() {
 }
 
 function registerPreferences() {
+  ipcMain.handle("duration:threshold", (event, minutes?: number | null) => {
+    if (event.senderFrame !== event.sender.mainFrame) throw Error("Invalid threshold request")
+    return withDatabase(db => {
+      if (minutes === undefined) {
+        const saved = db.prepare("SELECT value FROM preferences WHERE key = 'durationThreshold'").get()
+        return saved ? Number(saved.value) : null
+      }
+      if (minutes === null) db.exec("DELETE FROM preferences WHERE key = 'durationThreshold'")
+      else {
+        if (!Number.isSafeInteger(minutes) || minutes < 1) throw Error("Invalid threshold")
+        db.prepare("INSERT OR REPLACE INTO preferences VALUES ('durationThreshold', ?)").run(String(minutes))
+      }
+      return minutes
+    })
+  })
   ipcMain.handle("language:read", (): Language => withDatabase(db => {
     const row = db.prepare("SELECT value FROM preferences WHERE key = 'displayLanguage'").get()
     return row?.value === "id" ? "id" : "en"
@@ -206,6 +221,7 @@ function registerRecruiter() {
   const recruiter = new Recruiter(executable, new SessionStore(join(app.getPath("userData"), "recruiter.bin"), safeStorage))
   let pending: Promise<unknown> = Promise.resolve()
   let results: ExistingModule[] = []
+  const selectionCommands = ["selection", "select", "arrange"]
   ipcMain.handle("recruiter", (event, command, input) => {
     if (event.senderFrame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender)) {
       throw new Error("Invalid recruiter request")
@@ -326,6 +342,7 @@ function registerRecruiter() {
         progress.current = undefined
         return plan.modules.length === 1 ? progress.modules[0].outcome : { state: "batch", progress }
       }
+      if (command === "assessment") return recruiter.assessment()
       if (command === "workspace") return recruiter.workspace()
       if (command === "search") {
         results = []
@@ -334,10 +351,10 @@ function registerRecruiter() {
       }
       if (command === "connect") await recruiter.connect(input)
       else if (command === "signOut") await recruiter.signOut()
-      else if (!["check", "selection", "select"].includes(command)) throw Error()
+      else if (command !== "check" && !selectionCommands.includes(command)) throw Error()
       const status = await recruiter.check()
       if (status.state !== "verified") results = []
-      if (command !== "selection" && command !== "select") return status
+      if (!selectionCommands.includes(command)) return status
       if (status.state !== "verified") throw Error()
       const { account, organization } = status.identity
       return withDatabase(db => {
@@ -345,21 +362,55 @@ function registerRecruiter() {
           account TEXT, organization TEXT, source TEXT, id TEXT, name TEXT,
           PRIMARY KEY (account, organization)
         )`)
+        const key = JSON.stringify(["assessment", account, organization])
+        const saved = db.prepare("SELECT value FROM preferences WHERE key = ?").get(key)
+        const legacy = db.prepare("SELECT source, id, name FROM module_selection WHERE account = ? AND organization = ?")
+          .get(account, organization) as Omit<Selection, "metadata"> | undefined
+        let selected: Selection[] = saved ? JSON.parse(String(saved.value)) : []
+        // An older desktop can change its single selection between upgrades.
+        // Promote that identity without losing metadata or duplicating an existing entry.
+        if (legacy) {
+          const index = selected.findIndex(item => moduleKey(item) === moduleKey(legacy))
+          const metadata = index < 0 ? "" : selected.splice(index, 1)[0].metadata
+          selected.unshift({ ...legacy, metadata })
+        }
+        const saveFirst = (first: Selection) => {
+          db.prepare("INSERT OR REPLACE INTO module_selection (account, organization, source, id, name) VALUES (?, ?, ?, ?, ?)")
+            .run(account, organization, first.source, first.id, first.name)
+        }
+        if (command === "selection") {
+          // Repair profiles saved by the first ordered-selection build.
+          if (!legacy && selected.length) saveFirst(selected[0])
+          return selected.length ? selected : undefined
+        }
+        const byKey = new Map(selected.map(item => [moduleKey(item), item]))
         if (command === "select") {
           const match = results.find(item => moduleKey(item) === moduleKey(input))
-          if (!match || input.acknowledged !== true) throw Error()
-          db.prepare("INSERT OR REPLACE INTO module_selection VALUES (?, ?, ?, ?, ?)")
-            .run(account, organization, match.source, match.id, match.name)
+          if (!match || input.acknowledged !== true || byKey.has(moduleKey(match))) throw Error()
+          const { source, id, name, metadata } = match
+          selected.push({ source, id, name, metadata })
+        } else {
+          if (!Array.isArray(input) || new Set(input).size !== input.length) throw Error()
+          selected = input.map(key => {
+            const item = byKey.get(key)
+            if (!item) throw Error()
+            return item
+          })
         }
-        return db.prepare("SELECT source, id, name FROM module_selection WHERE account = ? AND organization = ?")
-          .get(account, organization)
+        db.exec("BEGIN")
+        db.prepare("INSERT OR REPLACE INTO preferences VALUES (?, ?)").run(key, JSON.stringify(selected))
+        // Older desktops read only the first Module. Commit both representations together.
+        if (selected.length) saveFirst(selected[0])
+        else db.prepare("DELETE FROM module_selection WHERE account = ? AND organization = ?").run(account, organization)
+        db.exec("COMMIT")
+        return selected
       })
     }).catch(error => {
       results = []
       if (command === "openModule") return false
       if (command === "attempt" || command === "reconcile") return null
       if (command === "createModule") return { state: error instanceof WorkspaceBlock ? error.state : "error" }
-      return ["workspace", "search", "selection", "select"].includes(command) ? null : { state: "failed" }
+      return ["workspace", "assessment", "search", ...selectionCommands].includes(command) ? null : { state: "failed" }
     })
     return pending
   })

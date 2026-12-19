@@ -1,3 +1,4 @@
+import { AssessmentBuilder } from "./assessment-builder"
 import { moduleKey } from "./module-key.js"
 import { useEffect, useState } from "react"
 import type { ExistingModule } from "./library.cjs"
@@ -10,6 +11,7 @@ const copy = {
     acknowledge: "I understand that the content could not be verified.",
     name: "Module name", search: "Search modules", loading: "Searching…", empty: "No modules found",
     connect: "Connect to Algobash to search.", company: "Company", algobash: "Algobash",
+    saveError: "Selection unchanged. Check the connection and retry your edit.",
     error: "Could not confirm the results. Check the dashboard and try again.",
   },
   id: {
@@ -17,6 +19,7 @@ const copy = {
     acknowledge: "Saya memahami bahwa isi modul tidak dapat diverifikasi.",
     name: "Nama modul", search: "Cari modul", loading: "Mencari…", empty: "Tidak ada modul",
     connect: "Hubungkan ke Algobash untuk mencari.", company: "Perusahaan", algobash: "Algobash",
+    saveError: "Pilihan tidak berubah. Periksa koneksi lalu coba ubah lagi.",
     error: "Hasil tidak dapat dikonfirmasi. Periksa dasbor lalu coba lagi.",
   },
 }
@@ -25,21 +28,26 @@ export function ModuleLibrary({ language, verified }: { language: Language, veri
   const t = copy[language]
   const [busy, setBusy] = useState(false)
   const [results, setResults] = useState<ExistingModule[] | null>()
-  const [selection, setSelection] = useState<Selection>()
-  const [failed, setFailed] = useState(false)
+  const [selection, setSelection] = useState<Selection[]>([])
+  const [failed, setFailed] = useState<"error" | "saveError">()
   useEffect(() => {
     if (!verified) return
     void window.recruiter.selection().then(value => {
-      if (value === null) setFailed(true)
-      else setSelection(value)
+      if (value === null) setFailed("error")
+      else setSelection(value ?? [])
     })
   }, [verified])
+  async function save(request: Promise<Selection[] | null>) {
+    setBusy(true)
+    const saved = await request.catch(() => null)
+    setFailed(saved ? undefined : "saveError")
+    if (saved) setSelection(saved)
+    setBusy(false)
+  }
   return <div className="mt-6 border-t border-slate-200 pt-5">
-    {selection && <aside className="mb-5 rounded-lg bg-teal-50 p-3 break-words text-teal-950">
-      <p className="text-sm">{t.selected} · {t[selection.source]} · {selection.id}</p>
-      <strong>{selection.name}</strong>
-    </aside>}
-    {failed && <p role="alert">{t.error}</p>}
+    {verified && <AssessmentBuilder language={language} selected={selection} busy={busy}
+      arrange={keys => save(window.recruiter.arrange(keys))} />}
+    {failed && <p role="alert">{t[failed]}</p>}
     <form className="flex items-end gap-3" onSubmit={async event => {
       event.preventDefault()
       const query = String(new FormData(event.currentTarget).get("query")).trim()
@@ -60,17 +68,14 @@ export function ModuleLibrary({ language, verified }: { language: Language, veri
       <h2 className="font-semibold">{item.name}</h2>
       <p className="text-sm text-teal-800">{t[item.source]} · {item.id}</p>
       <p className="text-sm">{item.metadata}</p>
-      <Confirm selected={!!selection && moduleKey(item) === moduleKey(selection)} item={item} language={language} onSelect={async acknowledged => {
-        const saved = await window.recruiter.select(item.source, item.id, acknowledged)
-        setFailed(!saved)
-        if (saved) setSelection(saved)
-      }} />
+      <Confirm selected={selection.some(card => moduleKey(item) === moduleKey(card))} busy={busy}
+        item={item} language={language} onSelect={acknowledged => save(window.recruiter.select(item.source, item.id, acknowledged))} />
     </article>)}
   </div>
 }
 
-function Confirm({ selected, item, language, onSelect }: {
-  selected: boolean, item: ExistingModule, language: Language, onSelect: (acknowledged: boolean) => Promise<void>
+function Confirm({ selected, busy, item, language, onSelect }: {
+  selected: boolean, busy: boolean, item: ExistingModule, language: Language, onSelect: (acknowledged: boolean) => Promise<void>
 }) {
   const t = copy[language]
   const [checked, setChecked] = useState(false)
@@ -81,7 +86,7 @@ function Confirm({ selected, item, language, onSelect }: {
         <input type="checkbox" checked={checked} onChange={event => setChecked(event.target.checked)} />
         {t.acknowledge}
       </label>}
-      <Button aria-label={(selected ? t.selected : t.select) + " " + t[item.source] + " " + item.id} disabled={selected || !checked}
+      <Button aria-label={(selected ? t.selected : t.select) + " " + t[item.source] + " " + item.id} disabled={busy || selected || !checked}
         onClick={() => onSelect(checked)}>{selected ? t.selected : t.select}</Button>
     </div>
   </>

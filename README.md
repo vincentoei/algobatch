@@ -36,10 +36,22 @@ window open during the search. Compare the source, ID and visible details
 when names repeat. Questions and Answer Keys remain unverified in this view.
 Acknowledge this on the intended result, then choose **Select**.
 
-Algobatch saves one selection per recruiter and organization in local SQLite.
-Choosing another replaces the local selection. This does not edit the remote
-Module. If the dashboard controls or results cannot be confirmed, check the
-account, close any tutorial and search again.
+### Configure an Assessment without Excel
+
+Add each Module with **Select**. Algobatch saves the ordered selection locally
+for this recruiter and organization. Drag a row onto another row or use
+**Move up** and **Move down**. **Remove** only changes the local selection.
+Older versions show only the first Module. A selection made in an older
+version moves to the front on upgrade, preserving the remaining order.
+
+Enter an Assessment title and optionally set **Warn above (minutes)**.
+The warning threshold is saved locally and can also be changed in Settings.
+Partial totals include only the known values. The warning uses known minutes.
+
+Choose **Check assessment** to refresh library identities and check the
+workspace limit. Remove missing Modules or select replacements before
+previewing. An unknown limit blocks confirmation. The preview is local
+and makes no changes in Algobash.
 
 ## Preview an Assessment Workbook
 

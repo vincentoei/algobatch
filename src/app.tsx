@@ -1,3 +1,4 @@
+import { DurationThreshold } from "./assessment-builder"
 import { Connection } from "./connection"
 import { PresetEditor } from "./presets"
 import { RoleDirectory } from "./roles"
@@ -91,14 +92,17 @@ function App({ initialLanguage }: { initialLanguage: Language }) {
             <CurrentIcon className="mb-4 text-teal-800" size={32} />
             <p className="mb-6">{t[current].description}</p>
             {current === "settings" ? (
-              <label className="flex flex-col items-start gap-2 font-medium">
-                {t.language}
-                <select className="rounded-lg border border-slate-400 px-3 py-2 focus:outline-teal-700"
-                  disabled={saving} value={language} onChange={event => changeLanguage(event.target.value as Language)}>
-                  <option lang="en" value="en">English</option>
-                  <option lang="id" value="id">Bahasa Indonesia</option>
-                </select>
-              </label>
+              <div className="grid gap-5">
+                <label className="flex flex-col items-start gap-2 font-medium">
+                  {t.language}
+                  <select className="rounded-lg border border-slate-400 px-3 py-2 focus:outline-teal-700"
+                    disabled={saving} value={language} onChange={event => changeLanguage(event.target.value as Language)}>
+                    <option lang="en" value="en">English</option>
+                    <option lang="id" value="id">Bahasa Indonesia</option>
+                  </select>
+                </label>
+                <DurationThreshold language={language} />
+              </div>
             ) : current === "presets" ? (
               <>
                 <PresetEditor language={language} />

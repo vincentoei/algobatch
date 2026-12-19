@@ -734,7 +734,7 @@ async function dashboardFixture(desktop: ElectronApplication) {
               } else if (sessionStorage.librarySession) {
                 dashboard()
                 if (sessionStorage.mode === "preview") document.body.insertAdjacentHTML("beforeend",
-                  '<input type="number" aria-label="Modules" max="' + (sessionStorage.capacity || 3) + '">' +
+                  '<input type="number" aria-label="' + (sessionStorage.capacityLabel || "Modules") + '" max="' + (sessionStorage.capacity || 3) + '">' +
                   '<button>Pilihan Ganda</button><input type="number" aria-label="Minutes" max="25">' +
                   '<input type="number" aria-label="Questions" max="' + (sessionStorage.batch ? 32 : 10) + '"><input type="number" aria-label="Options" max="3">' +
                   Object.entries({Language:"English", Difficulty:"Easy", Category:"Logic", Positions:"BA",
@@ -2083,3 +2083,148 @@ for (const [scenario, message] of [
     })
   })
 }
+
+test("configure an Assessment from repeated library names without a workbook", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await connectPreview(page, desktop)
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    await button("Module Library").click()
+    const check = button("Check assessment")
+    await expect(check).toBeDisabled()
+    await page.getByLabel("Assessment title").fill("Hiring / April")
+    await expect(check).toBeDisabled()
+    await button("Search modules").click()
+    for (const label of ["Company · m3", "Algobash · m10"]) {
+      const card = page.getByRole("article").filter({ hasText: label })
+      await card.getByRole("checkbox").check()
+      await card.getByRole("button").click()
+      await expect(page.getByText("Selected · " + label)).toBeVisible()
+    }
+    await expect(page.getByText("0 new · 2 reused (1 Company, 1 Algobash)")).toBeVisible()
+    await expect(page.getByText("6 questions · 40 min")).toBeVisible()
+    await page.getByLabel("Warn above (minutes)").fill("30")
+    await expect(page.getByText("Duration exceeds 30 min")).toBeVisible()
+    const rows = page.getByRole("listitem")
+    await rows.first().getByRole("button", { name: "Move down" }).click()
+    await expect(rows.first()).toContainText("m10")
+    await rows.first().dragTo(rows.last())
+    await expect(rows.first()).toContainText("m3")
+    await changeDashboard(desktop, 'sessionStorage.capacity = "1"')
+    await check.click()
+    await expect(page.getByText("Workspace limit exceeded (1)")).toBeVisible()
+    await rows.first().getByRole("button", { name: "Remove" }).click()
+    await expect(rows).toHaveCount(1)
+    await expect(rows.first()).toContainText("m10")
+    await expect(page.getByText("0 new · 1 reused (0 Company, 1 Algobash)")).toBeVisible()
+    await expect(page.getByText("3 questions · 20 min", { exact: true })).toBeVisible()
+    await expect(page.getByText("Duration exceeds 30 min")).toHaveCount(0)
+    await page.getByLabel("Assessment title").fill("  ")
+    await expect(check).toBeDisabled()
+    await page.getByLabel("Assessment title").fill("Hiring / April")
+    await check.click()
+    await expect(page.getByText("Assessment preview · Hiring / April")).toBeVisible()
+    await button("Back").click()
+    await button("Settings").click()
+    await expect(page.getByRole("spinbutton", { name: "Warn above (minutes)" })).toHaveValue("30")
+  })
+})
+
+test("Bahasa Indonesia keeps the draft on Back and flags incomplete or missing Modules", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await connectPreview(page, desktop)
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    await button("Module Library").click()
+    await page.getByLabel("Assessment title").fill("Rekrutmen")
+    await button("Back").click()
+    await button("Settings").click()
+    await page.getByLabel("Display language").selectOption("id")
+    await button("Kembali").click()
+    await button("Pustaka Modul").click()
+    await expect(page.getByLabel("Judul asesmen")).toHaveValue("Rekrutmen")
+    await changeDashboard(desktop, 'sessionStorage.mode = "reference"')
+    await button("Cari modul").click()
+    const card = page.getByRole("article").filter({ hasText: "Perusahaan · m1" }).first()
+    await card.getByRole("checkbox").check()
+    await card.getByRole("button").click()
+    await expect(page.getByText("0 soal (sebagian) · 0 menit (sebagian)")).toBeVisible()
+    const other = page.getByRole("article").filter({ hasText: "Algobash · m10" })
+    await other.getByRole("checkbox").check()
+    await other.getByRole("button").click()
+    await expect(page.getByText("Dipilih · Algobash · m10")).toBeVisible()
+    await changeDashboard(desktop, 'sessionStorage.mode = "demo"')
+    await button("Periksa asesmen").click()
+    const missing = page.getByText("Tidak ditemukan di pustaka")
+    await expect(missing).toHaveCount(2)
+    await button("Turunkan").first().click()
+    await expect(page.getByRole("listitem").first()).toContainText("m10")
+    await page.getByLabel("Judul asesmen").fill("Rekrutmen 2")
+    await expect(missing).toHaveCount(2)
+    await expect(page.getByText("0 soal (sebagian) · 0 menit (sebagian)")).toBeVisible()
+    await expect(page.getByText(/Pratinjau asesmen/)).toHaveCount(0)
+    await changeDashboard(desktop, 'sessionStorage.mode = "preview"; sessionStorage.capacityLabel = "Modul"')
+    await button("Periksa asesmen").click()
+    await expect(page.getByText("Pratinjau asesmen · Rekrutmen 2")).toBeVisible()
+  })
+})
+
+test("older desktops see the first selected Module and preserve other recruiters and organizations", async ({}, info) => {
+  const profile = info.outputPath("profile")
+  await mkdir(profile, { recursive: true })
+  const db = new DatabaseSync(resolve(profile, "algobatch.sqlite"))
+  try {
+    // Use the schema and queries from the single-selection desktop.
+    db.exec(`CREATE TABLE module_selection (
+      account TEXT, organization TEXT, source TEXT, id TEXT, name TEXT,
+      PRIMARY KEY (account, organization)
+    )`)
+    const save = db.prepare("INSERT OR REPLACE INTO module_selection VALUES (?, ?, ?, ?, ?)")
+    const read = db.prepare("SELECT source, id, name FROM module_selection WHERE account = ? AND organization = ?")
+    const account = "ada@example.test"
+    const org = "Example Labs"
+    const legacy = () => read.get(account, org)
+    save.run(account, org, "company", "m3", "Untitled Module")
+    save.run("other@example.test", org, "company", "m5", "Other account")
+    save.run(account, "Other Labs", "company", "m7", "Other organization")
+
+    await withDesktop(profile, async (page, desktop) => {
+      await connectPreview(page, desktop)
+      const open = () => page.getByRole("button", { name: "Module Library" }).click()
+      const rows = page.getByRole("listitem")
+      await open()
+      await expect(rows).toHaveText([/Company · m3/])
+      await page.getByRole("button", { name: "Search modules" }).click()
+      const card = page.getByRole("article").filter({ hasText: "Algobash · m10" })
+      await card.getByRole("checkbox").check()
+      await card.getByRole("button").click()
+      await expect(rows).toHaveCount(2)
+      expect(legacy()).toEqual({ source: "company", id: "m3", name: "Untitled Module" })
+      await rows.last().getByRole("button", { name: "Move up" }).click()
+      await expect(rows.first()).toContainText("m10")
+      expect(legacy()).toEqual({ source: "algobash", id: "m10", name: "Untitled Module" })
+
+      // The original ordered-selection build removed the legacy row.
+      db.prepare("DELETE FROM module_selection WHERE account = ? AND organization = ?").run(account, org)
+      await page.reload()
+      await open()
+      await expect(rows).toHaveText([/Algobash · m10/, /Company · m3/])
+      expect(legacy()?.id).toBe("m10")
+
+      // Simulate changing the selection in the older desktop before upgrading again.
+      save.run(account, org, "company", "m3", "Untitled Module")
+      await page.reload()
+      await open()
+      await expect(rows).toHaveText([/Company · m3/, /Algobash · m10/])
+      await expect(page.getByText("3 questions (partial) · 20 min (partial)")).toBeVisible()
+      await rows.first().getByRole("button", { name: "Remove" }).click()
+      await expect(rows).toHaveCount(1)
+      expect(legacy()?.id).toBe("m10")
+      await rows.first().getByRole("button", { name: "Remove" }).click()
+      await expect(rows).toHaveCount(0)
+      expect(legacy()).toBeUndefined()
+      expect(read.get("other@example.test", org)?.id).toBe("m5")
+      expect(read.get(account, "Other Labs")?.id).toBe("m7")
+    })
+  } finally {
+    db.close()
+  }
+})

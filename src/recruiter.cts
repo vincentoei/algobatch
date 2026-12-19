@@ -259,6 +259,16 @@ export class Recruiter {
     }
   }
 
+  async assessment() {
+    const page = this.page
+    if (!page) throw Error("Offline")
+    const library = await this.search("")
+    await this.requireAvailability(page)
+    const { limits } = await readControls(page)
+    if ((await this.check()).state !== "verified") throw Error("Unverified workspace")
+    return { library, limits }
+  }
+
   async workspace() {
     const page = this.page
     if (!page || !this.identity) throw Error("Offline")
