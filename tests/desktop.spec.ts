@@ -855,7 +855,7 @@ async function dashboardFixture(desktop: ElectronApplication) {
               </script>${url.pathname === "/modules" ? (url.searchParams.has("ca") ? picker : library) : editor}</body></html>`,
           })
         })
-        context.on("page", page => Object.assign(globalThis, { recruiterPage: page }))
+        context.once("page", page => Object.assign(globalThis, { recruiterPage: page }))
       })
       return browser
     }
@@ -876,7 +876,7 @@ async function connectFixture(page: Page, desktop: ElectronApplication, restored
   await page.getByRole("button", { name: "Connect to Algobash" }).click()
   // The first connection also launches bundled Chromium from the installed app.
   if (!restored) await expect(page.getByText(/Sign in directly/)).toBeVisible({
-    timeout: process.platform === "darwin" ? 15000 : 5000,
+    timeout: process.platform === "linux" ? 5000 : 15000,
   })
 }
 
@@ -1658,6 +1658,21 @@ for (const [scenario, message] of [
 }
 
 const editorFixture = `<script>
+if (location.pathname === "/assessments") {
+  dashboard()
+  const detail = new URLSearchParams(location.search).get("assessmentId")
+  const status = localStorage.cancelled ? "Draf" : "Aktif"
+  const summary = '<span aria-label="Status">'+status+'</span><span aria-label="Durasi">30 menit</span>'
+  if (detail) {
+    localStorage.views = Number(localStorage.views || 0) + 1
+    document.body.insertAdjacentHTML("beforeend", '<main><h1>Hiring / April</h1>'+summary+
+      '<ol aria-label="Modul"><li><a href="/modules?group=company&show=m1">Untitled Module</a></li>'+
+      '<li><a href="/modules?group=algobash&show=m10">Untitled Module</a></li></ol></main>')
+  } else {
+    const id = localStorage.wrong ? "draft170" : "draft17"
+    document.body.insertAdjacentHTML("beforeend", '<main><article><a href="/assessments?assessmentId='+id+'">Hiring / April</a>'+summary+'</article></main>')
+  }
+}
 if (sessionStorage.assembly && location.pathname === "/") {
   if (sessionStorage.assembly === "pair") document.querySelector('[aria-label="Randomize Questions"]').outerHTML = '<input type=checkbox aria-label="Randomize Questions">'
   Array.from(document.querySelectorAll("button")).find(b => b.innerText === "Asesmen Baru").onclick = () => {
@@ -1674,6 +1689,18 @@ if (sessionStorage.assembly && location.pathname === "/") {
       '<input placeholder=Cari><section aria-label="Module results"></section><ol aria-label="Selected modules">' +
       '<li>Empty slot</li>'.repeat(fault === "slots" ? 1 : 15) + '</ol><button>Simpan</button></form>')
     const form = document.querySelector("form")
+    form.insertAdjacentHTML("beforeend", '<button type="button">Cancel assessment</button>')
+    form.lastChild.onclick = () => {
+      localStorage.cancelled = "1"
+      location.href = "/assessments?assessmentId=draft17"
+    }
+    if (fault === "publication" || fault === "stayed") {
+      form.onsubmit = event => {
+        event.preventDefault()
+        sessionStorage.saves = Number(sessionStorage.saves || 0) + 1
+        if (fault !== "stayed") setTimeout(() => location.href = "/assessments?assessmentId=draft17", 1200)
+      }
+    }
     const results = form.querySelector("section")
     if (fault === "tutorial") {
       form.setAttribute("data-tutorial", "")
@@ -2566,6 +2593,9 @@ test("assemble the approved library pair and leave the verified form unsaved", a
     const approve = await prepareAssembly(page, desktop, "menu account")
     await approve.click({ timeout: 3000 })
     await expect(page.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 12000 })
+    await page.getByText("Compare verified form").click({ timeout: 2000 })
+    await expect(page.getByRole("row").filter({ hasText: "Webcam" })).toHaveText("WebcamNoNo")
+    await expect(page.getByRole("row").filter({ hasText: "company:m1" })).toContainText("20 min")
     await changeDashboard(desktop, `
       if (sessionStorage.opened !== "1" || sessionStorage.published || sessionStorage.added !== "m1,m10" ||
         document.querySelector('[aria-label="Assessment title"]').value !== "Hiring / April" ||
@@ -2641,6 +2671,15 @@ test("Bahasa Indonesia assembly keeps an unsaved form without a remote identity"
     await page.getByRole("button", { name: "Setujui dan susun" }).click()
     await expect(page.getByText(/Siap ditinjau di Algobash/)).toBeVisible({ timeout: 10000 })
     await changeDashboard(desktop, 'if (sessionStorage.published || location.search !== "?ca=create") throw Error("Unexpected submission")')
+    await page.getByText("Bandingkan formulir terverifikasi").click()
+    await expect(page.getByRole("row").filter({ hasText: "Kamera" })).toHaveText("KameraTidakTidak")
+    await recruiterClick(desktop, "Cancel assessment")
+    await expect(page.getByText("Dikonfirmasi belum diterbitkan draft17")).toBeVisible()
+    const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"), { readOnly: true })
+    try {
+      expect(db.prepare("SELECT stage, remote_id FROM assessment_attempts").get()).toEqual({ stage: "unpublished", remote_id: "draft17" })
+    } finally { db.close() }
+    await changeDashboard(desktop, 'if (sessionStorage.published) throw Error("Unexpected Save")')
   })
 })
 
@@ -2776,6 +2815,15 @@ test("mixed workbook hands off the approved interleaved identities once", async 
         sessionStorage.added !== "m1,new-1,m10,new-2" || document.querySelector('form [aria-label=Webcam]').checked)
         throw Error("Wrong mixed assessment")
     `)
+    await desktop.evaluate(async () => {
+      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+      await recruiterPage.context().browser()!.close()
+    })
+    await expect(page.getByText(/Publication unconfirmed/)).toBeVisible()
+    await expect(page.getByRole("link", { name: "Verified module" })).toHaveCount(2)
+    await page.getByRole("button", { name: "Recheck publication" }).click()
+    await expect(page.getByText(/Sign in directly/)).toBeVisible()
+    await expect(page.getByText(/Publication unconfirmed/)).toBeVisible()
   })
 })
 
@@ -2872,8 +2920,7 @@ test("mixed workbook verifies a reference-based creation before compact picker h
     await page.getByLabel(/content could not be verified/).check()
     await click("Approve automation plan")
     await click("Create modules and assemble assessment")
-    const progress = page.getByRole("region", { name: "Module progress" })
-    await expect(progress.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 30000 })
+    await expect(page.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 30000 })
     await changeDashboard(desktop, `
       if (sessionStorage.creates !== "1" || sessionStorage.opened !== "1" || sessionStorage.published ||
         sessionStorage.added !== "essay,fresh" || sessionStorage.touched) throw Error("Wrong picker handoff")
@@ -2923,5 +2970,97 @@ test("mixed workbook withdraws verification when an Answer Key changes before as
     const first = page.getByRole("article").filter({ hasText: "First" })
     await first.getByLabel("Existing module").selectOption("company:new-1")
     await expect(first).toContainText("Create a revision with the corrected values")
+  })
+})
+
+test("human Save redirects late, wrong list identity requires read-only recheck", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await (await prepareAssembly(page, desktop, "publication")).click()
+    await expect(page.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 12000 })
+    await changeDashboard(desktop, 'if (sessionStorage.saves) throw Error("Automated Save"); localStorage.wrong = "1"')
+    await recruiterClick(desktop, "Simpan")
+    await page.getByRole("button", { name: "Check publication", exact: true }).click({ timeout: 1000 })
+    await expect(page.getByText(/Assessment published/)).toHaveCount(0)
+    await expect(page.getByText(/Publication unconfirmed/)).toBeVisible({ timeout: 6000 })
+    await expect.poll(() => desktop.evaluate(async () => {
+      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+      return recruiterPage.evaluate(() => localStorage.views).catch(() => undefined)
+    })).toBe("3")
+    await changeDashboard(desktop, 'delete localStorage.wrong')
+    await page.getByRole("button", { name: "Recheck publication" }).click()
+    await expect(page.getByText(/Assessment published/)).toBeVisible()
+    await changeDashboard(desktop, 'if (sessionStorage.saves !== "1" || Number(localStorage.views) < 2) throw Error("Expected one Save and fresh detail")')
+  })
+})
+
+test("an unrelated matching detail after an identity-free review cannot confirm publication", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await (await prepareAssembly(page, desktop, "no identity")).click()
+    await expect(page.getByText(/Ready for review/)).toBeVisible({ timeout: 12000 })
+    await changeDashboard(desktop, 'location.href = "/assessments?assessmentId=draft17"')
+    await expect(page.getByText(/Publication unconfirmed/)).toBeVisible()
+    await page.getByRole("button", { name: "Recheck publication" }).click()
+    await expect(page.getByText(/Publication unconfirmed/)).toBeVisible()
+  })
+})
+
+test("a missed redirect can be checked without disturbing the form and closure retains confirmation", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await (await prepareAssembly(page, desktop, "stayed")).click()
+    await expect(page.getByText(/Ready for review/)).toBeVisible({ timeout: 12000 })
+    await recruiterClick(desktop, "Simpan")
+    await expect(page.getByText(/Assessment published/)).toBeVisible({ timeout: 8000 })
+    await changeDashboard(desktop, 'if (!document.querySelector("form") || sessionStorage.saves !== "1") throw Error("Form lost or resubmitted")')
+    await desktop.evaluate(async () => {
+      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+      await recruiterPage.close()
+    })
+    await expect(page.getByText(/Could not check Algobash/)).toBeVisible()
+    await expect(page.getByText(/Assessment published/)).toBeVisible()
+    const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"), { readOnly: true })
+    try {
+      expect(db.prepare("SELECT stage, remote_id FROM assessment_attempts").get()).toEqual({ stage: "published", remote_id: "draft17" })
+    } finally { db.close() }
+  })
+})
+
+test("failed Save on an ID-less form cannot adopt an older matching Assessment", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await (await prepareAssembly(page, desktop, "no identity")).click()
+    await expect(page.getByText(/Ready for review/)).toBeVisible({ timeout: 12000 })
+    await changeDashboard(desktop, `
+      document.querySelector("form").onsubmit = event => {
+        event.preventDefault()
+        document.body.insertAdjacentHTML("beforeend", "<p>Save failed</p>")
+      }
+    `)
+    await recruiterClick(desktop, "Simpan")
+    await changeDashboard(desktop, 'if (!document.body.innerText.includes("Save failed")) throw Error("Expected failed Save")')
+    await desktop.evaluate(async () => {
+      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+      await recruiterPage.goto("https://team2.algobash.com/assessments?assessmentId=draft17")
+    })
+    await expect(page.getByText(/Publication unconfirmed/)).toBeVisible()
+    await page.getByRole("button", { name: "Recheck publication" }).click()
+    await expect(page.getByText(/Publication unconfirmed/)).toBeVisible()
+    const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"), { readOnly: true })
+    try {
+      expect(db.prepare("SELECT stage, remote_id FROM assessment_attempts").get()).toEqual({ stage: "unconfirmed", remote_id: null })
+    } finally { db.close() }
+  })
+})
+
+test("an ID-less form can identify the Assessment directly opened by human Save", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await (await prepareAssembly(page, desktop, "no identity")).click()
+    await expect(page.getByText(/Ready for review/)).toBeVisible({ timeout: 12000 })
+    await changeDashboard(desktop, `
+      document.querySelector("form").onsubmit = event => {
+        event.preventDefault()
+        location.href = "/assessments?assessmentId=draft17"
+      }
+    `)
+    await recruiterClick(desktop, "Simpan")
+    await expect(page.getByText("Assessment published draft17")).toBeVisible()
   })
 })

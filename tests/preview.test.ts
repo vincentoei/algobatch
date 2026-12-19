@@ -1,3 +1,4 @@
+import { reconcilePublication } from "../src/publication"
 import { assemblyPlan, assessmentPlan } from "../src/assessment"
 import { expect, test } from "vitest"
 import ExcelJS from "exceljs"
@@ -549,4 +550,25 @@ test("reapproval offers the verified revision by Company ID without recreating i
   expect(workbookAssembly(corrected, new Map(), live)?.modules.map(row => row.item.id)).toEqual(["42", "1"])
   live.library.splice(2, 1)
   expect(previewPlan(draft, live, reuse, review).ready).toBe(false)
+})
+
+
+test("only matching list and detail evidence confirms publication or non-publication", () => {
+  const expected = { id: "17", title: "April", minutes: 30, modules: ["company:a", "algobash:b"] }
+  const row = { id: "17", title: "April", minutes: 30, status: "Active" }
+  const detail = { ...row, modules: expected.modules }
+  expect(reconcilePublication(expected, [row], detail)).toBe("published")
+  for (const change of [{ id: "18" }, { title: "May" }, { minutes: 31 }, { status: "Draft" }]) {
+    expect(reconcilePublication(expected, [{ ...row, ...change }], detail)).toBe("unconfirmed")
+    expect(reconcilePublication(expected, [row], { ...detail, ...change })).toBe("unconfirmed")
+  }
+  for (const modules of [[], ["company:a"], ["company:a", "company:b"], [...expected.modules].reverse()]) {
+    expect(reconcilePublication(expected, [row], { ...detail, modules })).toBe("unconfirmed")
+  }
+  for (const rows of [[], [row, row], [row, { ...row, id: "18" }]]) {
+    expect(reconcilePublication(expected, rows, detail)).toBe("unconfirmed")
+  }
+  for (const [status, outcome] of [["Aktif", "published"], ["Draf", "unpublished"], ["Inactive", "unconfirmed"]]) {
+    expect(reconcilePublication(expected, [{ ...row, status }], { ...detail, status })).toBe(outcome)
+  }
 })

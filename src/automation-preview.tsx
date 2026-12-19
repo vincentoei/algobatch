@@ -134,7 +134,7 @@ function RunProgress({ progress, language, open, elapsed }: {
         {difference && <p>{t.revise}</p>}
       </div>
     })}
-    {progress.assembly && <p role={progress.assembly === "ready" ? "status" : "alert"}>
+    {progress.assembly && progress.assembly !== "ready" && <p role="alert">
       {assessmentCopy[language][progress.assembly]} {progress.block && t[progress.block]}
     </p>}
     {progress.stopped && <p>{t.stopped}</p>}

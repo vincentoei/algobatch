@@ -1,3 +1,6 @@
+import { detailId, observeDecision, readPublication } from "./publication-reader.cjs"
+import { moduleKey } from "./module-key.js"
+import type { Publication, Comparison, PublicationTarget } from "./publication.js"
 import { moduleNameKey } from "./workbook-validation.js"
 import { assessmentControls, selectionControls } from "./assessment-controls.js"
 import { assembleAssessment, pickerLink } from "./assembly.cjs"
@@ -12,9 +15,9 @@ import { chromium, type Browser, type ElementHandle, type Page } from "playwrigh
 
 const origin = "https://team2.algobash.com"
 export type Identity = { account: string, organization: string }
-export type Status =
+export type Status = (
   | { state: "review" | "offline" | "login" | "challenge" | "paused" | "cleanup" | "blocked" | "failed" }
-  | { state: "verified", identity: Identity, locale: "en" | "id" | "mixed" }
+  | { state: "verified", identity: Identity, locale: "en" | "id" | "mixed" }) & { publication?: Publication }
 
 const dashboard = /^\/(?:dashboard|modules|assessments)?\/?$/
 const authentication = /^\/(?:login|2fa|verify|otp|auth)\/?$/
@@ -61,7 +64,7 @@ async function inspect(page: Page, identity: Identity, options: Inspection = {})
     return {
       url: location.href, expired, challenge, login, overlay, organization, modules, assessments,
       closedAccount: !accounts.length && menu.length === 1,
-      assessment: visible('input[aria-label="Judul Ujian"],input[aria-label="Assessment title"]').length === 1,
+      assessment: visible('input[aria-label="Judul asesmen"],input[aria-label="Judul Ujian"],input[aria-label="Assessment title"]').length === 1,
       sameMenu: overlay && !accounts.length && menu.length === 1 && menu[0] === pickerMenu,
       account: accounts.length === 1 ? accounts[0] : undefined,
     }
@@ -93,6 +96,12 @@ export class WorkspaceBlock extends Error {
   }
 }
 
+type Handoff = {
+  url?: string, report: Publication, target: PublicationTarget,
+  decision: Awaited<ReturnType<typeof observeDecision>>,
+  checkpoint: (stage: string, id?: string) => void
+}
+
 export class Recruiter {
   private browser?: Browser
   private page?: Page
@@ -106,7 +115,8 @@ export class Recruiter {
   private allocating = false
   private editing = false
   private reviewUrl?: string
-  private assessmentReview?: string
+  private reader?: Promise<Page>
+  private handoff?: Handoff
   private retryAt = 0
   private deferredDashboard = false
   private paymentRequired = false
@@ -176,9 +186,17 @@ export class Recruiter {
       // A stale header can outlive the authenticated session, even across a restart.
       try { this.store.clear() } catch { this.cleanup = true }
     })
+    await this.guardNavigation(page)
+    context.on("page", async popup => {
+      if (popup !== await this.reader) await popup.close().catch(() => {})
+    })
+    await page.goto(origin, { waitUntil: "domcontentloaded" })
+  }
+
+  private async guardNavigation(page: Page) {
     // Playwright routes only see the initial request. Intercept each Chromium
     // document hop too, including redirects, before it reaches the network.
-    const protocol = await context.newCDPSession(this.page)
+    const protocol = await page.context().newCDPSession(page)
     protocol.on("Fetch.requestPaused", ({ requestId, request: { url } }) => {
       const permitted = this.permitted(url)
       if (!permitted) this.denied = true
@@ -188,25 +206,100 @@ export class Recruiter {
       void action.catch(() => { this.denied = true })
     })
     await protocol.send("Fetch.enable", { patterns: [{ resourceType: "Document", requestStage: "Request" }] })
-    context.on("page", popup => void popup.close().catch(() => {}))
-    await this.page.goto(origin, { waitUntil: "domcontentloaded" })
   }
 
-  async check(): Promise<Status> {
+  private async publicationEvidence(page: Page, identity: Identity, target: PublicationTarget) {
+    // The recruiter may still be looking at the unsaved form. Never reload it.
+    this.reader = page.context().newPage()
+    const reader = await this.reader
+    try {
+      await this.guardNavigation(reader)
+      await page.bringToFront()
+      return await readPublication(reader, target, async () => {
+        if (this.denied || this.needsLogin || (await inspect(reader, identity, { openMenu: true })).state !== "verified")
+          throw Error("Unverified assessment")
+        await this.requireAvailability(reader)
+      })
+    } finally {
+      this.reader = undefined
+      await reader.close().catch(() => {})
+    }
+  }
+
+  private async reviewStatus(page: Page, identity: Identity, handoff: Handoff, requested: boolean): Promise<Status> {
+    const { target, report, checkpoint } = handoff
+    const result: Status = { state: "review", publication: report }
+    if (report.outcome === "published" || report.outcome === "unpublished") return result
+
+    const current = page.url()
+    const { redirect, save, waiting } = handoff.decision()
+    if (handoff.url && current !== handoff.url) {
+      handoff.url = undefined
+      if (!target.id && redirect && redirect === detailId(current)) report.id = target.id = redirect
+      requested = true
+    }
+    const onForm = !!handoff.url
+    const access = await inspect(page, identity, { review: onForm, library: onForm, openMenu: !onForm && requested })
+    if (access.state === "login" || access.state === "challenge") this.needsLogin = false
+    if (waiting && report.outcome === "ready") requested = true
+    const lostForm = access.state !== "review" || this.denied || this.needsLogin
+    if (requested || (lostForm && report.outcome === "ready")) {
+      report.outcome = "unconfirmed"
+      checkpoint(report.outcome, target.id || undefined)
+    }
+    if (access.state !== "review" && access.state !== "verified") return { ...access, publication: report }
+    if (!requested || !target.id || this.denied || this.needsLogin) return result
+    if (!onForm && detailId(current) !== target.id && current !== origin + "/assessments" && current !== origin + "/") return result
+    try {
+      const evidence = await this.publicationEvidence(page, identity, target)
+      // A draft while Save is pending may still become active.
+      if (evidence === "unpublished" && (onForm || save === true)) return result
+      if (evidence === "published" && save === false) return result
+      checkpoint(evidence, target.id)
+      report.outcome = evidence
+    } catch {
+      report.outcome = "unconfirmed"
+    }
+    return result
+  }
+
+  async recheck(): Promise<Status> {
+    const handoff = this.handoff
+    const identity = this.identity
+    if (!handoff || !identity) return this.check()
+    if (!this.page || this.page.isClosed()) {
+      // Restore the read-only check, never recreate an unsaved form.
+      await this.close()
+      this.handoff = handoff
+      handoff.url = undefined
+      await this.connect(identity)
+    }
+    return this.check(true)
+  }
+
+  async check(requested = false): Promise<Status> {
     if (this.cleanup) return { state: "cleanup" }
     if (!this.identity) return { state: "offline" }
-    if (!this.page || this.page.isClosed()) return { state: "failed" }
+    const page = this.page
+    const identity = this.identity
+    if (!page || page.isClosed()) {
+      const publication = this.handoff?.report
+      if (publication?.outcome === "ready") {
+        publication.outcome = "unconfirmed"
+        this.handoff?.checkpoint("unconfirmed")
+      }
+      return { state: "failed", publication }
+    }
+    if (this.handoff) return this.reviewStatus(page, identity, this.handoff, requested)
     if (this.deferredDashboard) {
       if (Date.now() < this.retryAt) return { state: "paused" }
-      await this.returnToDashboard(this.page)
+      await this.returnToDashboard(page)
     }
-    if (this.page.url() !== this.reviewUrl) this.reviewUrl = undefined
-    if (this.page.url() !== this.assessmentReview) this.assessmentReview = undefined
-    const review = !!this.assessmentReview
-    let status: Status = this.denied ? { state: "blocked" } : await inspect(this.page, this.identity, {
+    if (page.url() !== this.reviewUrl) this.reviewUrl = undefined
+    let status: Status = this.denied ? { state: "blocked" } : await inspect(page, this.identity, {
       // Like the library, the Module picker has an account menu but no organization heading.
-      library: this.verified && new URL(this.page.url()).searchParams.get("ca") === "create",
-      review, openMenu: !review && this.openMenu && !this.needsLogin, editor: !!this.reviewUrl,
+      library: this.verified && new URL(page.url()).searchParams.get("ca") === "create",
+      openMenu: this.openMenu && !this.needsLogin, editor: !!this.reviewUrl,
       weighted: !!this.reviewUrl && !!process.env.ALGOBATCH_REFERENCE_MODULE,
     })
     if (status.state === "login" || status.state === "challenge") {
@@ -216,11 +309,9 @@ export class Recruiter {
       this.needsLogin = true
     }
     const cookies = status.state === "verified" && !this.verified && !this.needsLogin
-      ? await this.page.context().cookies(origin) : undefined
+      ? await page.context().cookies(origin) : undefined
     if (this.denied) status = { state: "blocked" }
     else if (this.needsLogin) status = { state: "paused" }
-    if (status.state === "review") return status
-    this.assessmentReview = undefined
     if (status.state === "verified") {
       if (cookies) this.store.save(this.identity, cookies)
       this.verified = true
@@ -230,7 +321,7 @@ export class Recruiter {
       this.store.clear()
       this.verified = false
       this.paused = true
-      await this.page.bringToFront()
+      await page.bringToFront()
     }
     if (this.paused && status.state === "login") return { state: "paused" }
     return status
@@ -302,18 +393,25 @@ export class Recruiter {
     return { identity: this.identity!, library, limits, choices, defaults, operations }
   }
 
-  async assemble(plan: Assembly, intent: () => number | bigint, checkpoint: (id?: string) => void) {
+  async assemble(plan: Assembly, intent: () => number | bigint, checkpoint: (stage: string, id?: string) => void) {
     const page = this.page
     if (!page) throw Error("Offline")
+    const comparisons: Comparison[] = []
     const result = await assembleAssessment(page, plan, async () => {
       await this.requireAvailability(page)
       this.openMenu = true
       if ((await this.check()).state !== "verified") throw Error("Unverified workspace")
       await closeAccount(page)
       this.openMenu = true
-    }, intent, checkpoint)
+    }, intent, id => checkpoint("opened", id), comparisons)
     if (result === "ready") {
-      if (plan.workspace.picker) this.assessmentReview = page.url()
+      const url = page.url()
+      const id = new URL(url).searchParams.get("assessmentId") ?? ""
+      this.handoff = {
+        url, report: { outcome: "ready", comparisons, id }, checkpoint,
+        decision: await observeDecision(page, url, !!plan.workspace.picker),
+        target: { id, title: plan.settings.Title, minutes: plan.minutes, modules: plan.modules.map(({ item }) => moduleKey(item)) },
+      }
       await page.bringToFront()
     }
     return result
@@ -483,7 +581,7 @@ export class Recruiter {
 
   async close() {
     await this.browser?.close()
-    this.assessmentReview = undefined
+    this.handoff = undefined
     this.reviewUrl = undefined
     this.paymentRequired = this.throttled = this.deferredDashboard = false
     this.browser = this.page = this.identity = undefined

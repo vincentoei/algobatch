@@ -1,4 +1,5 @@
-import { assessmentPicker, Mismatch } from "./assessment-picker.cjs"
+import type { Comparison } from "./publication.js"
+import { assessmentPicker, Mismatch, moduleComparison } from "./assessment-picker.cjs"
 import type { Frame, Locator, Page } from "playwright-core"
 import { moduleTotals, type Assembly } from "./assessment.js"
 import { assemblyButtons, assessmentControls, indonesianControls } from "./assessment-controls.js"
@@ -14,7 +15,7 @@ function field(scope: Locator, key: string) {
     .and(scope.locator(usable))
 }
 
-async function toggles(scope: Locator, settings: Fields, apply: boolean) {
+async function toggles(scope: Locator, settings: Fields, apply: boolean, comparisons?: Comparison[], position?: number) {
   for (const [key, value] of Object.entries(settings)) {
     const control = field(scope, key)
     const kind = await control.evaluate(node => node instanceof HTMLSelectElement && !node.multiple ? "select" :
@@ -22,15 +23,22 @@ async function toggles(scope: Locator, settings: Fields, apply: boolean) {
     if (!await control.isEnabled()) throw new Mismatch("settings")
     if (kind === "checkbox") {
       if (apply) await control.setChecked(value === "Yes", { timeout })
-      else if (await control.isChecked() !== (value === "Yes")) throw new Mismatch("settings")
+      else {
+        const actual = await control.isChecked() ? "Yes" : "No"
+        comparisons?.push({ field: key, expected: value, actual, position })
+        if (actual !== value) throw new Mismatch("settings")
+      }
     } else if (kind === "select") {
       const labels = value === "Yes" ? ["Yes", "Ya"] : ["No", "Tidak"]
       const matches = await control.locator("option:enabled:not([hidden])").evaluateAll((options, labels) =>
         (options as HTMLOptionElement[]).filter(option => labels.includes(option.label.trim()))
-          .map(option => ({ index: option.index, selected: option.selected })), labels)
+          .map(option => ({ index: option.index, selected: option.selected, label: option.label.trim() })), labels)
       if (matches.length !== 1) throw new Mismatch("settings")
       if (apply) await control.selectOption({ index: matches[0].index }, { timeout })
-      else if (!matches[0].selected) throw new Mismatch("settings")
+      else {
+        if (!matches[0].selected) throw new Mismatch("settings")
+        comparisons?.push({ field: key, expected: value, actual: matches[0].label, position })
+      }
     } else throw new Mismatch("settings")
   }
 }
@@ -64,7 +72,7 @@ export function pickerLink(page: Page) {
 }
 
 export async function assembleAssessment(page: Page, plan: Assembly, verify: () => Promise<void>,
-  intent: () => number | bigint, checkpoint: (id?: string) => void): Promise<AssemblyResult> {
+  intent: () => number | bigint, checkpoint: (id?: string) => void, comparisons: Comparison[]): Promise<AssemblyResult> {
   const open = plan.workspace.picker ? pickerLink(page) : page.getByRole("button", { name: new RegExp("^(" + assemblyButtons.Assessment.join("|") + ")$", "i") })
     .and(page.locator(usable))
   // The account menu used for preflight can cover the picker link.
@@ -101,8 +109,8 @@ export async function assembleAssessment(page: Page, plan: Assembly, verify: () 
     await open.click({ timeout })
     await page.waitForURL(url => url.searchParams.get("ca") === "create", { timeout })
     if (!remote) checkpoint()
-    if (plan.workspace.picker) return await assessmentPicker(page, plan, guard).fill()
-    return await populate(page, plan, guard)
+    if (plan.workspace.picker) return await assessmentPicker(page, plan, guard, comparisons).fill()
+    return await populate(page, plan, guard, comparisons)
   } catch (error) {
     return error instanceof Mismatch ? error.field : "form"
   } finally {
@@ -110,7 +118,7 @@ export async function assembleAssessment(page: Page, plan: Assembly, verify: () 
   }
 }
 
-async function populate(page: Page, plan: Assembly, verify: () => Promise<void>): Promise<"ready"> {
+async function populate(page: Page, plan: Assembly, verify: () => Promise<void>, comparisons: Comparison[]): Promise<"ready"> {
   const form = page.locator("form" + usable).filter({ has: page.getByRole("textbox", { name: /^(Assessment title|Judul asesmen)$/i }) })
   const list = form.getByRole("list", { name: /^(Selected modules|Modul terpilih)$/i })
   const slots = list.locator(":scope > li" + usable)
@@ -157,7 +165,9 @@ async function populate(page: Page, plan: Assembly, verify: () => Promise<void>)
 
   await guard()
   if (await selected.count() !== plan.modules.length) throw new Mismatch("selection")
-  if (await title.inputValue() !== plan.settings.Title) throw new Mismatch("wrongTitle")
+  const actualTitle = await title.inputValue()
+  comparisons.push({ field: "Title", expected: plan.settings.Title, actual: actualTitle })
+  if (actualTitle !== plan.settings.Title) throw new Mismatch("wrongTitle")
   for (const [index, selection] of plan.modules.entries()) {
     const slot = slots.nth(index)
     await verifyLink(slot, selection)
@@ -165,13 +175,15 @@ async function populate(page: Page, plan: Assembly, verify: () => Promise<void>)
     const actual = moduleTotals([{ ...selection.item, metadata }])
     if (actual.partialQuestions || actual.partialMinutes || actual.questions !== selection.questions ||
       actual.minutes !== selection.minutes) throw new Mismatch("selection")
-    await toggles(slot, selection.settings, false)
+    comparisons.push(moduleComparison(selection, index, actual))
+    await toggles(slot, selection.settings, false, comparisons, index + 1)
   }
-  await toggles(form, settings, false)
+  await toggles(form, settings, false, comparisons)
   for (const [key, expected] of Object.entries(timing)) {
     const actual = await field(form, key).evaluate((node, key) =>
       node instanceof HTMLSelectElement && ["Start", "Deadline"].includes(key)
         ? node.selectedOptions[0].label : (node as HTMLInputElement).value, key, { timeout })
+    comparisons.push({ field: key, expected, actual })
     if (actual !== expected) throw new Mismatch("settings")
   }
   await guard()

@@ -20,10 +20,10 @@ const copy = {
   },
 }
 const translations: Fields = {
-  ...indonesianControls, Yes: "Ya", No: "Tidak", Immediate: "Langsung", "No deadline": "Tanpa tenggat",
+  ...indonesianControls, Title: "Judul", Module: "Modul", Yes: "Ya", No: "Tidak", Immediate: "Langsung", "No deadline": "Tanpa tenggat",
   "Expected Minutes": "Perkiraan menit", "Passing Score": "Nilai kelulusan",
 }
-function label(key: string, language: Language) {
+export function label(key: string, language: Language) {
   return language === "id" && Object.hasOwn(translations, key) ? translations[key] : key
 }
 

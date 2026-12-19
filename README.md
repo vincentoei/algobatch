@@ -91,6 +91,29 @@ action. A local checkpoint prevents another attempt with the same title in
 this organization, even if Algobash issued no Assessment ID. An open form
 or checkpoint does not establish that a draft was saved or published.
 
+### Review and check publication
+
+Expand **Compare verified form** to see the approved values alongside the
+values checked at handoff. Compare them with the same Chromium window.
+Only you can choose Save or cancel in Algobash. Either choice leaves
+verified Company Modules available for reuse.
+
+Allow time for the redirect after Save. Algobatch reads the Assessment
+list and detail page in a separate tab of the same browser session. **Assessment published** requires
+a matching ID, title, active status, duration and ordered Module identities.
+**Confirmed unpublished** requires the same checks with an explicit draft
+or unpublished status. Closing the browser alone proves neither outcome.
+
+If the form stays open, choose **Check publication**. If publication is
+unconfirmed, do not save again. Choose **Recheck publication** and sign in
+again if prompted. Recheck reads the dashboard without submitting the form.
+If the form has no draft ID, Algobatch can confirm only a detail page
+opened directly by the Save or cancel action. A later redirect or manual
+visit to a matching Assessment leaves publication unconfirmed. Check the
+dashboard manually if evidence is missing.
+The ID and outcome are recorded locally. The comparison and recheck are
+available during this desktop session until sign-out.
+
 ## Preview an Assessment Workbook
 
 Open New Import to download the blank template or worked example. Keep the

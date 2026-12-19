@@ -11,7 +11,7 @@ export const assessmentCopy = {
   en: {
     picker: "Count available slots after approval, before editing. These are requested settings. Assembly stops if the form differs or has a scheduled start or deadline.",
     failedCreation: "This module did not pass verification. Choose a verified revision.",
-    approve: "Approve and assemble", ready: "Ready for review in Algobash. Only you can save the assessment.",
+    approve: "Approve and assemble",
     blocked: "Assembly stopped. Recheck the workspace, permissions and selection.",
     form: "Assembly stopped. Could not verify the form or capacity.",
     wrongTitle: "Assembly stopped. The assessment title differs.",
@@ -32,7 +32,7 @@ export const assessmentCopy = {
   id: {
     picker: "Hitung slot yang tersedia setelah persetujuan, sebelum mengisi formulir. Penyusunan berhenti jika pengaturan berbeda, waktu mulai dijadwalkan, atau ada tenggat.",
     failedCreation: "Modul ini belum lolos verifikasi. Pilih revisi yang sudah terverifikasi.",
-    approve: "Setujui dan susun", ready: "Siap ditinjau di Algobash. Hanya Anda yang dapat menyimpan asesmen.",
+    approve: "Setujui dan susun",
     blocked: "Penyusunan dihentikan. Periksa kembali ruang kerja, izin, dan pilihan modul.",
     form: "Penyusunan dihentikan. Formulir atau kapasitas tidak dapat diverifikasi.",
     wrongTitle: "Penyusunan dihentikan. Judul asesmen berbeda.",
@@ -176,7 +176,7 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
         <p>{t.retry}</p>}
       {current && plan.ready && (plan.partialMinutes || plan.partialQuestions) && <p>{t.incomplete}</p>}
       {current && ready && !checking && !outcome && <p>{t.local}</p>}
-      {current && outcome && <p role={outcome === "ready" ? "status" : "alert"}>{t[outcome]}
+      {current && outcome && outcome !== "ready" && <p role="alert">{t[outcome]}
         {["form", "wrongTitle", "selection", "settings"].includes(outcome) && " " + t.recorded}</p>}
     </div>
     <Button className="mt-3" disabled={!plan.title || !keys.length} onClick={async () => {
