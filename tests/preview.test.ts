@@ -1,4 +1,4 @@
-import { assessmentPlan } from "../src/assessment"
+import { assemblyPlan, assessmentPlan } from "../src/assessment"
 import { expect, test } from "vitest"
 import ExcelJS from "exceljs"
 import { WorkbookDraft } from "../src/workbook"
@@ -400,4 +400,15 @@ test("ambiguous timezone abbreviations, missing cutoffs and conflicting clock ti
   expect(check("Asia/Jakarta", "12:30").assessment?.Deadline).toBe("2028-02-29T05:30:00Z")
   draft.edit("Assessment", "B4", "2028-03-12")
   expect(check("America/New_York", "02:30").issues).toContain("Deadline")
+})
+
+test("library-only assembly requires both creation and reuse permission", () => {
+  const live = workspace()
+  live.library = [first, second]
+  live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
+  const request = { fields: { Title: "Hiring", Webcam: "No", Screen: "No" } }
+  expect(assemblyPlan(request, live.library, live)).toMatchObject({ questions: 8, minutes: 35 })
+  for (const operations of [["Assessment"], ["Reuse"]]) {
+    expect(assemblyPlan(request, live.library, { ...live, operations })).toBeUndefined()
+  }
 })

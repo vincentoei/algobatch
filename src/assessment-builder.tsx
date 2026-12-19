@@ -10,7 +10,12 @@ import type { Language, Selection } from "./preload.cjs"
 const copy = {
   en: {
     approve: "Approve and assemble", ready: "Ready for review in Algobash. Only you can save the assessment.",
-    blocked: "Assembly stopped. Check the workspace and any open form before trying again. Do not save inconsistent selections.",
+    blocked: "Assembly stopped. Recheck the workspace, permissions and selection.",
+    form: "Assembly stopped. Could not verify the form or capacity.",
+    wrongTitle: "Assembly stopped. The assessment title differs.",
+    selection: "Assembly stopped. Check the selected modules, order, question counts and minutes.",
+    settings: "Assembly stopped. The settings differ from your approval.",
+    recorded: "This attempt was recorded. Inspect Algobash and leave any inconsistent form unsaved. Automatic retry is blocked.",
     operator: "Only the designated operator can assemble assessments.", previous: "Already attempted. Check Algobash for the existing assessment before continuing.",
     incomplete: "Confirm question counts and minutes for every module before assembly.",
     title: "Assessment title", threshold: "Warn above (minutes)", check: "Check assessment",
@@ -24,7 +29,12 @@ const copy = {
   },
   id: {
     approve: "Setujui dan susun", ready: "Siap ditinjau di Algobash. Hanya Anda yang dapat menyimpan asesmen.",
-    blocked: "Penyusunan dihentikan. Periksa ruang kerja dan formulir yang terbuka. Jangan simpan pilihan yang tidak sesuai.",
+    blocked: "Penyusunan dihentikan. Periksa kembali ruang kerja, izin, dan pilihan modul.",
+    form: "Penyusunan dihentikan. Formulir atau kapasitas tidak dapat diverifikasi.",
+    wrongTitle: "Penyusunan dihentikan. Judul asesmen berbeda.",
+    selection: "Penyusunan dihentikan. Periksa pilihan modul, urutan, jumlah soal, dan durasi.",
+    settings: "Penyusunan dihentikan. Pengaturan berbeda dari yang Anda setujui.",
+    recorded: "Percobaan tercatat. Periksa Algobash dan jangan simpan formulir yang tidak sesuai. Percobaan ulang otomatis diblokir.",
     operator: "Hanya operator yang ditunjuk dapat menyusun asesmen.", previous: "Sudah pernah dicoba. Periksa asesmen di Algobash sebelum melanjutkan.",
     incomplete: "Pastikan jumlah soal dan durasi setiap modul sebelum penyusunan.",
     title: "Judul asesmen", threshold: "Peringatkan jika melebihi (menit)", check: "Periksa asesmen",
@@ -159,7 +169,8 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
         <p>{t.retry}</p>}
       {current && plan.ready && (plan.partialMinutes || plan.partialQuestions) && <p>{t.incomplete}</p>}
       {current && ready && !outcome && <p>{t.local}</p>}
-      {current && outcome && <p role={outcome === "ready" ? "status" : "alert"}>{t[outcome]}</p>}
+      {current && outcome && <p role={outcome === "ready" ? "status" : "alert"}>{t[outcome]}
+        {["form", "wrongTitle", "selection", "settings"].includes(outcome) && " " + t.recorded}</p>}
     </div>
     <Button className="mt-3" disabled={!plan.title || !keys.length} onClick={async () => {
       setChecking(true)

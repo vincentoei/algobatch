@@ -357,19 +357,19 @@ function registerRecruiter() {
         const plan = assemblyPlan(input, selected, await recruiter.assessment())
         if (!plan || createHash("sha256").update(JSON.stringify(plan)).digest("hex") !== input.fingerprint) return "blocked"
         const key = JSON.stringify([organization, moduleNameKey(plan.settings.Title)])
-        const intent = withDatabase(db => {
+        const intent = () => withDatabase(db => {
           db.exec(`CREATE TABLE IF NOT EXISTS assessment_attempts (
             key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, remote_id TEXT, stage TEXT NOT NULL
           )`)
           return db.prepare("INSERT OR IGNORE INTO assessment_attempts (key, fingerprint, stage) VALUES (?, ?, 'intent')")
             .run(key, input.fingerprint).changes
         })
-        if (!intent) return "previous"
         const checkpoint = (stage: string, id?: string) => withDatabase(db => {
           if (db.prepare(`UPDATE assessment_attempts SET stage = ?, remote_id = COALESCE(?, remote_id)
             WHERE key = ? AND fingerprint = ?`).run(stage, id ?? null, key, input.fingerprint).changes !== 1) throw Error()
         })
-        await recruiter.assemble(plan, id => checkpoint("opened", id))
+        const result = await recruiter.assemble(plan, intent, id => checkpoint("opened", id))
+        if (result !== "ready") return result
         checkpoint("verified")
         return "ready"
       }

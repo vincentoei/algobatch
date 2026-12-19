@@ -48,7 +48,8 @@ export function assemblyPlan({ fields, selections }: AssemblyInput, selected: Ex
   const plan = assessmentPlan(fields.Title, selected, live)
   const checked = assessmentSettings(fields, live)
   if (!plan.ready || plan.partialMinutes || plan.partialQuestions || checked.issues.length ||
-    !live.operations.includes("Assessment") || new Set(selected.map(moduleKey)).size !== selected.length) return
+    !live.operations.includes("Assessment") || !live.operations.includes("Reuse") ||
+    new Set(selected.map(moduleKey)).size !== selected.length) return
   const modules = []
   for (const item of plan.modules) {
     if (!item) return

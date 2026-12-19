@@ -1,4 +1,4 @@
-import { assessmentControls, selectionControls, randomization, indonesianControls } from "./assessment-controls.js"
+import { assemblyButtons, assessmentControls, selectionControls, randomization, indonesianControls } from "./assessment-controls.js"
 import type { Page } from "playwright-core"
 import type { ExistingModule } from "./library.cjs"
 import type { Identity } from "./recruiter.cjs"
@@ -22,7 +22,7 @@ export type Workspace = {
 // Only use visible evidence. Opening an editor to discover its controls can
 // allocate an identity, so missing or ambiguous limits must stay unknown.
 export async function readControls(page: Page): Promise<Omit<Workspace, "library" | "identity">> {
-  return page.evaluate(({ toggles, localized, randomization }) => {
+  return page.evaluate(({ assemblyButtons, toggles, localized, randomization }) => {
     const visible = (node: HTMLElement) => node.checkVisibility({ opacityProperty: true, visibilityProperty: true })
       && !node.closest('[hidden],[aria-hidden=true],[inert],[data-demo],[aria-busy=true]')
     if (Array.from(document.querySelectorAll<HTMLElement>("[data-tutorial],[data-onboarding]")).some(visible)) {
@@ -94,11 +94,11 @@ export async function readControls(page: Page): Promise<Omit<Workspace, "library
       .map(node => node.innerText.trim())
     const labels = {
       "Multiple Choice": ["Multiple Choice", "Pilihan Ganda"], Essay: ["Essay", "Esai dan Papan Tulis"],
-      Assessment: ["New Assessment", "Asesmen Baru"], Reuse: ["Use module", "Gunakan modul"],
+      ...assemblyButtons,
     }
     const operations = Object.entries(labels).filter(([, names]) => names.some(name => buttons.includes(name))).map(([key]) => key)
     const positions = control("Positions")
     const multiplePositions = positions instanceof HTMLSelectElement && positions.multiple
     return { limits, minimum, step, multiplePositions, choices, defaults, moduleRandomization, operations }
-  }, { randomization, toggles: [...assessmentControls, ...selectionControls], localized: { Modules: "Modul", ...indonesianControls } as Record<string, string> })
+  }, { assemblyButtons, randomization, toggles: [...assessmentControls, ...selectionControls], localized: { Modules: "Modul", ...indonesianControls } as Record<string, string> })
 }

@@ -1525,7 +1525,8 @@ if (sessionStorage.assembly && location.pathname === "/") {
   Array.from(document.querySelectorAll("button")).find(b => b.innerText === "Asesmen Baru").onclick = () => {
     sessionStorage.opened = Number(sessionStorage.opened || 0) + 1
     const fault = sessionStorage.problem
-    history.pushState({}, "", fault === "no identity" ? "?ca=create" : "?ca=create&assessmentId=draft17")
+    if (fault === "interrupted") return
+    history.pushState({}, "", ["no identity", "tutorial"].includes(fault) ? "?ca=create" : "?ca=create&assessmentId=draft17")
     document.querySelector("nav").insertAdjacentHTML("afterend",
       '<form onsubmit="event.preventDefault(); sessionStorage.published=1; location.href=&quot;/invitations&quot;">' +
       '<input aria-label="Assessment title" value="Untitled Test"><input type=checkbox aria-label=Webcam checked>' +
@@ -1536,7 +1537,23 @@ if (sessionStorage.assembly && location.pathname === "/") {
       '<li>Empty slot</li>'.repeat(fault === "slots" ? 1 : 15) + '</ol><button>Simpan</button></form>')
     const form = document.querySelector("form")
     const results = form.querySelector("section")
-    if (fault === "tutorial") form.setAttribute("data-tutorial", "")
+    if (fault === "tutorial") {
+      form.setAttribute("data-tutorial", "")
+      history.replaceState({}, "", "?ca=create")
+      setTimeout(() => history.replaceState({}, "", "?ca=create&assessmentId=late17"), 100)
+    }
+    if (fault === "menu account") {
+      const header = document.querySelector("header")
+      header.setAttribute("role", "banner")
+      const email = header.querySelector("span")
+      email.hidden = true
+      header.insertAdjacentHTML("beforeend", '<button aria-label="Account menu" aria-expanded="false">Menu</button>')
+      const menu = header.querySelector("button")
+      menu.onclick = () => {
+        email.hidden = !email.hidden
+        menu.setAttribute("aria-expanded", String(!email.hidden))
+      }
+    }
     const added = []
     form.querySelector("[placeholder=Cari]").oninput = () => {
       results.innerHTML = ""
@@ -2399,7 +2416,7 @@ async function prepareAssembly(page: Page, desktop: ElectronApplication, fault =
 
 test("assemble the approved library pair and leave the verified form unsaved", async ({}, info) => {
   await withDesktop(info.outputPath("profile"), async (page, desktop) => {
-    const approve = await prepareAssembly(page, desktop)
+    const approve = await prepareAssembly(page, desktop, "menu account")
     await approve.click({ timeout: 3000 })
     await expect(page.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 12000 })
     await changeDashboard(desktop, `
@@ -2425,6 +2442,12 @@ for (const fault of ["slots", "tutorial", "extra", "order", "title", "minutes", 
       const approve = await prepareAssembly(page, desktop, fault)
       await approve.click()
       await expect(page.getByText(/Assembly stopped/)).toBeVisible({ timeout: 12000 })
+      if (fault === "tutorial") {
+        const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"), { readOnly: true })
+        try {
+          expect(db.prepare("SELECT remote_id FROM assessment_attempts").get()?.remote_id).toBe("late17")
+        } finally { db.close() }
+      }
       await changeDashboard(desktop, `
         if (sessionStorage.published || sessionStorage.opened !== "1" ||
           (sessionStorage.added || "") !== "${["slots", "tutorial"].includes(fault) ? "" : "m1,m10"}") throw Error("Unexpected action")
@@ -2471,5 +2494,23 @@ test("Bahasa Indonesia assembly keeps an unsaved form without a remote identity"
     await page.getByRole("button", { name: "Setujui dan susun" }).click()
     await expect(page.getByText(/Siap ditinjau di Algobash/)).toBeVisible({ timeout: 10000 })
     await changeDashboard(desktop, 'if (sessionStorage.published || location.search !== "?ca=create") throw Error("Unexpected submission")')
+  })
+})
+
+test("an interrupted assessment opening retains intent and blocks a second creation", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    const approve = await prepareAssembly(page, desktop, "interrupted")
+    await approve.click()
+    await expect(page.getByText(/Assembly stopped/)).toBeVisible({ timeout: 12000 })
+    const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"), { readOnly: true })
+    try {
+      expect(db.prepare("SELECT stage, remote_id FROM assessment_attempts").all()).toEqual([
+        { stage: "intent", remote_id: null },
+      ])
+    } finally { db.close() }
+    await page.getByRole("button", { name: "Check assessment" }).click()
+    await approve.click()
+    await expect(page.getByText(/Already attempted/)).toBeVisible({ timeout: 10000 })
+    await changeDashboard(desktop, 'if (sessionStorage.opened !== "1") throw Error("Repeated creation")')
   })
 })

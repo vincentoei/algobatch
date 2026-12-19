@@ -12,3 +12,8 @@ export const indonesianControls: Record<string, string> = {
   "Randomize Questions": "Acak soal", "Randomize Options": "Acak pilihan",
   Start: "Mulai", Deadline: "Tenggat", "Deadline timezone": "Zona waktu tenggat", "Deadline cutoff": "Jam tenggat",
 }
+
+export const assemblyButtons = {
+  Assessment: ["New Assessment", "Asesmen Baru"],
+  Reuse: ["Use module", "Gunakan modul"],
+}

@@ -51,7 +51,7 @@ async function inspect(page: Page, identity: Identity, options: Inspection = {})
     const accounts = visible('[aria-label="Account"],[aria-label="Akun"],[itemprop="email"],[role="banner"] a[href="/profile"] p')
       .map(node => node.innerText.trim()).filter(value => /^[^@\s]+@[^@\s]+$/.test(value))
     const menu = visible('[role="banner"] button:is([aria-label="Menu akun"],[aria-label="Account menu"])[aria-expanded="false"]')
-    if (allowMenu && !expired && !login && !challenge && !overlay && (location.pathname === "/" && organization || location.pathname === "/modules" || weighted && location.pathname === "/modules/edit/weighted")
+    if (allowMenu && !expired && !login && !challenge && !overlay && (["/", "/assessments"].includes(location.pathname) && organization || location.pathname === "/modules" || weighted && location.pathname === "/modules/edit/weighted")
       && modules && assessments && accounts.length === 0 && menu.length === 1) {
       menu[0].click()
       return { opened: true, url: location.href }
@@ -272,13 +272,18 @@ export class Recruiter {
     return { identity: this.identity!, library, limits, choices, defaults, operations }
   }
 
-  async assemble(plan: Assembly, checkpoint: (id?: string) => void) {
+  async assemble(plan: Assembly, intent: () => number | bigint, checkpoint: (id?: string) => void) {
     const page = this.page
     if (!page) throw Error("Offline")
-    await assembleAssessment(page, plan, async () => {
+    const result = await assembleAssessment(page, plan, async () => {
       await this.requireAvailability(page)
+      this.openMenu = true
       if ((await this.check()).state !== "verified") throw Error("Unverified workspace")
-    }, checkpoint)
+      await closeAccount(page)
+      this.openMenu = true
+    }, intent, checkpoint)
+    if (result === "ready") await page.bringToFront()
+    return result
   }
 
   async workspace() {
