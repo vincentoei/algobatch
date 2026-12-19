@@ -1,5 +1,5 @@
 import { moduleKey } from "./module-key.js"
-import type { Frame, Locator, Page } from "playwright-core"
+import type { Locator, Page } from "playwright-core"
 import { reconcilePublication, type PublicationTarget } from "./publication.js"
 
 const listUrl = "https://team2.algobash.com/assessments"
@@ -68,31 +68,37 @@ export async function readPublication(page: Page, target: PublicationTarget, ver
   return reconcilePublication(target, list, detail)
 }
 
-// A form without a draft ID can acquire one only through the direct redirect
-// following a human decision. The gesture itself never determines the outcome.
+// Without a draft ID, only trust a destination requested during the form's
+// own click or submit dispatch. A later navigation can be unrelated to Save.
 export async function observeDecision(page: Page, formUrl: string, picker: boolean) {
-  let decision: { time: number, save: boolean } | undefined
-  let redirect: string | undefined
-  await page.exposeBinding("algobatchDecision", ({ frame }, save: boolean) => {
-    if (frame === page.mainFrame() && frame.url() === formUrl) decision = { time: Date.now(), save }
+  let decision: { time: number, save: boolean, redirect?: string } | undefined
+  await page.exposeBinding("algobatchDecision", ({ frame }, save: boolean, destination?: string) => {
+    if (frame !== page.mainFrame() || frame.url() !== formUrl) return
+    decision = { time: Date.now(), save, redirect: destination && detailId(destination) }
   })
   await page.evaluate(picker => {
     const title = document.querySelector('input:is([aria-label="Judul Ujian"],[aria-label="Assessment title"],[aria-label="Judul asesmen"])')
     const scope = picker ? title?.parentElement?.parentElement?.parentElement : title?.closest("form")
+    const observer = window as unknown as { algobatchDecision: (save: boolean, destination?: string) => void }
+    let action: { event: Event, button: Element, save: boolean } | undefined
     scope?.addEventListener("click", event => {
       if (!event.isTrusted || !(event.target instanceof Element)) return
       const button = event.target.closest("button")
       const label = button?.innerText.trim() ?? ""
-      if (!/^(Save|Simpan|Cancel(?: assessment)?|Batal)$/i.test(label)) return
-      const observer = window as unknown as { algobatchDecision: (save: boolean) => void }
-      observer.algobatchDecision(/^(Save|Simpan)$/i.test(label))
+      if (!button || !/^(Save|Simpan|Cancel(?: assessment)?|Batal)$/i.test(label)) return
+      const save = /^(Save|Simpan)$/i.test(label)
+      action = { event, button, save }
+      observer.algobatchDecision(save)
     }, { capture: true, passive: true })
+    scope?.addEventListener("submit", event => {
+      if (event.isTrusted && event instanceof SubmitEvent && action?.save && event.submitter === action.button)
+        action.event = event
+    }, { capture: true, passive: true })
+    window.navigation.addEventListener("navigate", event => {
+      if (action && action.event.eventPhase !== Event.NONE && event.isTrusted)
+        observer.algobatchDecision(action.save, event.destination.url)
+      action = undefined
+    }, { passive: true })
   }, picker)
-  const observe = (frame: Frame) => {
-    if (frame !== page.mainFrame() || frame.url() === formUrl) return
-    page.off("framenavigated", observe)
-    if (decision && Date.now() - decision.time < 30000) redirect = detailId(frame.url())
-  }
-  page.on("framenavigated", observe)
-  return () => ({ redirect, save: decision?.save, waiting: decision && Date.now() - decision.time >= 2000 })
+  return () => ({ redirect: decision?.redirect, save: decision?.save, waiting: decision && Date.now() - decision.time >= 2000 })
 }

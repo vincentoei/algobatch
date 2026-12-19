@@ -107,9 +107,10 @@ or unpublished status. Closing the browser alone proves neither outcome.
 If the form stays open, choose **Check publication**. If publication is
 unconfirmed, do not save again. Choose **Recheck publication** and sign in
 again if prompted. Recheck reads the dashboard without submitting the form.
-If the form has no draft ID, Algobatch needs a direct detail redirect
-within 30 seconds of an observed Save or cancellation. A title alone cannot
-resolve the outcome. Check the dashboard manually if evidence is missing.
+If the form has no draft ID, Algobatch can confirm only a detail page
+opened directly by the Save or cancel action. A later redirect or manual
+visit to a matching Assessment leaves publication unconfirmed. Check the
+dashboard manually if evidence is missing.
 The ID and outcome are recorded locally. The comparison and recheck are
 available during this desktop session until sign-out.
 

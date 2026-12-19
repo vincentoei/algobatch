@@ -3023,3 +3023,44 @@ test("a missed redirect can be checked without disturbing the form and closure r
     } finally { db.close() }
   })
 })
+
+test("failed Save on an ID-less form cannot adopt an older matching Assessment", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await (await prepareAssembly(page, desktop, "no identity")).click()
+    await expect(page.getByText(/Ready for review/)).toBeVisible({ timeout: 12000 })
+    await changeDashboard(desktop, `
+      document.querySelector("form").onsubmit = event => {
+        event.preventDefault()
+        document.body.insertAdjacentHTML("beforeend", "<p>Save failed</p>")
+      }
+    `)
+    await recruiterClick(desktop, "Simpan")
+    await changeDashboard(desktop, 'if (!document.body.innerText.includes("Save failed")) throw Error("Expected failed Save")')
+    await desktop.evaluate(async () => {
+      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+      await recruiterPage.goto("https://team2.algobash.com/assessments?assessmentId=draft17")
+    })
+    await expect(page.getByText(/Publication unconfirmed/)).toBeVisible()
+    await page.getByRole("button", { name: "Recheck publication" }).click()
+    await expect(page.getByText(/Publication unconfirmed/)).toBeVisible()
+    const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"), { readOnly: true })
+    try {
+      expect(db.prepare("SELECT stage, remote_id FROM assessment_attempts").get()).toEqual({ stage: "unconfirmed", remote_id: null })
+    } finally { db.close() }
+  })
+})
+
+test("an ID-less form can identify the Assessment directly opened by human Save", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await (await prepareAssembly(page, desktop, "no identity")).click()
+    await expect(page.getByText(/Ready for review/)).toBeVisible({ timeout: 12000 })
+    await changeDashboard(desktop, `
+      document.querySelector("form").onsubmit = event => {
+        event.preventDefault()
+        location.href = "/assessments?assessmentId=draft17"
+      }
+    `)
+    await recruiterClick(desktop, "Simpan")
+    await expect(page.getByText("Assessment published draft17")).toBeVisible()
+  })
+})
