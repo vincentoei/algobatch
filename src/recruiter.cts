@@ -248,6 +248,7 @@ export class Recruiter {
       report.outcome = "unconfirmed"
       checkpoint(report.outcome, target.id || undefined)
     }
+    if (lostForm) report.comparisons = []
     if (access.state !== "review" && access.state !== "verified") return { ...access, publication: report }
     if (!requested || !target.id || this.denied || this.needsLogin) return result
     if (!onForm && detailId(current) !== target.id && current !== origin + "/assessments" && current !== origin + "/") return result
@@ -285,6 +286,7 @@ export class Recruiter {
     const identity = this.identity
     if (!page || page.isClosed()) {
       const publication = this.handoff?.report
+      if (publication) publication.comparisons = []
       if (publication?.outcome === "ready") {
         publication.outcome = "unconfirmed"
         this.handoff?.checkpoint("unconfirmed")

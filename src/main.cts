@@ -47,8 +47,14 @@ function withRecovery<T>(operation: (db: DatabaseSync, journal: RunJournal) => T
   })
 }
 
+function localHistory(db: DatabaseSync) {
+  return new RunHistory(db, Date.now(), () => {
+    for (const window of BrowserWindow.getAllWindows()) window.webContents.send("history-changed")
+  })
+}
+
 function withHistory<T>(operation: (history: RunHistory) => T) {
-  return withDatabase(db => operation(new RunHistory(db)))
+  return withDatabase(db => operation(localHistory(db)))
 }
 
 function registerHistory() {
@@ -296,7 +302,7 @@ async function assemble(recruiter: Recruiter, plan: Assembly, fingerprint: strin
       WHERE key = ? AND fingerprint = ?`).run(stage, id ?? null, key, fingerprint).changes !== 1) throw Error()
     const assembly = stage === "opened" ? "unconfirmed" : stage === "verified" ? "ready" : stage
     if (assembly === "ready" || assembly === "unconfirmed" || assembly === "published" || assembly === "unpublished") {
-      new RunHistory(db).record(historyId, { modules: [], verified: 0, assembly }, id)
+      localHistory(db).record(historyId, { modules: [], verified: 0, assembly }, { assessmentId: id })
     }
   })
   if (prior) {
@@ -336,10 +342,10 @@ function registerRecruiter() {
         return true
       }
       return withRecovery((db, journal) => {
-        const row = db.prepare("SELECT id FROM workbook_runs WHERE fingerprint = ? AND state IN ('active','paused')").get(input.fingerprint)
-        if (!row || !journal.interrupt(input.fingerprint, input.action)) return false
-        const history = new RunHistory(db)
-        const id = history.find("workbook:" + row.id)
+        const runId = journal.interrupt(input.fingerprint, input.action)
+        if (!runId) return false
+        const history = localHistory(db)
+        const id = history.find(`workbook:${runId}`)
         if (id) history.record(id, { modules: [], verified: 0, interrupted: input.action })
         return true
       })
@@ -400,9 +406,9 @@ function registerRecruiter() {
             .run(key, fingerprint))
         }
         withRecovery((db, journal) => {
-          const run = db.prepare("SELECT run_id FROM run_modules WHERE target = ?").get(key)
-          const history = new RunHistory(db)
-          const id = run && history.find("workbook:" + run.run_id)
+          const run = journal.owner(key)
+          const history = localHistory(db)
+          const id = run && history.find(`workbook:${run}`)
           if (!id) return
           const complete = result.state === "verified"
           history.record(id, { modules: [{ name: input.name, total: creation.questions.length, outcome: result }],
@@ -454,7 +460,7 @@ function registerRecruiter() {
         const runId = withRecovery((_, journal) => input.resume
           ? journal.resume(live.identity, sheets, fingerprint)
           : journal.begin(live.identity, sheets, input))
-        const historyId = withHistory(history => history.start("workbook:" + runId, workbookSummary(plan)))
+        const historyId = withHistory(history => history.start(`workbook:${runId}`, workbookSummary(plan)))
         const verified = new Map<number, string>()
         const progress: BatchProgress = {
           modules: creations.map(item => ({ name: item.settings.Name, total: item.questions.length })),
@@ -495,6 +501,7 @@ function registerRecruiter() {
           const key = creationKey(live.identity.organization, item.name)
           const prior = attempts.get(key)
           progress.current = { index, phase: "writing", question: 1 }
+          withHistory(history => history.record(historyId, progress))
           publish()
           try {
             if (index) {
@@ -533,6 +540,7 @@ function registerRecruiter() {
               withDatabase(db => {
                 if (db.prepare("UPDATE module_creation SET stage = ?, url = ? WHERE target = ? AND fingerprint = ?")
                   .run(restoring && !["saved", "verified"].includes(stage) ? "restoring" : stage, url, key, fingerprint).changes !== 1) throw Error()
+                if (stage === "created") localHistory(db).record(historyId, progress, { moduleId: editorId(url) })
               })
             }, (phase, question) => {
               if (phase === "verified") progress.verified++
@@ -593,7 +601,7 @@ function registerRecruiter() {
         if (account !== process.env.ALGOBATCH_OPERATOR) return "operator"
         const plan = assemblyPlan(input, selected, withCreationStages(await recruiter.assessment(selected)))
         if (!plan || createHash("sha256").update(JSON.stringify(plan)).digest("hex") !== input.fingerprint) return "blocked"
-        const historyId = withHistory(history => history.start("library:" + input.fingerprint, {
+        const historyId = withHistory(history => history.start(`library:${input.fingerprint}`, {
           title: plan.settings.Title, minutes: plan.minutes, modules: plan.modules.map(row => reusedModule(row.item)),
         }))
         const assembly = await assemble(recruiter, plan, input.fingerprint, historyId, () => {

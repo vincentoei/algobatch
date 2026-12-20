@@ -2441,7 +2441,7 @@ test("Single Module verifies the persisted editor and links to its identity", as
     await expect(page.getByText("Report saved.")).toBeVisible()
     const summary = await readFile(path, "utf8")
     expect(summary).toContain("New 1 · Reused 0 · Duration 20 min")
-    expect(summary).toMatch(/Started .*Z.*Updated .*Z.*Elapsed \d+ s/)
+    expect(summary).toMatch(/Started .*Z.*Updated .*Z.*Elapsed \d+(?:\.\d+)? s/)
     expect(summary).not.toMatch(/Choose λ|Pick one|Three|ada@example/)
   })
 })
@@ -2465,6 +2465,13 @@ for (const [fault, message] of [
     if (restart) test.setTimeout(90000)
     const id = fault === "answer"
     await singleModule(info, async (page, desktop) => {
+      let logs = ""
+      if (id) {
+        desktop.process().stdout?.on("data", chunk => { logs += chunk })
+        desktop.process().stderr?.on("data", chunk => { logs += chunk })
+        page.on("console", message => { logs += message.text() })
+        await changeDashboard(desktop, 'document.cookie = "sid=private-history-cookie; Secure; Path=/"')
+      }
       await changeDashboard(desktop, 'sessionStorage.fault = "' + fault + '"')
       await page.getByRole("button", { name: id ? "Buat dan verifikasi modul" : "Create and verify module" }).click()
       if (fault.startsWith("waiting ")) {
@@ -2477,6 +2484,20 @@ for (const [fault, message] of [
       await expect(page.getByRole("alert")).toContainText(message, { timeout: 20000 })
       await expect(page.getByRole("alert").getByRole("link")).toHaveAttribute("href", /moduleId=new-1$/)
       await expect(page.getByRole("link", { name: /Verified module|Modul terverifikasi/ })).toHaveCount(0)
+      if (id) {
+        await page.getByRole("button", { name: "Kembali", exact: true }).click()
+        await page.getByRole("button", { name: "Riwayat Proses" }).click()
+        await page.getByText(/Sebagian/).click()
+        const path = info.outputPath("ringkasan.txt")
+        await desktop.evaluate(({ dialog }, filePath) => {
+          dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+        }, path)
+        await page.getByRole("button", { name: "Unduh laporan" }).click()
+        await expect(page.getByText("Laporan disimpan.")).toBeVisible()
+        const summary = await readFile(path, "utf8")
+        expect(summary).toContain("Kunci jawaban · Berbeda · Buat revisi")
+        expect(/private-history-cookie|Choose λ|Pick one|Three|B → A|"Answer":"B"|data:image/.test(summary + logs)).toBe(false)
+      }
       if (restart) {
         if (fault === "silent") await changeDashboard(desktop, 'sessionStorage.persisted = "yes"')
         await page.getByRole("button", { name: "Check organization" }).click()
@@ -3126,6 +3147,7 @@ test("mixed workbook hands off the approved interleaved identities once", async 
       await recruiterPage.context().browser()!.close()
     })
     await expect(page.getByText(/Publication unconfirmed/)).toBeVisible()
+    await expect(page.getByText("Compare verified form")).toHaveCount(0)
     await expect(page.getByRole("link", { name: "Verified module" })).toHaveCount(2)
     await page.getByRole("button", { name: "Recheck publication" }).click()
     await expect(page.getByText(/Sign in directly/)).toBeVisible()
@@ -3299,9 +3321,12 @@ test("human Save redirects late, wrong list identity requires read-only recheck"
       const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
       return recruiterPage.evaluate(() => localStorage.views).catch(() => undefined)
     })).toBe("3")
+    await page.getByRole("button", { name: "Back", exact: true }).click()
+    await page.getByRole("button", { name: "Run History" }).click()
+    await expect(page.locator("summary").filter({ hasText: "Hiring / April" })).toContainText("Publication unconfirmed")
     await changeDashboard(desktop, 'delete localStorage.wrong')
     await page.getByRole("button", { name: "Recheck publication" }).click()
-    await expect(page.getByText(/Assessment published/)).toBeVisible()
+    await expect(page.locator("summary").filter({ hasText: "Hiring / April" })).toContainText("Assessment published")
     await changeDashboard(desktop, 'if (sessionStorage.saves !== "1" || Number(localStorage.views) < 2) throw Error("Expected one Save and fresh detail")')
   })
 })
@@ -3399,7 +3424,8 @@ test("cancel keeps verified work and leaves remaining Modules untouched", async 
   })
   await withDesktop(info.outputPath("profile"), async (page, desktop) => {
     await page.getByRole("button", { name: "Riwayat Proses" }).click()
-    await page.getByText(/Dibatalkan/).click()
+    await page.locator("summary").filter({ hasText: "Dibatalkan" }).click()
+    await expect(page.getByRole("article")).toContainText("Batch 2 · Dibatalkan sebelum dimulai")
     await expect(page.getByRole("article")).toContainText("Terverifikasi 1/2")
     await expect(page.getByRole("button", { name: "Unduh laporan" })).toBeVisible()
   })
@@ -3447,6 +3473,12 @@ for (const timing of ["before", "after"]) {
       })
       expect(!!record).toBe(timing === "after")
       await crashDesktop(desktop)
+    })
+    await withDesktop(info.outputPath("profile"), async page => {
+      await page.getByRole("button", { name: "Run History" }).click()
+      await page.locator("summary").filter({ hasText: "Partial" }).click()
+      await expect(page.getByRole("article")).toContainText("Started · Result unknown")
+      await expect(page.getByRole("link", { name: "Logic 12" })).toHaveAttribute("href", /show=new-1$/)
     })
     await singleModule(info, async (page, desktop) => {
       if (record) await changeDashboard(desktop, 'sessionStorage["saved:new-1"] = ' + JSON.stringify(record))

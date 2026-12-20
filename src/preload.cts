@@ -29,6 +29,11 @@ const roles = {
 contextBridge.exposeInMainWorld("roles", roles)
 
 const runHistory = {
+  subscribe: (refresh: () => void) => {
+    const listener = () => refresh()
+    ipcRenderer.on("history-changed", listener)
+    return () => { ipcRenderer.off("history-changed", listener) }
+  },
   list: (language: Language): Promise<HistoryItem[]> => ipcRenderer.invoke("history", language),
   save: (language: Language, id: number): Promise<boolean> => ipcRenderer.invoke("history", language, id),
   open: (language: Language, id: number, link: string): Promise<void> => ipcRenderer.invoke("history", language, id, link),

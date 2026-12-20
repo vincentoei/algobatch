@@ -83,9 +83,15 @@ export class RunJournal {
     return Number(row.id)
   }
 
+  owner(target: string) {
+    const row = this.db.prepare("SELECT run_id FROM run_modules WHERE target = ?").get(target)
+    return row && Number(row.run_id)
+  }
+
   interrupt(fingerprint: string, action: "paused" | "cancelled") {
-    return this.db.prepare(`UPDATE workbook_runs SET state = ?, choices = CASE WHEN ? = 'cancelled' THEN NULL ELSE choices END
-      WHERE fingerprint = ? AND state IN ('active','paused')`).run(action, action, fingerprint).changes === 1
+    const row = this.db.prepare(`UPDATE workbook_runs SET state = ?, choices = CASE WHEN ? = 'cancelled' THEN NULL ELSE choices END
+      WHERE fingerprint = ? AND state IN ('active','paused') RETURNING id`).get(action, action, fingerprint)
+    return row && Number(row.id)
   }
 
   boundary(id: number) {

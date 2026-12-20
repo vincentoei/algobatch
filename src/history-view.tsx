@@ -9,7 +9,12 @@ export function HistoryView({ language }: { language: Language }) {
   const [failed, setFailed] = useState(false)
   const en = language === "en"
   useEffect(() => {
-    window.runHistory.list(language).then(setRuns).catch(() => setFailed(true))
+    function refresh() {
+      window.runHistory.list(language).then(setRuns).catch(() => setFailed(true))
+    }
+    const unsubscribe = window.runHistory.subscribe(refresh)
+    refresh()
+    return unsubscribe
   }, [language])
   if (failed) return <p role="alert">{en ? "Could not load history." : "Gagal memuat riwayat."}</p>
   if (!runs) return null

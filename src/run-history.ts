@@ -1,17 +1,16 @@
 import { label as fieldLabel } from "./field-label.js"
 import type { DatabaseSync } from "node:sqlite"
 import type { AssemblyOutcome, BatchProgress, CreationResult, Language } from "./preload.cjs"
-import type { previewPlan } from "./preview.js"
+import { planDuration, type previewPlan } from "./preview.js"
 import type { ExistingModule } from "./library.cjs"
-import { moduleMinutes } from "./assessment.js"
 
 type Entry = {
-  name: string, reused: boolean, url?: string, gap?: boolean,
-  state?: CreationResult["state"], locations?: { question?: number, field: string }[]
+  name: string, reused: boolean, url?: string, gap?: "unavailable" | "mismatch",
+  state?: CreationResult["state"] | "started", locations?: { question?: number, field: string }[]
 }
 type Summary = { title?: string, minutes?: number, modules: Entry[], assessmentUrl?: string }
 type Run = Summary & {
-  id: number, started: number, updated: number, status: AssemblyOutcome | "partial" | "complete"
+  source: "workbook" | "library", id: number, started: number, updated: number, status: AssemblyOutcome | "partial" | "complete"
 }
 
 const origin = "https://team2.algobash.com"
@@ -20,16 +19,21 @@ function moduleUrl(id: string, group: ExistingModule["source"]) {
 }
 
 export function reusedModule(item: ExistingModule): Entry {
-  return { name: item.name, reused: true, url: moduleUrl(item.id, item.source), gap: !item.content }
+  return { name: item.name, reused: true, url: moduleUrl(item.id, item.source), gap: item.content ? undefined : "unavailable" }
 }
 
 export function workbookSummary(plan: ReturnType<typeof previewPlan>): Summary {
   const rows = plan.modules.filter(row => row.action !== "remove")
-  const reused = moduleMinutes(rows.flatMap(row => row.selected ? [row.selected] : []))
+  const { minutes, partial } = planDuration(rows)
   return {
     title: plan.input?.Title,
-    minutes: reused.partial ? undefined : rows.reduce((sum, row) => sum + Number(row.settings?.Minutes ?? 0), reused.value),
-    modules: rows.map(row => row.selected ? reusedModule(row.selected) : { name: row.settings!.Name, reused: false }),
+    minutes: partial ? undefined : minutes,
+    modules: rows.map(row => {
+      if (!row.selected) return { name: row.settings!.Name, reused: false }
+      const entry = reusedModule(row.selected)
+      if (!entry.gap && row.imported && !row.selected.recommended) entry.gap = "mismatch"
+      return entry
+    }),
   }
 }
 
@@ -44,7 +48,7 @@ function capture(entry: Entry, outcome: CreationResult) {
   if ("discrepancy" in outcome && outcome.discrepancy) locations.push(outcome.discrepancy)
   if ("field" in outcome) locations.push(outcome)
   entry.locations = locations.filter(({ field }) =>
-    /^(Answer|Questions?|Options|Scoring|(?:Score )?[A-H]|Name|Minutes|Positions|Language|Category|Difficulty|Format|AI Guidance|AI Scoring|Description|Instructions|Type|confirmation|moduleId)$/.test(field)
+    /^(Answer|Questions?|Options|Scoring|(?:Score )?[A-H]|Name|Minutes|Positions|Language|Category|Difficulty|Format|AI Guidance|AI Scoring|Randomize Questions|Randomize Options|Description|Instructions|Type|confirmation|moduleId)$/.test(field)
   ).map(({ question, field }) => ({ question, field }))
 }
 
@@ -55,15 +59,18 @@ function ensureHistory(db: DatabaseSync, now: number) {
   db.prepare("DELETE FROM run_history WHERE updated <= ?").run(now - 90 * 86400000)
 }
 
+type RunKey = `workbook:${number}` | `library:${string}`
+
 export class RunHistory {
-  constructor(private db: DatabaseSync, private now = Date.now()) {
+  constructor(private db: DatabaseSync, private now = Date.now(), private changed?: () => void) {
     ensureHistory(db, now)
   }
 
-  start(key: string, summary: Summary) {
+  start(key: RunKey, summary: Summary) {
     const row = this.db.prepare(`INSERT INTO run_history (run_key, started, updated, summary) VALUES (?, ?, ?, ?)
       ON CONFLICT(run_key) DO UPDATE SET updated = excluded.updated RETURNING id`)
-      .get(key, this.now, this.now, JSON.stringify({ ...summary, status: "partial" }))
+      .get(key, this.now, this.now, JSON.stringify({ ...summary, source: key.split(":")[0], status: "partial" }))
+    this.changed?.()
     return Number(row!.id)
   }
 
@@ -73,15 +80,20 @@ export class RunHistory {
     return rows.map(row => ({ ...JSON.parse(String(row.summary)), id: row.id, started: row.started, updated: row.updated }))
   }
 
-  find(key: string) {
+  find(key: RunKey) {
     const row = this.db.prepare("SELECT id FROM run_history WHERE run_key = ?").get(key)
     return row && Number(row.id)
   }
 
-  record(id: number, progress: BatchProgress, assessmentId?: string) {
+  record(id: number, progress: BatchProgress, { assessmentId, moduleId }: { assessmentId?: string, moduleId?: string } = {}) {
     const [run] = this.list(id)
     if (!run) return
     const created = run.modules.filter(item => !item.reused)
+    if (progress.current) {
+      const item = created[progress.current.index]
+      item.state ??= "started"
+      if (moduleId) item.url = moduleUrl(moduleId, "company")
+    }
     progress.modules.forEach(({ outcome }, index) => {
       if (outcome) capture(created[index], outcome)
     })
@@ -91,6 +103,7 @@ export class RunHistory {
     this.db.prepare(`UPDATE run_history SET summary = ?, updated = ?,
       run_key = CASE WHEN ? = 'cancelled' THEN NULL ELSE run_key END WHERE id = ?`)
       .run(JSON.stringify(summary), this.now, run.status, runId)
+    this.changed?.()
   }
 }
 
@@ -98,7 +111,7 @@ export function present(run: Run, language: Language) {
   const t = (en: string, id: string) => language === "id" ? id : en
   const check = t("Check publication in Algobash before trying again.", "Periksa penerbitan di Algobash sebelum mencoba lagi.")
   const inspect = t("Inspect the existing module in Algobash before retrying.", "Periksa modul yang ada di Algobash sebelum mencoba lagi.")
-  const resume = run.title && run.modules.every(item => item.reused)
+  const resume = run.source === "library"
     ? t("Recheck your selection in Module Library.", "Periksa kembali pilihan di Pustaka Modul.")
     : t("Reopen the matching workbook to resume.", "Buka kembali buku kerja yang sama untuk melanjutkan.")
   const [status, next] = {
@@ -131,9 +144,11 @@ export function present(run: Run, language: Language) {
       pending: t("Pending", "Tertunda"),
       missing: t("Could not verify", "Tidak dapat memverifikasi"),
       error: t("Could not verify", "Tidak dapat memverifikasi"),
-      unknown: t("No result recorded", "Belum ada hasil"),
+      started: t("Started · Result unknown", "Dimulai · Hasil belum diketahui"),
+      unknown: run.status === "cancelled" ? t("Cancelled before start", "Dibatalkan sebelum dimulai") : t("Not started", "Belum dimulai"),
     }[item.state ?? "unknown"]
-    const action = item.gap ? t("Content unavailable. Review in Algobash.", "Konten tidak tersedia. Tinjau di Algobash.")
+    const action = item.gap === "mismatch" ? t("Workbook differs. Review in Algobash.", "Buku kerja berbeda. Tinjau di Algobash.")
+      : item.gap ? t("Content unavailable. Review in Algobash.", "Konten tidak tersedia. Tinjau di Algobash.")
       : item.state === "difference" || item.state === "contentChanged"
         ? t("Create a revision and verify it.", "Buat revisi dan verifikasi.")
         : item.state && item.state !== "verified" ? inspect : ""
@@ -153,7 +168,7 @@ export function present(run: Run, language: Language) {
   const started = new Date(run.started).toISOString()
   const timing = [
     t("Started ", "Mulai ") + started, t("Updated ", "Diperbarui ") + new Date(run.updated).toISOString(),
-    t("Elapsed ", "Waktu berlalu ") + Math.max(0, Math.floor((run.updated - run.started) / 1000)) + t(" s", " detik"),
+    t("Elapsed ", "Waktu berlalu ") + (Math.max(0, run.updated - run.started) / 1000).toLocaleString(language, { useGrouping: false }) + t(" s", " detik"),
   ].join(" · ")
   const title = run.title || modules[0].name
   return { id: run.id, title, status, next, started, timing, counts, modules, url: run.assessmentUrl }
