@@ -123,6 +123,9 @@ test("unsupported Essay responses and randomization cannot bypass approval", asy
   expect(previewPlan(draft, live).ready).toBe(true)
   expect(previewPlan(draft, live).modules[0].questions[0]["AI Scoring"]).toBe("None")
   draft.edit("Essay", "D4", "Hints")
+  draft.edit("Essay", "E4", "Check reasoning")
+  live.choices["AI Scoring"].push("Hints")
+  expect(previewPlan(draft, live).modules[0].issues).toContain("AI Scoring")
   expect(previewPlan(draft, live).ready).toBe(false)
 })
 

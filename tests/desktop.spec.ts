@@ -214,6 +214,9 @@ test("New Import preserves workbook content and translates validation feedback i
   choice.getCell("D4").value = "return x"
   choice.getCell("E4").value = "    return x"
   book.getWorksheet("Modules")!.getRow(8).values = [" pJm-零 ", "Library", "Company"]
+  const essay = book.getWorksheet("Essay")!
+  essay.getCell("D4").value = "Hints"
+  essay.getCell("E4").value = "Dampak\nJadwal"
   await book.xlsx.writeFile(valid)
   const headers = new Map(book.worksheets.map(sheet => [sheet.name, Object.values(sheet.getRow(3).values).map(String)]))
   book.getWorksheet("Modules")!.getCell("I3").value = "Wrong"
@@ -225,6 +228,7 @@ test("New Import preserves workbook content and translates validation feedback i
   choice.getCell("B5").value = prompt
   choice.getCell("L4").value = "D"
   choice.getCell("O5").value = null
+  essay.getCell("E4").value = "Dampak\n\nJadwal"
   await book.xlsx.writeFile(invalid)
 
   await withDesktop(testInfo.outputPath("profile"), async page => {
@@ -265,11 +269,15 @@ test("New Import preserves workbook content and translates validation feedback i
           }
         }
       }
+      await expect(page.getByText(row === "Row" ? "may use credits" : "dapat menggunakan kredit")).toBeVisible()
+      await expect(page.getByText(row === "Row" ? "same language" : "bahasa yang sama")).toBeVisible()
       await chooseWorkbook(page, choose, invalid)
       await expect(page.getByRole("alert")).toContainText("Modules · I3")
       await expect(page.getByRole("alert")).toContainText(fix + " “Language”")
       const english = row === "Row"
       const alert = page.getByRole("alert")
+      await expect(alert).toContainText(`Essay · ${row} 4 · AI Guidance`)
+      await expect(alert).toContainText(english ? "one hint per line" : "satu petunjuk per baris")
       await expect(alert).toContainText(`Assessment · ${row} 4 · Deadline`)
       await expect(alert).toContainText(english ? "Enter a valid Excel date" : "Masukkan tanggal Excel yang valid")
       await expect(alert).toContainText(`Modules · ${row} 5 · Name`)

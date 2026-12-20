@@ -11,6 +11,9 @@ import type { WorkbookChange, WorkbookDraft, Problem } from "./workbook"
 
 const messages = {
   en: {
+    essay: "For Essay, choose Paragraph, File Upload, Paragraph + File Upload or Whiteboard alone. Availability depends on Algobash.",
+    ai: "Blank AI Scoring means None. AI scoring requires a paragraph answer in the same language as the question and may use credits. Algobatch blocks AI automation until it can verify these requirements.",
+    guidance: "For Hints, enter one hint per line. For Custom Prompt, enter grading instructions. Leave AI Guidance blank for None or Default.",
     retention: "Confirmed edits are saved locally for 7 days. Reopen the unchanged original to resume.",
     paused: "Recovery data deleted. Autosave is off until you reopen the workbook. Export a copy to keep your edits.",
     resume: "Resume changes", found: "This workbook has saved changes on this device. Review them again before approval.",
@@ -45,6 +48,9 @@ const messages = {
     modulesOnly: "Modules only", empty: "No data. Add modules from row 4 before starting a run.",
   },
   id: {
+    essay: "Untuk Essay, pilih Paragraph, File Upload, Paragraph + File Upload, atau Whiteboard saja. Ketersediaan bergantung pada Algobash.",
+    ai: "AI Scoring yang kosong berarti None. Penilaian AI memerlukan jawaban paragraf dalam bahasa yang sama dengan soal dan dapat menggunakan kredit. Algobatch memblokir otomatisasi AI hingga persyaratan ini dapat diverifikasi.",
+    guidance: "Untuk Hints, masukkan satu petunjuk per baris. Untuk Custom Prompt, masukkan instruksi penilaian. Kosongkan AI Guidance untuk None atau Default.",
     retention: "Perubahan yang diterapkan tersimpan secara lokal selama 7 hari. Buka kembali berkas asli yang belum diubah untuk melanjutkan.",
     paused: "Data pemulihan dihapus. Simpan otomatis nonaktif hingga buku kerja dibuka kembali. Ekspor salinan untuk menyimpan perubahan.",
     resume: "Pulihkan perubahan", found: "Perubahan buku kerja ini tersimpan di perangkat ini. Tinjau kembali sebelum menyetujui.",
@@ -321,6 +327,13 @@ export function WorkbookImport({ active, language, action, verified }: { verifie
             <PresetPicker language={language} disabled={loading || !!editing || !!repair || save === "saving"} apply={preset => change({ kind: "preset", preset })} />
           )}
           <p>{review ? t.review : t.help}</p>
+          {sheets.some(sheet => sheet.name === "Essay" && sheet.rows.length) && (
+            <aside className="space-y-1 rounded-lg bg-slate-50 p-3 text-sm">
+              <p>{t.essay}</p>
+              <p>{t.ai}</p>
+              <p>{t.guidance}</p>
+            </aside>
+          )}
           {review && <AutomationPreview onRunning={setRunning} verified={verified && active} draft={draft} language={language} />}
           {review && !verified && draft.canApplyPreset && <p className="text-sm text-amber-900">{t.availability}</p>}
           {assessment && (
