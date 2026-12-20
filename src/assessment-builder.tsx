@@ -9,6 +9,11 @@ import type { Language, Selection } from "./preload.cjs"
 
 export const assessmentCopy = {
   en: {
+    pause: "Pause Run", cancel: "Cancel Run", resume: "Resume Run",
+    paused: "Run paused before opening the assessment.", cancelled: "Run cancelled. Your selection is unchanged.",
+    published: "Assessment published. Identity and module order verified.",
+    unpublished: "Confirmed unpublished. Inspect the existing assessment in Algobash.",
+    unconfirmed: "Publication unconfirmed. Inspect the existing assessment in Algobash.",
     picker: "Count available slots after approval, before editing. These are requested settings. Assembly stops if the form differs or has a scheduled start or deadline.",
     failedCreation: "This module did not pass verification. Choose a verified revision.",
     approve: "Approve and assemble",
@@ -30,6 +35,11 @@ export const assessmentCopy = {
     drag: "Drag to reorder", local: "Local preview only. No changes made in Algobash.",
   },
   id: {
+    pause: "Jeda proses", cancel: "Batalkan proses", resume: "Lanjutkan proses",
+    paused: "Proses dijeda sebelum membuka asesmen.", cancelled: "Proses dibatalkan. Pilihan Anda tidak berubah.",
+    published: "Asesmen diterbitkan. Identitas dan urutan modul terverifikasi.",
+    unpublished: "Dikonfirmasi belum diterbitkan. Periksa asesmen di Algobash.",
+    unconfirmed: "Publikasi belum terkonfirmasi. Periksa asesmen di Algobash.",
     picker: "Hitung slot yang tersedia setelah persetujuan, sebelum mengisi formulir. Penyusunan berhenti jika pengaturan berbeda, waktu mulai dijadwalkan, atau ada tenggat.",
     failedCreation: "Modul ini belum lolos verifikasi. Pilih revisi yang sudah terverifikasi.",
     approve: "Setujui dan susun",
@@ -101,15 +111,18 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
   const request = { fields: input, selections }
   const ready = live && assemblyPlan(request, selected, live)
   const [outcome, setOutcome] = useState<Awaited<ReturnType<typeof window.recruiter.assemble>>>()
+  const [preparing, setPreparing] = useState<string>()
   async function assemble() {
     if (!current || !ready) return
     setChecking(true)
     try {
       const fingerprint = await planFingerprint(JSON.stringify(ready))
-      setOutcome(await window.recruiter.assemble(request, fingerprint))
+      setPreparing(fingerprint)
+      setOutcome(await window.recruiter.assemble(request, fingerprint, () => setPreparing(undefined)))
     } catch {
       setOutcome("blocked")
     } finally {
+      setPreparing(undefined)
       setChecking(false)
     }
   }
@@ -130,7 +143,7 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
     order.splice(to, 0, ...order.splice(from, 1))
     arrange(order)
   }
-  return <fieldset disabled={busy || checking} className="mb-5 min-w-0 rounded-xl bg-teal-50 p-4 text-sm text-teal-950">
+  return <><fieldset disabled={busy || checking} className="mb-5 min-w-0 rounded-xl bg-teal-50 p-4 text-sm text-teal-950">
     <div className="flex flex-wrap gap-3 font-medium">
       <label className="grid flex-1 gap-1">{t.title}
         <input className="rounded-lg border border-slate-400 bg-white p-2" value={title}
@@ -193,5 +206,13 @@ export function AssessmentBuilder({ language, selected, busy, arrange }: {
       setChecking(false)
     }}>{checking ? t.checking : t.check}</Button>
     {current && ready && !outcome && <Button className="mt-3 ml-2" onClick={assemble}>{t.approve}</Button>}
+    {current && ready && outcome === "paused" && <>
+      <Button onClick={assemble}>{t.resume}</Button>
+      <Button onClick={() => setOutcome("cancelled")}>{t.cancel}</Button>
+    </>}
   </fieldset>
+  {preparing && <div className="flex gap-2">
+    <Button onClick={() => window.recruiter.interrupt(preparing, "paused")}>{t.pause}</Button>
+    <Button onClick={() => window.recruiter.interrupt(preparing, "cancelled")}>{t.cancel}</Button>
+  </div>}</>
 }

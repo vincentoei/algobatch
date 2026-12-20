@@ -599,3 +599,69 @@ test("only matching list and detail evidence confirms publication or non-publica
     expect(reconcilePublication(expected, [{ ...row, status }], { ...detail, status })).toBe(outcome)
   }
 })
+
+test("Run recovery needs the same operator, organization and fresh workbook after seven days", async () => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const { RunJournal } = await import("../src/run-journal")
+  const db = new DatabaseSync(":memory:")
+  const { identity } = workspace()
+  const { sheets } = await workbook()
+  const input = { fingerprint: "approved", decisions: {}, review: {} }
+  const start = new RunJournal(db, 0)
+  const original = start.begin(identity, sheets, input)
+  expect(start.find(identity, sheets)).toMatchObject(input)
+  expect(start.find({ ...identity, account: "other" }, sheets)).toBeNull()
+  expect(start.find({ ...identity, organization: "other" }, sheets)).toBeNull()
+  const restart = new RunJournal(db, 7 * 86400000)
+  expect(restart.find(identity, sheets)).toEqual({ id: original, fingerprint: "approved", expired: true })
+  const changed = structuredClone(sheets)
+  changed.find(sheet => sheet.name === "Multiple Choice")!.rows[0].values[11] = "B"
+  expect(restart.find(identity, changed)).toBeNull()
+  expect(restart.find(identity, [])).toBeNull()
+  expect(() => restart.resume(identity, [], "approved")).toThrow()
+  expect(() => restart.resume(identity, sheets, "different")).toThrow()
+  restart.resume(identity, sheets, "approved")
+  expect(restart.interrupt("approved", "cancelled")).toBe(true)
+  expect(restart.find(identity, sheets)).toBeNull()
+  expect(() => restart.resume(identity, sheets, "approved")).toThrow()
+  expect(restart.begin(identity, sheets, input)).not.toBe(original)
+  db.close()
+})
+
+test("the previous desktop can write after a Run upgrade without losing checkpoint ownership", async () => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const { RunJournal } = await import("../src/run-journal")
+  const db = new DatabaseSync(":memory:")
+  try {
+    // The first recovery build stored ownership directly on the shared table.
+    db.exec(`CREATE TABLE module_creation (
+      target TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, stage TEXT NOT NULL, url TEXT, run_id INTEGER
+    );
+    INSERT INTO module_creation VALUES ('saved', 'approved', 'verified', 'editor', 1),
+      ('legacy', 'prior', 'intent', NULL, NULL)`)
+    const journal = new RunJournal(db)
+    const oldInsert = db.prepare("INSERT OR IGNORE INTO module_creation VALUES (?, ?, 'intent', NULL)")
+    expect(oldInsert.run("saved", "prior").changes).toBe(0)
+    expect(oldInsert.run("legacy", "prior").changes).toBe(0)
+    expect(oldInsert.run("other", "prior").changes).toBe(1)
+    expect(journal.attempts(1)).toEqual([{ target: "saved", stage: "verified", url: "editor" }])
+    expect(new RunJournal(db).attempts(1)).toEqual(journal.attempts(1))
+  } finally { db.close() }
+})
+
+test("a rollback preserves duplicate protection and keeps older desktop writes separate from this Run", async () => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const { RunJournal } = await import("../src/run-journal")
+  const db = new DatabaseSync(":memory:")
+  try {
+    const journal = new RunJournal(db)
+    const id = journal.begin(workspace().identity, [], { fingerprint: "approved" })
+    journal.recordIntent(id, "original", "approved")
+    const oldInsert = db.prepare("INSERT OR IGNORE INTO module_creation VALUES (?, ?, 'intent', NULL)")
+    expect(oldInsert.run("original", "different").changes).toBe(0)
+    expect(oldInsert.run("other", "approved").changes).toBe(1)
+    const upgraded = new RunJournal(db)
+    expect(() => upgraded.recordIntent(id, "other", "approved")).toThrow()
+    expect(upgraded.attempts(id)).toEqual([{ target: "original", stage: "intent", url: null }])
+  } finally { db.close() }
+})

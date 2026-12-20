@@ -243,6 +243,10 @@ export function moduleCreations(plan: Plan) {
     row.imported && row.selected?.creationStage === "verified")) return creations
 }
 
+export function canReadBack(stage: string) {
+  return ["saving", "saved", "verified"].includes(stage)
+}
+
 export function singleCreation(plan: Plan) {
   if (plan.modules.length === 1) return moduleCreations(plan)?.[0]
 }

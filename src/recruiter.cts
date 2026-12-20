@@ -7,7 +7,7 @@ import { assembleAssessment, pickerLink } from "./assembly.cjs"
 import type { Assembly } from "./assessment.js"
 import { allocation, categoryField, companyMenu, closeAccount, readReference, referenceLink } from "./weighted.cjs"
 import { essayType } from "./essay.cjs"
-import { runModule, editorId, type Creation, type Checkpoint, type Progress } from "./editor.cjs"
+import { runModule, editorId, type Creation, type ModuleOperation, type Checkpoint, type Progress } from "./editor.cjs"
 import { readControls, type Workspace } from "./workspace.cjs"
 import { searchLibrary, readSelection, type ExistingModule } from "./library.cjs"
 import type { CreationResult } from "./preload.cjs"
@@ -394,6 +394,14 @@ export class Recruiter {
     return { identity: this.identity!, library, limits, choices, defaults, operations }
   }
 
+  async recoverAssessment(plan: Assembly, id: string) {
+    const { page, identity } = this
+    if (!page || !identity || this.handoff) return "unconfirmed"
+    return this.publicationEvidence(page, identity, {
+      id, title: plan.settings.Title, minutes: plan.minutes, modules: plan.modules.map(({ item }) => moduleKey(item)),
+    }).catch(() => "unconfirmed" as const)
+  }
+
   async assemble(plan: Assembly, intent: () => number | bigint, checkpoint: (stage: string, id?: string) => void) {
     const page = this.page
     if (!page) throw Error("Offline")
@@ -479,10 +487,8 @@ export class Recruiter {
     return { identity: this.identity, library, ...controls }
   }
 
-  async run(creation: Creation, operation:
-    | { kind: "create", existing: Set<string>, weighted: boolean, blockedBeforeClick: () => void }
-    | { kind: "reconcile", url: string }, checkpoint: Checkpoint, progress?: Progress): Promise<CreationResult> {
-    const weighted = operation.kind === "reconcile" || operation.weighted
+  async run(creation: Creation, operation: ModuleOperation, checkpoint: Checkpoint, progress?: Progress): Promise<CreationResult> {
+    const weighted = operation.weighted
     const { page, identity } = this
     if (!page || !identity) throw Error()
     let limit: "quota" | "subscription" | "throttled" | undefined
@@ -521,6 +527,8 @@ export class Recruiter {
         const url = page.url()
         await control.click({ trial: true })
         await verify()
+        if (operation.kind !== "create") throw Error()
+        operation.intent()
         this.allocating = weighted
         // Playwright may wait for a control. Check for late alerts and click
         // in the same browser task on both allocation paths.
@@ -537,8 +545,7 @@ export class Recruiter {
           return true
         }, { url, target: weighted ? allocation : undefined })
       }
-      const task = operation.kind === "reconcile" ? operation : { ...operation, allocate }
-      const outcome = await runModule(page, creation, task, verify, (stage, url) => {
+      const outcome = await runModule(page, creation, operation, allocate, verify, (stage, url) => {
         this.allocating = false
         checkpoint(stage, url)
       }, progress)

@@ -232,6 +232,29 @@ and untouched. You can work in other applications. The progress view shows
 elapsed time, the current Module and question, and counts verified after
 reopening. Open a result link after the Run to inspect that Module.
 
+Choose **Pause Run** or **Cancel Run** during Module progress. Algobatch
+finishes the current Module before stopping. Cancellation keeps saved records
+and ends that Run. Pause leaves it available for **Resume Run**. A request
+during a workspace check takes effect before the next creation. Leave an
+Assessment already opened for review under recruiter control.
+
+For a library-only Run, pause or cancel during the final check before the
+Assessment opens. After restart, enter the same settings with the original
+selection and approve the matching plan again. With a recorded Assessment
+ID, Algobatch checks the list and detail pages for publication evidence.
+Without an ID, inspect the dashboard yourself. The app will not reopen
+creation or click Assessment Save.
+
+After a restart, reconnect on the same laptop with the same account and
+organization. Import the same workbook, restore any corrections and choose
+**Check organization**. **Resume Run** checks the approved plan and rereads
+captured records before continuing. The workbook is required even when
+saved choices are available. After seven days, repeat the original choices.
+If the session expires or connectivity fails, reconnect before resuming.
+Algobatch can retry a temporary gateway failure twice while reopening an
+editor. It never retries the creation click. Inspect possible unfinished
+records in Algobash when identity or content cannot be established.
+
 A rejected Module or a wrong Answer Key leaves independent Modules eligible
 to continue. Check the first reported difference locally. Create a revision
 for corrected content. Unexpected controls, missing evidence, quota and
@@ -275,7 +298,7 @@ text) to local SQLite for seven days after the last edit. It records a
 fingerprint of the original file and the changes. Keep the original file.
 Open the unchanged original in New Import and choose **Resume changes**.
 Review the recovered values again before approving. Edits still in a form
-and previous approvals are excluded from recovery.
+and approvals for work that has not started are excluded from recovery.
 
 Use **Export copy** for a permanent workbook. Its values become explicit
 inputs when imported. **Delete recovery data** removes the local changes for

@@ -1,3 +1,4 @@
+import { reopen } from "./reopen.cjs"
 import { guidanceText, requiresGuidance } from "./essay-settings.js"
 import { unavailableOption } from "./workspace.cjs"
 import { errors } from "playwright-core"
@@ -12,6 +13,7 @@ const selects = ["Language", "Difficulty", "Category", "AI Scoring"]
 const formats = ["Paragraph", "File Upload", "Whiteboard"]
 
 type EssayEditor = {
+  recovery?: "restore" | "read"
   form: Locator
   field: (key: string) => Locator
   confirmation: Locator
@@ -25,7 +27,7 @@ type EssayEditor = {
 }
 
 export async function runEssay({ settings, questions }: Creation, url: string,
-  { form, field, confirmation, picked, jobs, pickPositions, guard, save, checkpoint, progress }: EssayEditor
+  { recovery, form, field, confirmation, picked, jobs, pickPositions, guard, save, checkpoint, progress }: EssayEditor
 ): Promise<CreationResult> {
   const page = form.page()
   const frame = promptFrame(form)
@@ -186,18 +188,27 @@ export async function runEssay({ settings, questions }: Creation, url: string,
 
   try {
     // Only this allocation can be restored, and only once within the same Run.
-    for (let attempt = 0; ; attempt++) {
+    if (recovery) {
+      await frame.waitFor()
+      await verifyIdentity()
+    }
+    const alreadySaved = recovery && await recordState() === "saved"
+    if (!alreadySaved && recovery === "read") throw Error()
+    for (let attempt = recovery ? 1 : 0; !alreadySaved; attempt++) {
+      if (attempt) checkpoint("restoring", url)
       const failure = await write()
       if (failure) return failure
       let confirmed = false
       try {
         await confirmation.waitFor()
         confirmed = true
+        checkpoint("saved", url)
       } catch (error) {
         if (!(error instanceof errors.TimeoutError)) throw error
       }
       await verifyIdentity()
-      await page.goto(url, { waitUntil: "domcontentloaded" })
+      evidence = "moduleId"
+      await reopen(page, url)
       await frame.waitFor()
       await verifyIdentity()
       if (await recordState() === "saved") break

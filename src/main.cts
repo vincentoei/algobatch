@@ -1,8 +1,9 @@
+import { RunJournal, retention, ensureCreationTable } from "./run-journal.js"
 import { assessmentControls } from "./assessment-controls.js"
 import { assemblyPlan, type Assembly, type AssessmentEvidence } from "./assessment.js"
 import { approvedFields, editorId } from "./editor.cjs"
 import { createHash } from "node:crypto"
-import { assessmentNames, creationContentChanged, verifiedRevision, workbookAssembly, moduleCreations, singleCreation, previewPlan, samePlan } from "./preview.js"
+import { canReadBack, assessmentNames, creationContentChanged, verifiedRevision, workbookAssembly, moduleCreations, singleCreation, previewPlan, samePlan } from "./preview.js"
 import { moduleNameKey, validateWorkbook } from "./workbook-validation.js"
 import { moduleKey } from "./module-key.js"
 import type { ExistingModule } from "./library.cjs"
@@ -33,16 +34,15 @@ function withDatabase<T>(operation: (db: DatabaseSync) => T) {
   }
 }
 
-const retention = 7 * 24 * 60 * 60 * 1000
-
-function withRecovery<T>(operation: (db: DatabaseSync) => T) {
+function withRecovery<T>(operation: (db: DatabaseSync, journal: RunJournal) => T) {
   return withDatabase(db => {
     db.exec(`PRAGMA secure_delete = ON;
       CREATE TABLE IF NOT EXISTS workbook_changes (
         fingerprint TEXT PRIMARY KEY, changes TEXT NOT NULL, expires INTEGER NOT NULL
       )`)
+    const journal = new RunJournal(db)
     db.prepare("DELETE FROM workbook_changes WHERE expires <= ?").run(Date.now())
-    return operation(db)
+    return operation(db, journal)
   })
 }
 
@@ -204,12 +204,6 @@ function creationKey(organization: string, name: string) {
   return JSON.stringify([organization, "Multiple Choice", moduleNameKey(name)])
 }
 
-function ensureCreationTable(db: DatabaseSync) {
-  db.exec(`CREATE TABLE IF NOT EXISTS module_creation (
-    target TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, stage TEXT NOT NULL, url TEXT
-  )`)
-}
-
 async function workbookWorkspace(recruiter: Recruiter, names?: string[]) {
   if (names !== undefined && (!Array.isArray(names) || names.some(name => typeof name !== "string"))) throw Error()
   const live = withCreationStages(await recruiter.creationWorkspace())
@@ -239,23 +233,29 @@ function withCreationStages<T extends AssessmentEvidence>(live: T) {
   return live
 }
 
-function previousAttempt(key: string, fingerprint?: string): Extract<CreationResult, { state: "pending" }> | undefined {
+function previousAttempt(key: string): Extract<CreationResult, { state: "pending" }> | undefined {
   return withDatabase(db => {
     ensureCreationTable(db)
-    if (fingerprint && db.prepare("INSERT OR IGNORE INTO module_creation VALUES (?, ?, 'intent', NULL)")
-      .run(key, fingerprint).changes) return
     const row = db.prepare("SELECT stage, url FROM module_creation WHERE target = ?").get(key)
     if (row) return { state: "pending", stage: String(row.stage), url: typeof row.url === "string" ? row.url : undefined }
   })
 }
 
-async function assemble(recruiter: Recruiter, plan: Assembly, fingerprint: string) {
+type Stop = "paused" | "cancelled"
+
+async function assemble(recruiter: Recruiter, plan: Assembly, fingerprint: string, boundary: () => Stop | undefined) {
   const { organization } = plan.workspace.identity
   const key = JSON.stringify([organization, moduleNameKey(plan.settings.Title)])
-  const intent = () => withDatabase(db => {
+  const prior = withDatabase(db => {
     db.exec(`CREATE TABLE IF NOT EXISTS assessment_attempts (
       key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, remote_id TEXT, stage TEXT NOT NULL
     )`)
+    return db.prepare("SELECT remote_id, fingerprint FROM assessment_attempts WHERE key = ?").get(key)
+  })
+  let stopped: Stop | undefined
+  const intent = () => withDatabase(db => {
+    stopped = boundary()
+    if (stopped) return 0
     return db.prepare("INSERT OR IGNORE INTO assessment_attempts (key, fingerprint, stage) VALUES (?, ?, 'intent')")
       .run(key, fingerprint).changes
   })
@@ -263,7 +263,16 @@ async function assemble(recruiter: Recruiter, plan: Assembly, fingerprint: strin
     if (db.prepare(`UPDATE assessment_attempts SET stage = ?, remote_id = COALESCE(?, remote_id)
       WHERE key = ? AND fingerprint = ?`).run(stage, id ?? null, key, fingerprint).changes !== 1) throw Error()
   })
+  if (prior) {
+    const stop = boundary()
+    if (stop) return stop
+    if (prior.fingerprint !== fingerprint || typeof prior.remote_id !== "string") return "previous"
+    const outcome = await recruiter.recoverAssessment(plan, prior.remote_id)
+    checkpoint(outcome, prior.remote_id)
+    return outcome
+  }
   const result = await recruiter.assemble(plan, intent, checkpoint)
+  if (stopped) return stopped
   if (result !== "ready") return result
   checkpoint("verified")
   return "ready"
@@ -276,12 +285,37 @@ function registerRecruiter() {
   const recruiter = new Recruiter(executable, new SessionStore(join(app.getPath("userData"), "recruiter.bin"), safeStorage))
   let pending: Promise<unknown> = Promise.resolve()
   let results: ExistingModule[] = []
+  // Library-only assembly has one safe stopping point, just before opening the form.
+  const preparing = new Map<string, Stop | undefined>()
   const selectionCommands = ["selection", "select", "arrange"]
   ipcMain.handle("recruiter", (event, command, input) => {
     if (event.senderFrame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender)) {
       throw new Error("Invalid recruiter request")
     }
+    // A stop request must reach the worker while the serialized command is still running.
+    if (command === "interrupt") {
+      if (!["paused", "cancelled"].includes(input.action)) return false
+      if (preparing.has(input.fingerprint)) {
+        preparing.set(input.fingerprint, input.action)
+        return true
+      }
+      return withRecovery((_, journal) => journal.interrupt(input.fingerprint, input.action))
+    }
+    if (command === "assemble") {
+      if (preparing.has(input.fingerprint)) return "blocked"
+      preparing.set(input.fingerprint, undefined)
+    }
     pending = pending.then(async () => {
+      if (command === "recovery") {
+        const status = await recruiter.check()
+        if (status.state !== "verified" || status.identity.account !== process.env.ALGOBATCH_OPERATOR) return null
+        return withRecovery((_, journal) => {
+          const run = journal.find(status.identity, input)
+          if (!run?.expired) return run
+          const ids = journal.attempts(run.id).filter(row => row.url).map(row => editorId(String(row.url)))
+          return { ...run, ids }
+        })
+      }
       if (command === "openModule") {
         const status = await recruiter.check()
         if (status.state !== "verified" || status.identity.account !== process.env.ALGOBATCH_OPERATOR ||
@@ -302,22 +336,27 @@ function registerRecruiter() {
         const key = creationKey(status.identity.organization, input.name)
         const fingerprint = createHash("sha256").update(input.snapshot).digest("hex")
         const row = withDatabase(db => db.prepare(
-          "SELECT url FROM module_creation WHERE target = ? AND fingerprint = ? AND stage IN ('saving','verified')"
+          "SELECT url, stage FROM module_creation WHERE target = ? AND fingerprint = ?"
         ).get(key, fingerprint))
-        if (typeof row?.url !== "string" || !editorId(row.url)) return null
+        if (typeof row?.url !== "string" || !editorId(row.url) || !canReadBack(String(row.stage))) return null
         // Only an exact replay of the locally approved plan can verify the checkpoint.
         const plan: ReturnType<typeof previewPlan> = JSON.parse(input.snapshot)
         const creation = singleCreation(plan)
         if (!creation || !plan.workspace.reference || creation.settings.Name !== input.name ||
           plan.workspace.identity.account !== status.identity.account ||
           plan.workspace.identity.organization !== status.identity.organization) return null
-        return recruiter.run(creation, { kind: "reconcile", url: row.url }, (stage, url) => {
+        const result = await recruiter.run(creation, { kind: "reconcile", url: row.url, weighted: true }, (stage, url) => {
           if (stage !== "verified" || url !== row.url) throw Error()
           withDatabase(db => {
             if (db.prepare("UPDATE module_creation SET stage = 'verified' WHERE target = ? AND fingerprint = ? AND url = ?")
               .run(key, fingerprint, url).changes !== 1) throw Error()
           })
         })
+        if (result.state === "difference") {
+          withDatabase(db => db.prepare("UPDATE module_creation SET stage = 'changed' WHERE target = ? AND fingerprint = ?")
+            .run(key, fingerprint))
+        }
+        return result
       }
       if (command === "createModule") {
         const { sheets, decisions, fingerprint, review } = input
@@ -335,7 +374,22 @@ function registerRecruiter() {
         const names = assessmentNames(draft, decisions)
         const live = await workbookWorkspace(recruiter, names)
         if (live.identity.account !== process.env.ALGOBATCH_OPERATOR) return { state: "operator" }
-        const plan = previewPlan(draft, live, decisions, review)
+        const allocated = new Map<string, string>()
+        const attempts = new Map<string, { stage: string, url?: string }>()
+        if (input.resume) {
+          withRecovery((_, journal) => {
+            const run = journal.find(live.identity, sheets)
+            if (run?.fingerprint !== fingerprint) throw Error()
+            for (const row of journal.attempts(run.id)) {
+              const url = typeof row.url === "string" ? row.url : undefined
+              attempts.set(String(row.target), { url, stage: String(row.stage) })
+              if (url) allocated.set(editorId(url)!, JSON.parse(String(row.target))[2])
+            }
+          })
+        }
+        const withoutAllocations = (fresh: typeof live) => fresh.library.filter(card =>
+          card.source !== "company" || allocated.get(card.id) !== moduleNameKey(card.name))
+        const plan = previewPlan(draft, { ...live, library: withoutAllocations(live) }, decisions, review)
         const creations = moduleCreations(plan)
         if (!creations || createHash("sha256").update(JSON.stringify(plan)).digest("hex") !== fingerprint) {
           return { state: "changed" }
@@ -343,10 +397,10 @@ function registerRecruiter() {
         creations.forEach(approvedFields)
         const existing = new Set(live.library.map(item => item.id))
         // Unfinished Essays may never appear in the Company library.
-        if (creations.some(item => item.settings.Type.trim() === "Essay")) {
-          for (const id of creationStages(live.identity.organization).keys()) if (id) existing.add(id)
-        }
-        const allocated = new Map<string, string>()
+        for (const id of creationStages(live.identity.organization).keys()) if (id) existing.add(id)
+        const runId = withRecovery((_, journal) => input.resume
+          ? journal.resume(live.identity, sheets, fingerprint)
+          : journal.begin(live.identity, sheets, input))
         const verified = new Map<number, string>()
         const progress: BatchProgress = {
           modules: creations.map(item => ({ name: item.settings.Name, total: item.questions.length })),
@@ -373,12 +427,19 @@ function registerRecruiter() {
             }
           }
           // Ignore only this Run's allocations when checking for new collisions.
-          const library = fresh.library.filter(card => card.source !== "company" || allocated.get(card.id) !== card.name)
+          const library = withoutAllocations(fresh)
           return samePlan(plan, previewPlan(draft, { ...fresh, library }, decisions, review))
         }
         const publish = () => event.sender.send("module-progress", progress)
+        function interrupted() {
+          progress.interrupted = withRecovery((_, journal) => journal.boundary(runId))
+          return !!progress.interrupted
+        }
         for (const [index, creation] of creations.entries()) {
+          if (interrupted()) break
           const item = progress.modules[index]
+          const key = creationKey(live.identity.organization, item.name)
+          const prior = attempts.get(key)
           progress.current = { index, phase: "writing", question: 1 }
           publish()
           try {
@@ -391,25 +452,33 @@ function registerRecruiter() {
                 break
               }
             }
-            const key = creationKey(live.identity.organization, item.name)
-            item.outcome = previousAttempt(key, fingerprint) ?? await recruiter.run(creation, {
+            if (interrupted()) break
+            const operation = prior?.url && (canReadBack(prior.stage) || creation.settings.Type.trim() === "Essay")
+              ? { kind: "reconcile" as const, url: prior.url, weighted: !!live.reference, restore: ["created", "picker", "picked", "saving"].includes(prior.stage) }
+              : undefined
+            const pendingAttempt = operation ? undefined : previousAttempt(key)
+            let restoring = false
+            item.outcome = pendingAttempt ?? await recruiter.run(creation, operation ?? {
               kind: "create", existing, weighted: !!live.reference,
+              intent: () => withRecovery((_, journal) => journal.recordIntent(runId, key, fingerprint)),
               blockedBeforeClick: () => withDatabase(db => {
                 // Only a confirmed non-click can release this intent. An
                 // uncertain dispatch must still prevent duplicate creation.
-                db.prepare("DELETE FROM module_creation WHERE target = ? AND fingerprint = ? AND stage = 'intent' AND url IS NULL")
-                  .run(key, fingerprint)
+                db.prepare(`DELETE FROM module_creation WHERE target = ? AND fingerprint = ? AND stage = 'intent'
+                  AND url IS NULL AND target IN (SELECT target FROM run_modules WHERE run_id = ?)`)
+                  .run(key, fingerprint, runId)
               }),
             }, (stage, url) => {
+              if (stage === "restoring") restoring = true
               if (stage === "verified") verified.set(creation.number, editorId(url)!)
               if (stage === "created") {
                 const id = editorId(url)!
-                allocated.set(id, item.name)
+                allocated.set(id, moduleNameKey(item.name))
                 existing.add(id)
               }
               withDatabase(db => {
                 if (db.prepare("UPDATE module_creation SET stage = ?, url = ? WHERE target = ? AND fingerprint = ?")
-                  .run(stage, url, key, fingerprint).changes !== 1) throw Error()
+                  .run(restoring && !["saved", "verified"].includes(stage) ? "restoring" : stage, url, key, fingerprint).changes !== 1) throw Error()
               })
             }, (phase, question) => {
               if (phase === "verified") progress.verified++
@@ -419,25 +488,41 @@ function registerRecruiter() {
           } catch (error) {
             item.outcome = { state: error instanceof WorkspaceBlock ? error.state : "error" }
           }
-          if (!item.outcome || !["verified", "pending", "difference", "rejected"].includes(item.outcome.state)) {
+          if (prior?.stage === "verified" && item.outcome?.state === "difference") {
+            withDatabase(db => db.prepare(`UPDATE module_creation SET stage = 'changed' WHERE target = ?
+              AND target IN (SELECT target FROM run_modules WHERE run_id = ?)`)
+              .run(key, runId))
+          }
+          if (!item.outcome || (prior && item.outcome.state !== "verified") ||
+            !["verified", "difference", "rejected"].includes(item.outcome.state)) {
             progress.stopped = true
             break
           }
         }
         progress.current = undefined
-        if (plan.assessment) {
+        if (!interrupted() && plan.assessment) {
+          publish()
           progress.assembly = "blocked"
           if (progress.modules.every(item => item.outcome?.state === "verified")) {
             try {
               const fresh = await workbookWorkspace(recruiter, names)
               const assembly = recheckPlan(fresh) && workbookAssembly(plan, verified, fresh)
-              if (assembly) progress.assembly = await assemble(recruiter, assembly, fingerprint)
+              if (assembly && !interrupted()) progress.assembly = await assemble(recruiter, assembly, fingerprint, () => {
+                interrupted()
+                return progress.interrupted
+              })
             } catch (error) {
               if (error instanceof WorkspaceBlock) progress.block = error.state
             }
           }
         }
-        return !plan.assessment && plan.modules.length === 1 ? progress.modules[0].outcome : { state: "batch", progress }
+        if (!progress.interrupted && progress.modules.every(item => item.outcome?.state === "verified") &&
+          (!plan.assessment || ["ready", "published", "unpublished"].includes(progress.assembly ?? ""))) {
+          progress.complete = true
+          // A handoff can still require a read-only publication check after restart.
+          if (progress.assembly !== "ready") withRecovery((_, journal) => journal.complete(fingerprint))
+        }
+        return !progress.interrupted && !plan.assessment && plan.modules.length === 1 ? progress.modules[0].outcome : { state: "batch", progress }
       }
       if (command === "assessment" || command === "assemble") {
         const status = await recruiter.check()
@@ -452,7 +537,12 @@ function registerRecruiter() {
         if (account !== process.env.ALGOBATCH_OPERATOR) return "operator"
         const plan = assemblyPlan(input, selected, withCreationStages(await recruiter.assessment(selected)))
         if (!plan || createHash("sha256").update(JSON.stringify(plan)).digest("hex") !== input.fingerprint) return "blocked"
-        return assemble(recruiter, plan, input.fingerprint)
+        return assemble(recruiter, plan, input.fingerprint, () => {
+          const stop = preparing.get(input.fingerprint)
+          event.sender.send("assessment-opening")
+          preparing.delete(input.fingerprint)
+          return stop
+        })
       }
       if (command === "workspace") return workbookWorkspace(recruiter, input)
       if (command === "search") {
@@ -521,10 +611,11 @@ function registerRecruiter() {
       results = []
       if (command === "assemble") return "blocked"
       if (command === "openModule") return false
-      if (command === "attempt" || command === "reconcile") return null
+      if (command === "recovery" || command === "attempt" || command === "reconcile") return null
       if (command === "createModule") return { state: error instanceof WorkspaceBlock ? error.state : "error" }
       return ["workspace", "assessment", "search", ...selectionCommands].includes(command) ? null : { state: "failed" }
     })
+    if (command === "assemble") pending = pending.finally(() => preparing.delete(input.fingerprint))
     return pending
   })
   app.on("before-quit", () => { void recruiter.close() })

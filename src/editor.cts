@@ -1,3 +1,4 @@
+import { reopen } from "./reopen.cjs"
 import { essayType, runEssay } from "./essay.cjs"
 import { errors } from "playwright-core"
 import { searchLibrary } from "./library.cjs"
@@ -9,7 +10,7 @@ import type { singleCreation } from "./preview.js"
 
 export type Creation = NonNullable<ReturnType<typeof singleCreation>>
 export type Progress = (phase: "writing" | "checking" | "verified", question: number) => void
-export type Checkpoint = (stage: "created" | "picker" | "saving" | "verified", url: string) => void
+export type Checkpoint = (stage: "created" | "picker" | "picked" | "question" | "entered" | "saving" | "saved" | "verified" | "restoring", url: string) => void
 
 export function editorId(href: string) {
   const url = new URL(href)
@@ -33,16 +34,16 @@ export function approvedFields({ settings, questions }: Creation) {
   return { questions: settings.Type.trim() === "Essay" ? [] : questions.map(questionFields), jobs }
 }
 
-type Operation =
-  | { kind: "create", existing: Set<string>, weighted: boolean, allocate: () => Promise<boolean>, blockedBeforeClick: () => void }
-  | { kind: "reconcile", url: string }
+export type ModuleOperation =
+  | { kind: "create", existing: Set<string>, weighted: boolean, intent: () => void, blockedBeforeClick: () => void }
+  | { kind: "reconcile", url: string, weighted: boolean, restore?: boolean }
 
-export async function runModule(page: Page, creation: Creation, operation: Operation,
+export async function runModule(page: Page, creation: Creation, operation: ModuleOperation, allocate: () => Promise<boolean>,
   verify: (picker?: boolean) => Promise<void>, checkpoint: Checkpoint, progress?: Progress): Promise<CreationResult> {
   const { settings } = creation
   const { questions, jobs } = approvedFields(creation)
   const expected: Record<string, string> = { ...settings, Minutes: String(Number(settings.Minutes)) }
-  const weighted = operation.kind === "reconcile" || operation.weighted ? weightedEditor(page) : undefined
+  const weighted = operation.weighted ? weightedEditor(page) : undefined
   const essay = settings.Type.trim() === "Essay"
   const form = weighted ? page.locator("body") : page.getByRole("form", { name: essay ? essayType : type })
   const field = (key: string) => form.getByLabel(key, { exact: true }).filter({ visible: true })
@@ -69,18 +70,23 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       url = operation.url
       const captured = editorId(url)
       if (!captured) throw Error()
-      await confirmCompany(captured)
-      return await reloadAndCompare(url)
+      if (!essay) {
+        if (weighted) await confirmCompany(captured)
+        return await reloadAndCompare(url)
+      }
+      await reopen(page, url)
+    } else {
+      if (await alerts.count() || !await allocate()) {
+        operation.blockedBeforeClick()
+        return { state: "changed" }
+      }
+      await page.waitForURL(target => !!editorId(target.href), { waitUntil: "commit" })
+      url = page.url()
+      const allocated = editorId(url)
+      if (!allocated || operation.existing.has(allocated)) return { state: "changed" }
+      checkpoint("created", url)
     }
-    if (await alerts.count() || !await operation.allocate()) {
-      operation.blockedBeforeClick()
-      return { state: "changed" }
-    }
-    await page.waitForURL(target => !!editorId(target.href), { waitUntil: "commit" })
-    url = page.url()
-    const id = editorId(url)
-    if (!id || operation.existing.has(id)) return { state: "changed" }
-    checkpoint("created", url)
+    const id = editorId(url)!
     async function checkIdentity(picker = false) {
       evidence = "moduleId"
       await verify(picker)
@@ -92,7 +98,7 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       await button.click({ trial: true })
       const current = await checkIdentity(stage === "picker" || stage === "question")
       await guard()
-      if (stage === "picker" || stage === "saving") checkpoint(stage, url!)
+      if (stage) checkpoint(stage, url!)
       // Playwright can wait or resolve a new target after an identity check.
       // Keep the final URL guard and dispatch in the same browser task.
       await button.evaluate((element, expectedUrl) => {
@@ -112,6 +118,7 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       await dispatch(dialog.getByRole("button", { name: save }), "picker")
       evidence = "Positions"
       await dialog.waitFor({ state: "hidden" })
+      checkpoint("picked", url!)
     }
     if (essay) {
       const guardEssay = async () => {
@@ -120,6 +127,7 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
         await guard()
       }
       return await runEssay(creation, url, {
+        recovery: operation.kind === "reconcile" ? operation.restore ? "restore" : "read" : undefined,
         form, field, confirmation, pickPositions, guard: guardEssay, checkpoint, progress, jobs,
         picked: form.getByRole("status", { name: positions }),
         save: (target) => dispatch(target.getByRole("button", { name: save }), "saving"),
@@ -192,6 +200,7 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       if (writing) {
         if (await editor.numbers.count() !== index + 1) throw Error()
         await editor.starter(false)
+        checkpoint("entered", url!)
       }
     }
 
@@ -236,6 +245,7 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
           !await confirmation.count()) return { state: "rejected", url }
         throw Error()
       }
+      checkpoint("saved", url)
     } catch (error) {
       if (!weighted || !(error instanceof errors.TimeoutError)) throw error
       await checkIdentity()
@@ -254,7 +264,7 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
 
     async function reloadAndCompare(captured: string): Promise<CreationResult> {
       evidence = "moduleId"
-      await page.goto(captured, { waitUntil: "domcontentloaded" })
+      await reopen(page, captured)
       await ready.waitFor()
       if (weighted) {
         evidence = "Questions"

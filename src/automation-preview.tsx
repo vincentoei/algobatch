@@ -6,13 +6,20 @@ import type { Review } from "./assessment-settings"
 import { useEffect, useState } from "react"
 import { Button } from "./components/ui/button"
 import { moduleKey } from "./module-key"
-import { assessmentNames, moduleCreations, singleCreation, approvePlan, previewPlan, samePlan, type Decision, type Decisions, type Workspace } from "./preview"
-import type { BatchProgress, CreationResult, Language } from "./preload.cjs"
+import { canReadBack, assessmentNames, moduleCreations, singleCreation, approvePlan, previewPlan, samePlan, type Decision, type Decisions, type Workspace } from "./preview"
+import type { BatchProgress, RunInput, CreationResult, Language } from "./preload.cjs"
 import type { WorkbookDraft } from "./workbook"
 import { fixes } from "./workbook-validation"
 
 const copy = {
   en: {
+    pause: "Pause Run", cancel: "Cancel Run", resume: "Resume Run",
+    paused: "Run paused. Reconnect if needed, then resume to check saved modules.",
+    cancelled: "Run cancelled. Saved modules remain in Algobash.",
+    boundary: "Stopping after the current module…",
+    expired: "Saved choices expired. Use the original workbook with the same corrections and repeat your approved choices.",
+    recover: "An interrupted Run matches this workbook. Resume to check saved records before continuing.",
+    orphan: "Possible unfinished module. Inspect it in Algobash before proceeding.",
     aiFormat: "Check the organization again with the requested response format selected in Algobash to verify AI availability.",
     rejected: "Module rejected. Check the record and correct the workbook before creating a revision.",
     quota: "Quota reached. Ask your administrator to check available capacity.",
@@ -45,6 +52,13 @@ const copy = {
     help: "Resolve missing or unsupported values in the workbook. Unverified controls block approval.",
   },
   id: {
+    pause: "Jeda proses", cancel: "Batalkan proses", resume: "Lanjutkan proses",
+    paused: "Proses dijeda. Hubungkan kembali bila perlu, lalu lanjutkan untuk memeriksa modul tersimpan.",
+    cancelled: "Proses dibatalkan. Modul tersimpan tetap ada di Algobash.",
+    boundary: "Berhenti setelah modul ini…",
+    expired: "Pilihan tersimpan kedaluwarsa. Gunakan buku kerja asli dengan koreksi yang sama dan ulangi pilihan yang disetujui.",
+    recover: "Proses yang terputus cocok dengan buku kerja ini. Lanjutkan untuk memeriksa data tersimpan sebelum meneruskan.",
+    orphan: "Modul mungkin belum selesai. Periksa di Algobash sebelum melanjutkan.",
     aiFormat: "Periksa kembali organisasi dengan format jawaban yang diminta dipilih di Algobash untuk memastikan ketersediaan AI.",
     rejected: "Modul ditolak. Periksa modul dan perbaiki buku kerja sebelum membuat revisi.",
     quota: "Kuota habis. Minta administrator memeriksa kapasitas yang tersedia.",
@@ -80,7 +94,8 @@ const copy = {
 
 const indonesian = new Map(Object.entries({
   Answer: "Kunci jawaban", confirmation: "Konfirmasi penyimpanan", moduleId: "ID modul",
-  intent: "Pembuatan dimulai", created: "Modul dibuat", picker: "Pemilihan posisi", saving: "Penyimpanan", verified: "Terverifikasi",
+  picked: "Posisi dipilih", question: "Penyimpanan soal", entered: "Soal tersimpan", saved: "Modul tersimpan",
+  changed: "Isi berubah", restoring: "Pemulihan esai", intent: "Pembuatan dimulai", created: "Modul dibuat", picker: "Pemilihan posisi", saving: "Penyimpanan", verified: "Terverifikasi",
   Minutes: "Menit", Questions: "Soal", Options: "Pilihan", Modules: "Modul", Assessment: "Asesmen",
   ...indonesianControls, Title: "Judul", "Expected Minutes": "Perkiraan menit",
   "Passing Score": "Nilai kelulusan", Category: "Kategori", Positions: "Posisi", Language: "Bahasa",
@@ -134,6 +149,7 @@ function RunProgress({ progress, language, open, elapsed }: {
           event.preventDefault()
           open(name, url)
         }}>{t[outcome.state]}</a> : t[outcome.state]}
+        {(outcome.state === "pending" || outcome.state === "missing") && <p>{t.orphan}</p>}
         {difference && <p>{t.revise}</p>}
       </div>
     })}
@@ -156,6 +172,8 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
   const [approval, setApproval] = useState<Awaited<ReturnType<typeof approvePlan>>>()
   const [result, setResult] = useState<CreationResult>()
   const [progress, setProgress] = useState<BatchProgress>()
+  const [run, setRun] = useState<RunInput>()
+  const [stopping, setStopping] = useState(false)
   const [elapsed, setElapsed] = useState(0)
   const [started, setStarted] = useState<number>()
   useEffect(() => {
@@ -186,25 +204,32 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
   async function check(approve: boolean) {
     setResult(undefined)
     setProgress(undefined)
+    setRun(undefined)
     setBusy(true)
     setApproval(undefined)
     setNotice(undefined)
     try {
       const fresh = await window.recruiter.workspace(assessmentNames(draft, choices))
       if (!fresh) throw Error()
+      const interrupted = await window.recruiter.recovery(draft.sheets)
+      // Expired decisions must be reconstructed against the pre-creation choices.
+      if (interrupted?.expired) fresh.library = fresh.library.filter(item =>
+        item.source !== "company" || !interrupted.ids?.includes(item.id))
       setLive(fresh)
+      if (interrupted) setRun(interrupted)
       const next = previewPlan(draft, fresh, choices, review)
       // An allocated but unsaved Module can still have its default title.
       const target = singleCreation(next)?.settings.Name ??
         (next.modules.length === 1 && next.modules[0].issues.includes("collision") ? next.modules[0].name : undefined)
       const previous = target ? await window.recruiter.attempt(target) : null
       if (target && previous?.state === "pending" && previous.url && fresh.reference &&
-        ["saving", "verified"].includes(previous.stage)) {
+        canReadBack(previous.stage)) {
         // Rebuild the pre-creation plan without only the captured Company record.
         const id = new URL(previous.url).searchParams.get("moduleId")
         const library = fresh.library.filter(item => item.source !== "company" || item.id !== id)
         const original = previewPlan(draft, { ...fresh, library }, choices, review)
         const recovered = await window.recruiter.reconcile(target, JSON.stringify(original))
+        if (recovered?.state === "verified") setRun(undefined)
         setResult(recovered ?? previous)
         return
       }
@@ -224,6 +249,58 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
     } finally { setBusy(false) }
   }
 
+  async function interrupt(action: "paused" | "cancelled") {
+    if (!run) return
+    if (!await window.recruiter.interrupt(run.fingerprint, action).catch(() => false)) return setNotice("error")
+    if (busy) setStopping(true)
+    else {
+      setRun(undefined)
+      setProgress(previous => ({ modules: [], verified: 0, ...previous, interrupted: action }))
+    }
+  }
+
+  async function execute(input: RunInput, resume: boolean) {
+    setBusy(true)
+    try {
+      if (!resume && JSON.stringify(plan) !== approval?.snapshot) {
+        setApproval(undefined)
+        return setNotice("changed")
+      }
+      setNotice(undefined)
+      setResult(undefined)
+      setStopping(false)
+      setApproval(undefined)
+      if (resume) setRun(input)
+      onRunning(true)
+      setElapsed(0)
+      setStarted(performance.now())
+      const outcome = await window.recruiter.createModule({
+        ...input, sheets: draft.sheets, decisions: input.decisions ?? choices, review: input.review ?? review, resume,
+      }, progress => {
+        setRun(input)
+        setProgress(progress)
+      })
+      if (outcome.state === "batch") {
+        if (outcome.progress.complete || outcome.progress.interrupted === "cancelled") setRun(undefined)
+        return setProgress(outcome.progress)
+      }
+      if (outcome.state === "verified" || outcome.state === "operator") setRun(undefined)
+      setProgress(undefined)
+      if (outcome.state === "changed") {
+        setApproval(undefined)
+        setChoices({})
+        setReview({})
+        setLive(undefined)
+        setNotice("changed")
+      } else setResult(outcome)
+    } catch { setNotice("error") }
+    finally {
+      onRunning(false)
+      setBusy(false)
+      setStarted(undefined)
+    }
+  }
+
   function status(issues: string[]) {
     if (!issues.length) return <p className="text-teal-800">{t.supported}</p>
     const labels = issues.map(key => Object.hasOwn(t, key) ? t[key as keyof typeof t] : label(key, language))
@@ -232,9 +309,20 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
 
   return <section className="space-y-3 rounded-xl border border-teal-700 p-4 text-sm wrap-anywhere">
     <h2 className="text-lg font-semibold">{t.title}</h2>
-    {!progress && <p>{verified ? !approval && t.safe : t.offline}</p>}
+    {!progress && !run && <p>{verified ? !approval && t.safe : t.offline}</p>}
     {verified && <Button disabled={busy} onClick={() => check(false)}>{busy ? t.busy : t.check}</Button>}
     {notice && <p role="alert">{t[notice]}</p>}
+    {progress?.interrupted && !busy && <p role="status">{t[progress.interrupted]}</p>}
+    {run && busy && progress?.current && (stopping ? <p role="status">{t.boundary}</p> : <div className="flex gap-2">
+      <Button onClick={() => interrupt("paused")}>{t.pause}</Button>
+      <Button onClick={() => interrupt("cancelled")}>{t.cancel}</Button>
+    </div>)}
+    {run && !busy && <div className="space-y-2">
+      {!verified && <p>{t.offline}</p>}
+      {!progress?.interrupted && <p>{run.expired ? t.expired : t.recover}</p>}
+      <Button disabled={!verified} onClick={() => execute(run, true)}>{t.resume}</Button>
+      <Button onClick={() => interrupt("cancelled")}>{t.cancel}</Button>
+    </div>}
     {progress && <RunProgress progress={progress} language={language} elapsed={elapsed} open={async (name, url) => {
       if (!await window.recruiter.openModule(name, url).catch(() => false)) setNotice("error")
     }} />}
@@ -309,36 +397,10 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
       {plan.warnings.map((warning, i) => <p key={i}>{warning.sheet} · {warning.row} · {fixes[warning.fix][language]}</p>)}
       {!!plan.issues.length && status(plan.issues)}
       {!plan.ready && result?.state !== "verified" && <p>{t.help}</p>}
-      <Button disabled={!plan.ready || busy || !!approval || !!result} onClick={() => check(true)}>{t.approve}</Button>
+      <Button disabled={!plan.ready || busy || !!approval || !!result || run?.expired} onClick={() => check(true)}>{t.approve}</Button>
       {approval && <p role="status" className="break-all text-teal-800">{t.approved} · {approval.fingerprint}</p>}
       {approval && creations && !result && <Button disabled={busy} onClick={async () => {
-        setBusy(true)
-        try {
-          if (JSON.stringify(plan) !== approval.snapshot) {
-            setApproval(undefined)
-            return setNotice("changed")
-          }
-          onRunning(true)
-          setElapsed(0)
-          setStarted(performance.now())
-          const outcome = await window.recruiter.createModule({
-            sheets: draft.sheets, decisions: choices, review, fingerprint: approval.fingerprint,
-          }, setProgress)
-          if (outcome.state === "batch") return setProgress(outcome.progress)
-          setProgress(undefined)
-          if (outcome.state === "changed") {
-            setApproval(undefined)
-            setChoices({})
-            setReview({})
-            setLive(undefined)
-            setNotice("changed")
-          } else setResult(outcome)
-        } catch { setNotice("error") }
-        finally {
-          onRunning(false)
-          setBusy(false)
-          setStarted(undefined)
-        }
+        await execute({ decisions: choices, review, fingerprint: approval.fingerprint }, false)
       }}>{!creations.length ? t.assemble : plan.assessment ? t.mixed : plan.modules.length > 1 ? t.batch : t.execute}</Button>}
       {result && <p role={result.state === "verified" ? "status" : "alert"}>
         {"url" in result && result.url ? <a href={result.url} className="underline" onClick={async event => {
@@ -346,7 +408,7 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
           const name = plan.modules[0].settings?.Name ?? plan.modules[0].name
           if (!await window.recruiter.openModule(name, event.currentTarget.href).catch(() => false)) setNotice("error")
         }}>{t[result.state]}</a> : t[result.state]}
-        {result.state === "pending" && " · " + label(result.stage, language)}
+        {result.state === "pending" && " · " + label(result.stage, language) + " · " + t.orphan}
         {"question" in result && result.question && " · " + label("Question", language) + " " + result.question}
         {"field" in result && " · " + label(result.field, language)}
         {result.state === "difference" && <span className="whitespace-pre-wrap"> · {result.expected || "∅"} → {result.observed || "∅"}</span>}
