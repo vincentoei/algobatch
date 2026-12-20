@@ -92,13 +92,47 @@ export async function runEssay({ settings, questions }: Creation, url: string,
     throw Error()
   }
 
+  async function enterMetadata(key: string, initial: string) {
+    const select = selects.includes(key)
+    const value = select ? expected[key].trim() : expected[key]
+    evidence = key
+    const control = field(key)
+    await control.focus()
+    await requireUnfinished()
+    evidence = key
+    // Focusing one field can populate another. Check the original value and
+    // write the same control in one browser task after focus handlers run.
+    await control.evaluate((node, { url, initial, select, value }) => {
+      if (location.href !== url || !node.isConnected || document.activeElement !== node ||
+        node.matches(":disabled,[readonly],[aria-disabled=true]")) throw Error()
+      if (select) {
+        if (!(node instanceof HTMLSelectElement) || node.multiple || node.value !== initial) throw Error()
+        const matches = Array.from(node.options).filter(option => option.label === value && !option.matches(":disabled,[hidden]"))
+        if (matches.length !== 1) throw Error()
+        node.selectedIndex = matches[0].index
+        node.dispatchEvent(new Event("input", { bubbles: true }))
+      } else {
+        if (!(node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) ||
+          node.validity.badInput || node.value !== initial) throw Error()
+        const prototype = node instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype
+        const setter = Object.getOwnPropertyDescriptor(prototype, "value")!.set!
+        setter.call(node, value)
+        node.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }))
+      }
+      node.dispatchEvent(new Event("change", { bubbles: true }))
+      node.blur()
+    }, { url, initial, select, value })
+  }
+
   async function write() {
     await frame.waitFor()
     await requireUnfinished()
+    const initial = new Map<string, string>()
     for (const key of [...text, ...selects]) {
       evidence = key
       const value = await field(key).inputValue()
       if (value && !(key === "Name" && value === "Untitled Module")) throw Error()
+      initial.set(key, value)
     }
     evidence = "Positions"
     if (await picked.innerText()) throw Error()
@@ -111,14 +145,7 @@ export async function runEssay({ settings, questions }: Creation, url: string,
     if (!["", "<p></p>", '<p><br data-mce-bogus="1"></p>'].includes(emptyMarkup)) throw Error()
     await requireUnfinished()
     progress?.("writing", 1)
-    for (const key of text) {
-      evidence = key
-      await field(key).fill(expected[key])
-    }
-    for (const key of selects) {
-      evidence = key
-      await field(key).selectOption({ label: expected[key].trim() })
-    }
+    for (const [key, value] of initial) await enterMetadata(key, value)
     evidence = "Positions"
     await pickPositions()
     await requireUnfinished()

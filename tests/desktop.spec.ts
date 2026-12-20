@@ -2042,7 +2042,18 @@ if (sessionStorage.mode === "preview") {
       if (sessionStorage.essay === "conflict") body.innerText = "Another prompt"
       if (sessionStorage.essay === "ambiguous") form.querySelector("p").hidden = true
       if (sessionStorage.essay === "redirect") history.replaceState({}, "", "?moduleId=m1")
-      if (sessionStorage.essay !== "late save") form.oninput = () => sessionStorage.overwritten = "yes"
+      if (["late description", "late category"].includes(sessionStorage.essay)) {
+        const category = sessionStorage.essay === "late category"
+        const target = form.querySelector(category ? '[aria-label="Category"]' : '[aria-label="Description"]')
+        const trigger = category ? target : form.querySelector('[aria-label="Name"]')
+        trigger.onfocus = () => {
+          if (category) target.add(new Option("Other", "Other"))
+          target.value = category ? "Other" : "Existing description"
+          sessionStorage.lateValue = target.value
+        }
+        target.oninput = () => sessionStorage.overwritten = "yes"
+        addEventListener("pagehide", () => { sessionStorage.finalValue = target.value })
+      } else if (sessionStorage.essay !== "late save") form.oninput = () => sessionStorage.overwritten = "yes"
     }
     if (saved) {
       sessionStorage.reloaded = location.search
@@ -2058,7 +2069,7 @@ if (sessionStorage.mode === "preview") {
     }
     form.querySelector("#save").onclick = () => {
       sessionStorage.saves = Number(sessionStorage.saves || 0) + 1
-      if (sessionStorage.saves === "1" && ["unfinished", "conflict", "ambiguous", "image", "late save", "redirect"].includes(sessionStorage.essay)) return
+      if (sessionStorage.saves === "1" && ["unfinished", "conflict", "ambiguous", "image", "late save", "redirect", "late description", "late category"].includes(sessionStorage.essay)) return
       sessionStorage.essayRecord = JSON.stringify({
         ...Object.fromEntries(fields.map(field => [field.ariaLabel, field.type === "checkbox" ? field.checked : field.value])),
         prompt: body.innerText,
@@ -2254,6 +2265,8 @@ for (const scenario of ["confirmed", "unfinished", "silent"]) {
 }
 
 for (const [scenario, message] of [
+  ["late category", "Could not verify. Check the module in Algobash. · Category"],
+  ["late description", "Could not verify. Check the module in Algobash. · Description"],
   ["image", "Could not verify. Check the module in Algobash. · Question"],
   ["late save", "Could not verify. Check the module in Algobash. · Save confirmation"],
   ["redirect", "Could not verify. Check the module in Algobash. · moduleId"],
@@ -2265,6 +2278,9 @@ for (const [scenario, message] of [
     await essayModule(info, scenario, async (page, desktop) => {
       await expect(page.getByRole("alert")).toContainText(message, { timeout: 14000 })
       await changeDashboard(desktop, `{
+        if (["late description", "late category"].includes(sessionStorage.essay) &&
+          (!sessionStorage.lateValue || sessionStorage.finalValue !== sessionStorage.lateValue))
+          throw Error("Delayed metadata was lost")
         if (sessionStorage.creates !== "1" || sessionStorage.saves !== "1" || sessionStorage.overwritten)
           throw Error("Rewrote an uncertain Essay")
       }`)
