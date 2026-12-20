@@ -6,6 +6,7 @@ import { assessmentControls, selectionControls } from "./assessment-controls.js"
 import { assembleAssessment, pickerLink } from "./assembly.cjs"
 import type { Assembly } from "./assessment.js"
 import { allocation, categoryField, companyMenu, closeAccount, readReference, referenceLink } from "./weighted.cjs"
+import { essayType } from "./essay.cjs"
 import { runModule, editorId, type Creation, type Checkpoint, type Progress } from "./editor.cjs"
 import { readControls, type Workspace } from "./workspace.cjs"
 import { searchLibrary, readSelection, type ExistingModule } from "./library.cjs"
@@ -511,7 +512,7 @@ export class Recruiter {
     page.setDefaultTimeout(weighted ? 10000 : 4000)
     try {
       const allocate = async () => {
-        let control = page.getByRole("button", { name: /^(Multiple Choice|Pilihan Ganda)$/i })
+        let control = page.getByRole("button", { name: creation.settings.Type.trim() === "Essay" ? essayType : /^(Multiple Choice|Pilihan Ganda)$/i })
         if (weighted) {
           const { link, cards } = await companyMenu(page, verify, creation.settings.Name)
           if (cards.some(card => card.name === creation.settings.Name)) throw Error()

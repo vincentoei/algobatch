@@ -2011,6 +2011,59 @@ if (sessionStorage.mode === "preview") {
     sessionStorage.creates = Number(sessionStorage.creates || 0) + 1
     location.href = "/modules/edit/weighted?moduleId=new-" + sessionStorage.creates
   }
+  if (sessionStorage.essay) {
+    choice.insertAdjacentHTML("afterend", '<button>Esai dan Papan Tulis</button>' +
+      '<select aria-label="Format"><option>Paragraph</option></select><select aria-label="AI Scoring"><option>None</option></select>')
+    choice.nextSibling.onclick = () => {
+      sessionStorage.creates = Number(sessionStorage.creates || 0) + 1
+      location.href = "/modules/edit?moduleId=essay-" + sessionStorage.creates
+    }
+  }
+  if (location.pathname === "/modules/edit") {
+    const saved = JSON.parse(sessionStorage.essayRecord || "null")
+    const formats = ["Paragraph", "File Upload", "Whiteboard"]
+    document.body.insertAdjacentHTML("beforeend", '<form aria-label="Esai dan Papan Tulis" onsubmit="return false">' +
+      '<p role=status aria-label="Module status">' + (saved ? "Saved" : "Unfinished") + '</p>' +
+      '<input aria-label="Name" value="Untitled Module"><input type=number aria-label="Minutes">' +
+      '<textarea aria-label="Description"></textarea><textarea aria-label="Instructions"></textarea>' +
+      ["Language", "Difficulty", "Category", "AI Scoring"].map(key =>
+        '<select aria-label="'+key+'"><option value="">Choose</option>'+document.querySelector("select[aria-label='"+key+"']").innerHTML+'</select>').join("") +
+      '<button type=button onclick="jobs.showModal()">Positions</button><output aria-label="Positions"></output>' +
+      '<iframe hidden title="Rich Text Area"></iframe><iframe title="Rich Text Area"></iframe>' +
+      formats.map(key => '<input type=checkbox aria-label="'+key+'">').join("") +
+      '<button type=button id=save>Simpan</button></form>' +
+      '<dialog id=jobs aria-label="Positions"><label><input type=checkbox>BA</label><button>Simpan</button></dialog>')
+    const form = document.querySelector("form")
+    const body = form.querySelector("iframe:not([hidden])").contentDocument.body
+    body.contentEditable = "true"
+    const fields = [...form.querySelectorAll("input,textarea,select,output")]
+    if (sessionStorage.saves && !saved) {
+      if (sessionStorage.essay === "conflict") body.innerText = "Another prompt"
+      if (sessionStorage.essay === "ambiguous") form.querySelector("p").hidden = true
+      form.oninput = () => sessionStorage.overwritten = "yes"
+    }
+    if (saved) {
+      sessionStorage.reloaded = location.search
+      body.innerText = saved.prompt
+      body.style.whiteSpace = "pre-wrap"
+      for (const field of fields) field[field.type === "checkbox" ? "checked" : "value"] = saved[field.ariaLabel]
+      if (sessionStorage.essay === "drift") form.querySelector('[aria-label="File Upload"]').checked = true
+    }
+    jobs.querySelector("button").onclick = () => {
+      if (jobs.querySelector("input").checked) form.querySelector("output").value = "BA"
+      jobs.close()
+    }
+    form.querySelector("#save").onclick = () => {
+      sessionStorage.saves = Number(sessionStorage.saves || 0) + 1
+      if (sessionStorage.saves === "1" && ["unfinished", "conflict", "ambiguous"].includes(sessionStorage.essay)) return
+      sessionStorage.essayRecord = JSON.stringify({
+        ...Object.fromEntries(fields.map(field => [field.ariaLabel, field.type === "checkbox" ? field.checked : field.value])),
+        prompt: body.innerText,
+      })
+      if (sessionStorage.essay === "silent") return
+      form.insertAdjacentHTML("afterend", '<p role=status>Modul berhasil disimpan</p>')
+    }
+  }
   if (location.pathname === "/modules/edit/weighted") {
     const moduleId = () => new URL(location.href).searchParams.get("moduleId")
     const saved = JSON.parse(sessionStorage["saved:" + moduleId()] || "{}")
@@ -2149,6 +2202,63 @@ if (sessionStorage.mode === "preview") {
   }
 }
 </script>`
+
+async function essayModule(info: import("@playwright/test").TestInfo, scenario: string,
+  check: (page: Page, desktop: ElectronApplication) => Promise<void>) {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Modules")!.getRow(4).values =
+    ["M", "Essay 21", "New", "Essay", "", "", "", 20, "English", "Easy", "Logic", "BA", "", "", "Sample", "Explain why"]
+  book.getWorksheet("Essay")!.getRow(4).values = ["M", "Explain λ\n  x < y", "Paragraph"]
+  const path = info.outputPath("essay.xlsx")
+  await book.xlsx.writeFile(path)
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await desktop.evaluate(() => { process.env.ALGOBATCH_OPERATOR = "ada@example.test" })
+    await connectPreview(page, desktop)
+    await changeDashboard(desktop, 'sessionStorage.essay = ' + JSON.stringify(scenario))
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 6000 })
+    await click("New Import")
+    await page.locator('input[type=file]').setInputFiles(path)
+    await click("Continue")
+    await click("Check organization")
+    await click("Approve automation plan")
+    await click("Create and verify module")
+    await check(page, desktop)
+  })
+}
+
+for (const scenario of ["confirmed", "unfinished", "silent"]) {
+  test("Paragraph Essay verifies after save with " + scenario + " state", async ({}, info) => {
+    await essayModule(info, scenario, async (page, desktop) => {
+      await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href",
+        "https://team2.algobash.com/modules/edit?moduleId=essay-1", { timeout: 12000 })
+      await changeDashboard(desktop, `{
+        const saved = JSON.parse(sessionStorage.essayRecord)
+        if (sessionStorage.creates !== "1" || sessionStorage.saves !== "${scenario === "unfinished" ? 2 : 1}" || sessionStorage.reloaded !== "?moduleId=essay-1" ||
+            saved.Name !== "Essay 21" || saved.Minutes !== "20" || saved.Language !== "English" || saved.Difficulty !== "Easy" ||
+            saved.Category !== "Logic" || saved.Positions !== "BA" || saved.Description !== "Sample" || saved.Instructions !== "Explain why" ||
+            saved.prompt !== "Explain λ\\n  x < y" || saved.Paragraph !== true || saved["File Upload"] !== false ||
+            saved.Whiteboard !== false || saved["AI Scoring"] !== "None") throw Error("Incorrect persisted Essay")
+      }`)
+    })
+  })
+}
+
+for (const [scenario, message] of [
+  ["conflict", "Could not verify. Check the module in Algobash. · Question"],
+  ["ambiguous", "Could not verify. Check the module in Algobash. · Save confirmation"],
+  ["drift", "Format · Paragraph → Paragraph, File Upload"],
+]) {
+  test("Paragraph Essay stops on " + scenario, async ({}, info) => {
+    await essayModule(info, scenario, async (page, desktop) => {
+      await expect(page.getByRole("alert")).toContainText(message, { timeout: 14000 })
+      await changeDashboard(desktop, `{
+        if (sessionStorage.creates !== "1" || sessionStorage.saves !== "1" || sessionStorage.overwritten)
+          throw Error("Rewrote an uncertain Essay")
+      }`)
+    })
+  })
+}
 
 test("Single Module verifies the persisted editor and links to its identity", async ({}, info) => {
   await singleModule(info, async (page, desktop) => {

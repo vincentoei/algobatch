@@ -141,21 +141,7 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
     const initialQuestion = await starter(first, true)
     evidence("Question")
     await guard()
-    // Chromium fill inserts an extra line for empty paragraphs in contenteditable.
-    await frame.focus()
-    await guard()
-    await frame.evaluate((body, { prompt, initial }) => {
-      // TinyMCE can adopt a body created in the parent window.
-      if (body !== document.body || !document.body.isContentEditable || document.body.innerText !== initial) throw Error()
-      // TinyMCE trims spaces after line breaks in ordinary inline elements.
-      const text = document.createElement("pre")
-      text.style.whiteSpace = "pre-wrap"
-      text.style.font = "inherit"
-      text.textContent = prompt
-      body.replaceChildren(text)
-      body.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: prompt }))
-    }, { prompt: q.prompt, initial: initialQuestion.prompt })
-    await frame.blur()
+    await writePrompt(frame, q.prompt, initialQuestion.prompt, guard)
     const initialScores: string[] = []
     for (const [index, value] of q.options.entries()) {
       evidence(letters[index])
@@ -204,14 +190,7 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
     if (!mode) throw Error()
     if (mode !== q.mode) return { expected: q.mode, observed: mode }
     evidence("Question")
-    const prompt = await frame.evaluate(body => {
-      // Plain text can reopen as text nodes and BRs without its original CSS.
-      const nodes = Array.from(body.childNodes)
-      if (nodes.every(node => node.nodeType === Node.TEXT_NODE || node.nodeName === "BR")) {
-        return nodes.map(node => node.nodeName === "BR" ? "\n" : node.textContent).join("")
-      }
-      return (body as HTMLElement).innerText
-    })
+    const prompt = await readPrompt(frame)
     if (prompt !== q.prompt) return { expected: q.prompt, observed: prompt }
     evidence("Options")
     const count = await inputs.count()
@@ -233,4 +212,33 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
     }
   }
   return { active, numbers, starter, enter, compare }
+}
+
+export async function writePrompt(frame: Locator, prompt: string, initial: string, guard: () => Promise<void>) {
+  // Chromium fill inserts an extra line for empty paragraphs in contenteditable.
+  await frame.focus()
+  await guard()
+  await frame.evaluate((body, { prompt, initial }) => {
+    // TinyMCE can adopt a body created in the parent window.
+    if (body !== document.body || !document.body.isContentEditable || document.body.innerText !== initial) throw Error()
+    // TinyMCE trims spaces after line breaks in ordinary inline elements.
+    const text = document.createElement("pre")
+    text.style.whiteSpace = "pre-wrap"
+    text.style.font = "inherit"
+    text.textContent = prompt
+    body.replaceChildren(text)
+    body.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: prompt }))
+  }, { prompt, initial })
+  await frame.blur()
+}
+
+export function readPrompt(frame: Locator) {
+  return frame.evaluate(body => {
+    // Plain text can reopen as text nodes and BRs without its original CSS.
+    const nodes = Array.from(body.childNodes)
+    if (nodes.every(node => node.nodeType === Node.TEXT_NODE || node.nodeName === "BR")) {
+      return nodes.map(node => node.nodeName === "BR" ? "\n" : node.textContent).join("")
+    }
+    return (body as HTMLElement).innerText
+  })
 }

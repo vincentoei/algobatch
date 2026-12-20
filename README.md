@@ -200,6 +200,17 @@ questions in workbook order. For Single, enter the correct letter in Answer.
 For Weighted, leave Answer blank and fill each option's score, including
 zero. At least one score must be positive. You can mix both modes.
 
+For a single Essay, leave Assessment blank and use one new Essay Module
+with one Paragraph question. Leave AI Scoring blank or select None. The
+workspace must expose the Essay, Paragraph and None choices before creation.
+A Multiple Choice reference cannot establish those choices.
+
+If the save notification is missing, Algobatch reopens the captured Essay
+ID. It checks a saved record without rewriting it. During the same Run,
+it can restore the inputs once if the editor explicitly shows an unfinished
+record with untouched defaults. If the record is unclear or differs, use
+the result link to inspect it in Algobash.
+
 After approval, choose **Create and verify modules** (**Create and verify
 module** for a single Module). Algobatch rechecks the workspace before each
 creation and works in workbook order. Keep the isolated Chromium editor open

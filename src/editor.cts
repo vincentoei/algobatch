@@ -1,3 +1,4 @@
+import { runEssay } from "./essay.cjs"
 import { errors } from "playwright-core"
 import { searchLibrary } from "./library.cjs"
 import { weightedEditor } from "./weighted.cjs"
@@ -28,7 +29,8 @@ const textFields = ["Name", "Minutes", "Description", "Instructions"]
 const selects = ["Language", "Difficulty", "Category", "Randomize Questions", "Randomize Options"]
 
 export function approvedFields({ settings, questions }: Creation) {
-  return { questions: questions.map(questionFields), jobs: settings.Positions.split("|").map(job => job.trim()) }
+  const jobs = settings.Positions.split("|").map(job => job.trim())
+  return { questions: settings.Type.trim() === "Essay" ? [] : questions.map(questionFields), jobs }
 }
 
 type Operation =
@@ -98,6 +100,13 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
           element.closest(":disabled,[aria-disabled=true],[inert],[hidden],[aria-hidden=true]")) throw Error()
         element.click()
       }, current)
+    }
+    if (settings.Type.trim() === "Essay") {
+      return await runEssay(page, creation, jobs, url, async () => {
+        currentQuestionUrl = await checkIdentity()
+        if (currentQuestionUrl !== url) throw Error()
+        await guard()
+      }, dispatch, checkpoint, progress)
     }
     await ready.waitFor()
     await weighted?.waitForStarter(field => { evidence = field })
