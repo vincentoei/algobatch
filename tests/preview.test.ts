@@ -599,3 +599,27 @@ test("only matching list and detail evidence confirms publication or non-publica
     expect(reconcilePublication(expected, [{ ...row, status }], { ...detail, status })).toBe(outcome)
   }
 })
+
+test("Run recovery needs the same operator, organization and fresh workbook after seven days", async () => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const { RunJournal } = await import("../src/run-journal")
+  const db = new DatabaseSync(":memory:")
+  const { identity } = workspace()
+  const { sheets } = await workbook()
+  const input = { fingerprint: "approved", decisions: {}, review: {} }
+  const start = new RunJournal(db, 0)
+  start.begin(identity, sheets, input)
+  expect(start.find(identity, sheets)).toMatchObject(input)
+  expect(start.find({ ...identity, account: "other" }, sheets)).toBeNull()
+  expect(start.find({ ...identity, organization: "other" }, sheets)).toBeNull()
+  const restart = new RunJournal(db, 7 * 86400000)
+  expect(restart.find(identity, sheets)).toEqual({ fingerprint: "approved", expired: true })
+  expect(restart.find(identity, [])).toBeNull()
+  expect(() => restart.resume(identity, [], "approved")).toThrow()
+  expect(() => restart.resume(identity, sheets, "different")).toThrow()
+  restart.resume(identity, sheets, "approved")
+  expect(restart.interrupt("approved", "cancelled")).toBe(true)
+  expect(restart.find(identity, sheets)).toBeNull()
+  expect(() => restart.resume(identity, sheets, "approved")).toThrow()
+  db.close()
+})

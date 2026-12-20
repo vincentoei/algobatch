@@ -481,8 +481,8 @@ export class Recruiter {
 
   async run(creation: Creation, operation:
     | { kind: "create", existing: Set<string>, weighted: boolean, blockedBeforeClick: () => void }
-    | { kind: "reconcile", url: string }, checkpoint: Checkpoint, progress?: Progress): Promise<CreationResult> {
-    const weighted = operation.kind === "reconcile" || operation.weighted
+    | { kind: "reconcile", url: string, weighted: boolean, restore?: boolean }, checkpoint: Checkpoint, progress?: Progress): Promise<CreationResult> {
+    const weighted = operation.weighted
     const { page, identity } = this
     if (!page || !identity) throw Error()
     let limit: "quota" | "subscription" | "throttled" | undefined
