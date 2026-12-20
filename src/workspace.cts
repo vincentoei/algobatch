@@ -21,10 +21,13 @@ export type Workspace = {
   operations: string[]
 }
 
+// Options can inherit restrictions from an optgroup or the select itself.
+export const unavailableOption = ":disabled,[hidden],[inert],[aria-hidden=true i],[aria-disabled=true i]"
+
 // Only use visible evidence. Opening an editor to discover its controls can
 // allocate an identity, so missing or ambiguous limits must stay unknown.
 export async function readControls(page: Page): Promise<Omit<Workspace, "library" | "identity">> {
-  return page.evaluate(({ assemblyButtons, toggles, localized, randomization }) => {
+  return page.evaluate(({ assemblyButtons, toggles, localized, randomization, unavailableOption }) => {
     const visible = (node: HTMLElement) => node.checkVisibility({ opacityProperty: true, visibilityProperty: true })
       && !node.closest('[hidden],[aria-hidden=true],[inert],[data-demo],[aria-busy=true]')
     if (Array.from(document.querySelectorAll<HTMLElement>("[data-tutorial],[data-onboarding]")).some(visible)) {
@@ -73,7 +76,7 @@ export async function readControls(page: Page): Promise<Omit<Workspace, "library
       const select = control(key)
       const toggle = toggles.includes(key)
       if (select instanceof HTMLSelectElement && (!toggle || !select.multiple)) {
-        const options = Array.from(select.options).filter(option => option.value && !option.matches(":disabled,[hidden]"))
+        const options = Array.from(select.options).filter(option => option.value && !option.closest(unavailableOption))
         // The Module editor selects and verifies exact labels. Assessment
         // checkboxes and translated options are only evidence for selection settings.
         if (randomization.includes(key) && controlLabel(select) === key) {
@@ -107,10 +110,11 @@ export async function readControls(page: Page): Promise<Omit<Workspace, "library
     // dashboard control during inspection to infer another combination.
     const format = control("Format")
     const selected = format instanceof HTMLSelectElement && !format.multiple ? format.selectedOptions[0] : undefined
-    const essayAI: Workspace["essayAI"] = selected && choices["AI Scoring"] ? { format: selected.label.trim() } : undefined
+    const essayAI: Workspace["essayAI"] = selected && selected.value && !selected.closest(unavailableOption)
+      && choices["AI Scoring"] ? { format: selected.label.trim() } : undefined
     if (essayAI && guidance.length === 1 && !guidance[0].matches(':disabled,[readonly],[aria-disabled=true],[aria-readonly=true]')) {
       essayAI.guidanceMaxLength = guidance[0].maxLength
     }
     return { limits, minimum, step, multiplePositions, choices, defaults, moduleRandomization, operations, essayAI }
-  }, { assemblyButtons, randomization, toggles: [...assessmentControls, ...selectionControls], localized: { Modules: "Modul", ...indonesianControls } as Record<string, string> })
+  }, { assemblyButtons, randomization, unavailableOption, toggles: [...assessmentControls, ...selectionControls], localized: { Modules: "Modul", ...indonesianControls } as Record<string, string> })
 }

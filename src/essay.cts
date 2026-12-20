@@ -1,4 +1,5 @@
 import { guidanceText, requiresGuidance } from "./essay-settings.js"
+import { unavailableOption } from "./workspace.cjs"
 import { errors } from "playwright-core"
 import type { Locator } from "playwright-core"
 import type { Checkpoint, Creation, Progress } from "./editor.cjs"
@@ -115,12 +116,12 @@ export async function runEssay({ settings, questions }: Creation, url: string,
     evidence = key
     // Focusing one field can populate another. Check the original value and
     // write the same control in one browser task after focus handlers run.
-    await control.evaluate((node, { url, initial, select, value }) => {
+    await control.evaluate((node, { url, initial, select, value, unavailableOption }) => {
       if (location.href !== url || !node.isConnected || document.activeElement !== node ||
         node.matches(":disabled,[readonly],[aria-disabled=true],[aria-readonly=true]")) throw Error()
       if (select) {
         if (!(node instanceof HTMLSelectElement) || node.multiple || node.value !== initial) throw Error()
-        const matches = Array.from(node.options).filter(option => option.label === value && !option.matches(":disabled,[hidden]"))
+        const matches = Array.from(node.options).filter(option => option.label === value && !option.closest(unavailableOption))
         if (matches.length !== 1) throw Error()
         node.selectedIndex = matches[0].index
         node.dispatchEvent(new Event("input", { bubbles: true }))
@@ -135,7 +136,7 @@ export async function runEssay({ settings, questions }: Creation, url: string,
       }
       node.dispatchEvent(new Event("change", { bubbles: true }))
       node.blur()
-    }, { url, initial, select, value })
+    }, { url, initial, select, value, unavailableOption })
   }
 
   async function write() {

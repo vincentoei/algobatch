@@ -2016,6 +2016,11 @@ if (sessionStorage.mode === "preview") {
       '<select aria-label="Format"><option>Paragraph</option><option>File Upload</option><option>Paragraph + File Upload</option><option>Whiteboard</option></select>' +
       '<select aria-label="AI Scoring"><option>None</option><option>Default</option><option>Hints</option><option>Custom Prompt</option></select>' +
       '<textarea aria-label="AI Guidance"></textarea>')
+    const whiteboard = document.querySelector('[aria-label="Format"]').lastElementChild
+    if (sessionStorage.essay === "ARIA-disabled Whiteboard") whiteboard.setAttribute("aria-disabled", "true")
+    if (sessionStorage.essay === "hidden Whiteboard group") {
+      whiteboard.outerHTML = '<optgroup hidden label="Unavailable"><option>Whiteboard</option></optgroup>'
+    }
     const guidance = document.querySelector('[aria-label="AI Guidance"]')
     if (sessionStorage.essay === "read-only guidance") guidance.readOnly = true
     if (sessionStorage.essay === "aria readonly") guidance.setAttribute("aria-readonly", "true")
@@ -2047,6 +2052,7 @@ if (sessionStorage.mode === "preview") {
     const fields = [...form.querySelectorAll("input,textarea,select,output")]
     const mode = form.querySelector('[aria-label="AI Scoring"]')
     const guidance = form.querySelector('[aria-label="AI Guidance"]')
+    if (sessionStorage.essay === "disabled editor mode") mode.lastElementChild.setAttribute("aria-disabled", "true")
     mode.onchange = () => guidance.hidden = !["Hints", "Custom Prompt"].includes(mode.value)
     for (const name of ["Submit answer", "Grade"]) {
       const button = document.createElement("button")
@@ -2275,6 +2281,7 @@ async function essayModule(info: import("@playwright/test").TestInfo, scenario: 
 }
 
 const blockedEssayCases = new Map([
+  ["ARIA-disabled Whiteboard", "Format"], ["hidden Whiteboard group", "Format"],
   ["read-only guidance", "AI Guidance"], ["aria readonly", "AI Guidance"],
   ["short guidance", "AI Guidance"], ["unconfirmed combination", "AI Scoring"],
 ])
@@ -2285,9 +2292,16 @@ for (const [scenario, issue] of blockedEssayCases) {
       await expect(page.getByRole("button", { name: "Approve automation plan" })).toBeDisabled()
       await expect(page.getByText("Unsupported or unresolved · " + issue, { exact: true })).toBeVisible()
       await changeDashboard(desktop, 'if (sessionStorage.creates) throw Error("Unexpected creation")')
-    }, [scenario === "unconfirmed combination" ? "Paragraph + File Upload" : "Paragraph", "Hints", "Check logic"])
+    }, issue === "Format" ? ["Whiteboard"] : [scenario === "unconfirmed combination" ? "Paragraph + File Upload" : "Paragraph", "Hints", "Check logic"])
   })
 }
+
+test("Extended Essay stops before saving if the editor disables the approved mode", async ({}, info) => {
+  await essayModule(info, "disabled editor mode", async (page, desktop) => {
+    await expect(page.getByRole("alert")).toContainText("Could not verify. Check the module in Algobash. · AI Scoring")
+    await changeDashboard(desktop, 'if (sessionStorage.saves || sessionStorage.forbidden) throw Error("Unexpected action")')
+  }, ["Paragraph", "Custom Prompt", "Check logic"])
+})
 
 for (const [scenario, message] of [
   ["missing guidance", "Could not verify. Check the module in Algobash. · AI Guidance"],
