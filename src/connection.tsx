@@ -96,7 +96,7 @@ export function Connection({ language, library, onVerified, hidden }: { hidden: 
       <Button className="mt-2" disabled={busy} onClick={() => update(window.recruiter.recheckPublication())}>
         {status.publication.outcome === "ready" ? t.check : t.recheck}
       </Button>}
-    {status.publication && <details className="mt-3">
+    {!!status.publication?.comparisons.length && <details className="mt-3">
       <summary className="cursor-pointer font-medium text-teal-800">{t.compare}</summary>
       <table className="mt-2 w-full table-fixed text-left text-sm wrap-anywhere">
         <thead><tr><th>{t.field}</th><th>{t.expected}</th><th>{t.actual}</th></tr></thead>

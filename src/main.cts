@@ -1,3 +1,4 @@
+import { RunHistory, present, report, reusedModule, workbookSummary } from "./run-history.js"
 import { RunJournal, retention, ensureCreationTable } from "./run-journal.js"
 import { assessmentControls } from "./assessment-controls.js"
 import { assemblyPlan, type Assembly, type AssessmentEvidence } from "./assessment.js"
@@ -11,7 +12,7 @@ import { SessionStore } from "./session.js"
 import { Recruiter, WorkspaceBlock } from "./recruiter.cjs"
 import { chromium } from "playwright-core"
 import { parsePreset } from "./preset.js"
-import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, session } from "electron"
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, session, shell } from "electron"
 import { chmodSync, readFileSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -46,10 +47,46 @@ function withRecovery<T>(operation: (db: DatabaseSync, journal: RunJournal) => T
   })
 }
 
+function localHistory(db: DatabaseSync) {
+  return new RunHistory(db, Date.now(), () => {
+    for (const window of BrowserWindow.getAllWindows()) window.webContents.send("history-changed")
+  })
+}
+
+function withHistory<T>(operation: (history: RunHistory) => T) {
+  return withDatabase(db => operation(localHistory(db)))
+}
+
+function registerHistory() {
+  ipcMain.handle("history", async (event, language: Language, id?: number, link?: string) => {
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    if (!owner || event.senderFrame !== event.sender.mainFrame || !["en", "id"].includes(language)) throw Error()
+    if (id === undefined) return withHistory(history => history.list().map(run => present(run, language)))
+    if (!Number.isSafeInteger(id)) throw Error()
+    const [run] = withHistory(history => history.list(id))
+    if (!run) throw Error()
+    if (link !== undefined) {
+      if (typeof link !== "string" || !/^https:\/\/team2\.algobash\.com\/(?:modules\?group=(company|algobash)&show=|assessments\?assessmentId=)[\w-]+$/.test(link) ||
+        (run.assessmentUrl !== link && !run.modules.some(item => item.url === link))) throw Error()
+      return shell.openExternal(link)
+    }
+    const { canceled, filePath } = await dialog.showSaveDialog(owner, {
+      defaultPath: "algobatch-" + id + ".txt", filters: [{ name: language === "en" ? "Text" : "Teks", extensions: ["txt"] }],
+    })
+    if (canceled) return false
+    if (!/\.txt$/i.test(filePath)) throw Error()
+    try {
+      await writeFile(filePath, report(run, language), { flag: "wx", mode: 0o600 })
+    } catch { throw Error("Report unavailable") }
+    return true
+  })
+}
+
 function registerRecovery() {
   function cleanup() {
     try {
       withRecovery(() => {})
+      withHistory(() => {})
     } catch {
       // Keep import available. The next operation reports storage failures in the UI.
     }
@@ -187,6 +224,7 @@ app.whenReady().then(() => {
   })
   registerRecruiter()
   registerRecovery()
+  registerHistory()
   registerPreferences()
   registerRoles()
   registerPresets()
@@ -243,7 +281,7 @@ function previousAttempt(key: string): Extract<CreationResult, { state: "pending
 
 type Stop = "paused" | "cancelled"
 
-async function assemble(recruiter: Recruiter, plan: Assembly, fingerprint: string, boundary: () => Stop | undefined) {
+async function assemble(recruiter: Recruiter, plan: Assembly, fingerprint: string, historyId: number, boundary: () => Stop | undefined) {
   const { organization } = plan.workspace.identity
   const key = JSON.stringify([organization, moduleNameKey(plan.settings.Title)])
   const prior = withDatabase(db => {
@@ -262,6 +300,10 @@ async function assemble(recruiter: Recruiter, plan: Assembly, fingerprint: strin
   const checkpoint = (stage: string, id?: string) => withDatabase(db => {
     if (db.prepare(`UPDATE assessment_attempts SET stage = ?, remote_id = COALESCE(?, remote_id)
       WHERE key = ? AND fingerprint = ?`).run(stage, id ?? null, key, fingerprint).changes !== 1) throw Error()
+    const assembly = stage === "opened" ? "unconfirmed" : stage === "verified" ? "ready" : stage
+    if (assembly === "ready" || assembly === "unconfirmed" || assembly === "published" || assembly === "unpublished") {
+      localHistory(db).record(historyId, { modules: [], verified: 0, assembly }, { assessmentId: id })
+    }
   })
   if (prior) {
     const stop = boundary()
@@ -299,7 +341,14 @@ function registerRecruiter() {
         preparing.set(input.fingerprint, input.action)
         return true
       }
-      return withRecovery((_, journal) => journal.interrupt(input.fingerprint, input.action))
+      return withRecovery((db, journal) => {
+        const runId = journal.interrupt(input.fingerprint, input.action)
+        if (!runId) return false
+        const history = localHistory(db)
+        const id = history.find(`workbook:${runId}`)
+        if (id) history.record(id, { modules: [], verified: 0, interrupted: input.action })
+        return true
+      })
     }
     if (command === "assemble") {
       if (preparing.has(input.fingerprint)) return "blocked"
@@ -356,6 +405,16 @@ function registerRecruiter() {
           withDatabase(db => db.prepare("UPDATE module_creation SET stage = 'changed' WHERE target = ? AND fingerprint = ?")
             .run(key, fingerprint))
         }
+        withRecovery((db, journal) => {
+          const run = journal.owner(key)
+          const history = localHistory(db)
+          const id = run && history.find(`workbook:${run}`)
+          if (!id) return
+          const complete = result.state === "verified"
+          history.record(id, { modules: [{ name: input.name, total: creation.questions.length, outcome: result }],
+            verified: complete ? creation.questions.length : 0, complete })
+          if (complete) journal.complete(fingerprint)
+        })
         return result
       }
       if (command === "createModule") {
@@ -401,6 +460,7 @@ function registerRecruiter() {
         const runId = withRecovery((_, journal) => input.resume
           ? journal.resume(live.identity, sheets, fingerprint)
           : journal.begin(live.identity, sheets, input))
+        const historyId = withHistory(history => history.start(`workbook:${runId}`, workbookSummary(plan)))
         const verified = new Map<number, string>()
         const progress: BatchProgress = {
           modules: creations.map(item => ({ name: item.settings.Name, total: item.questions.length })),
@@ -441,6 +501,7 @@ function registerRecruiter() {
           const key = creationKey(live.identity.organization, item.name)
           const prior = attempts.get(key)
           progress.current = { index, phase: "writing", question: 1 }
+          withHistory(history => history.record(historyId, progress))
           publish()
           try {
             if (index) {
@@ -479,6 +540,7 @@ function registerRecruiter() {
               withDatabase(db => {
                 if (db.prepare("UPDATE module_creation SET stage = ?, url = ? WHERE target = ? AND fingerprint = ?")
                   .run(restoring && !["saved", "verified"].includes(stage) ? "restoring" : stage, url, key, fingerprint).changes !== 1) throw Error()
+                if (stage === "created") localHistory(db).record(historyId, progress, { moduleId: editorId(url) })
               })
             }, (phase, question) => {
               if (phase === "verified") progress.verified++
@@ -488,6 +550,7 @@ function registerRecruiter() {
           } catch (error) {
             item.outcome = { state: error instanceof WorkspaceBlock ? error.state : "error" }
           }
+          withHistory(history => history.record(historyId, progress))
           if (prior?.stage === "verified" && item.outcome?.state === "difference") {
             withDatabase(db => db.prepare(`UPDATE module_creation SET stage = 'changed' WHERE target = ?
               AND target IN (SELECT target FROM run_modules WHERE run_id = ?)`)
@@ -507,7 +570,7 @@ function registerRecruiter() {
             try {
               const fresh = await workbookWorkspace(recruiter, names)
               const assembly = recheckPlan(fresh) && workbookAssembly(plan, verified, fresh)
-              if (assembly && !interrupted()) progress.assembly = await assemble(recruiter, assembly, fingerprint, () => {
+              if (assembly && !interrupted()) progress.assembly = await assemble(recruiter, assembly, fingerprint, historyId, () => {
                 interrupted()
                 return progress.interrupted
               })
@@ -522,6 +585,7 @@ function registerRecruiter() {
           // A handoff can still require a read-only publication check after restart.
           if (progress.assembly !== "ready") withRecovery((_, journal) => journal.complete(fingerprint))
         }
+        withHistory(history => history.record(historyId, progress))
         return !progress.interrupted && !plan.assessment && plan.modules.length === 1 ? progress.modules[0].outcome : { state: "batch", progress }
       }
       if (command === "assessment" || command === "assemble") {
@@ -537,12 +601,17 @@ function registerRecruiter() {
         if (account !== process.env.ALGOBATCH_OPERATOR) return "operator"
         const plan = assemblyPlan(input, selected, withCreationStages(await recruiter.assessment(selected)))
         if (!plan || createHash("sha256").update(JSON.stringify(plan)).digest("hex") !== input.fingerprint) return "blocked"
-        return assemble(recruiter, plan, input.fingerprint, () => {
+        const historyId = withHistory(history => history.start(`library:${input.fingerprint}`, {
+          title: plan.settings.Title, minutes: plan.minutes, modules: plan.modules.map(row => reusedModule(row.item)),
+        }))
+        const assembly = await assemble(recruiter, plan, input.fingerprint, historyId, () => {
           const stop = preparing.get(input.fingerprint)
           event.sender.send("assessment-opening")
           preparing.delete(input.fingerprint)
           return stop
         })
+        withHistory(history => history.record(historyId, { modules: [], verified: 0, assembly }))
+        return assembly
       }
       if (command === "workspace") return workbookWorkspace(recruiter, input)
       if (command === "search") {

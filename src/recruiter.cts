@@ -184,6 +184,7 @@ export class Recruiter {
         return
       }
       this.needsLogin = true
+      if (this.handoff) this.handoff.report.comparisons = []
       // A stale header can outlive the authenticated session, even across a restart.
       try { this.store.clear() } catch { this.cleanup = true }
     })
@@ -230,7 +231,8 @@ export class Recruiter {
   private async reviewStatus(page: Page, identity: Identity, handoff: Handoff, requested: boolean): Promise<Status> {
     const { target, report, checkpoint } = handoff
     const result: Status = { state: "review", publication: report }
-    if (report.outcome === "published" || report.outcome === "unpublished") return result
+    const confirmed = report.outcome === "published" || report.outcome === "unpublished"
+    if (confirmed && !report.comparisons.length) return result
 
     const current = page.url()
     const { redirect, save, waiting } = handoff.decision()
@@ -240,10 +242,13 @@ export class Recruiter {
       requested = true
     }
     const onForm = !!handoff.url
-    const access = await inspect(page, identity, { review: onForm, library: onForm, openMenu: !onForm && requested })
+    const access = await inspect(page, identity, { review: onForm, library: onForm, openMenu: !confirmed && !onForm && requested })
     if (access.state === "login" || access.state === "challenge") this.needsLogin = false
     if (waiting && report.outcome === "ready") requested = true
     const lostForm = access.state !== "review" || this.denied || this.needsLogin
+    if (lostForm) report.comparisons = []
+    // Publication evidence survives losing access to the live comparison.
+    if (confirmed) return result
     if (requested || (lostForm && report.outcome === "ready")) {
       report.outcome = "unconfirmed"
       checkpoint(report.outcome, target.id || undefined)
@@ -285,6 +290,7 @@ export class Recruiter {
     const identity = this.identity
     if (!page || page.isClosed()) {
       const publication = this.handoff?.report
+      if (publication) publication.comparisons = []
       if (publication?.outcome === "ready") {
         publication.outcome = "unconfirmed"
         this.handoff?.checkpoint("unconfirmed")

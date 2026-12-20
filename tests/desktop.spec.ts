@@ -70,17 +70,14 @@ test("packaged Dashboard navigates offline and marks unavailable actions", async
     await chooseWorkbook(page, "Choose workbook", resolve("docs/algobatch-sample.xlsx"))
     await expect(page.getByRole("heading", { name: "Multiple Choice (2)" })).toBeVisible()
     await page.getByRole("button", { name: "Back" }).click()
-    for (const [destination, action] of [
-      ["Module Library", "Search modules"],
-      ["Run History", "Open run"],
-    ]) {
-      await page.getByRole("button", { name: destination, exact: true }).click()
-      await expect(page.getByRole("heading", { name: destination })).toBeVisible()
-      await expect(page.getByRole("button", { name: action })).toBeDisabled()
-      await expect(page.getByText(destination === "Module Library" ? "Connect to Algobash to search." : "Unavailable in this version")).toBeVisible()
-      await page.getByRole("button", { name: "Back" }).click()
-      await expect(dashboard).toBeVisible()
-    }
+    await page.getByRole("button", { name: "Module Library", exact: true }).click()
+    await expect(page.getByRole("button", { name: "Search modules" })).toBeDisabled()
+    await expect(page.getByText("Connect to Algobash to search.")).toBeVisible()
+    await page.getByRole("button", { name: "Back" }).click()
+    await page.getByRole("button", { name: "Run History" }).click()
+    await expect(page.getByText("No runs on this device yet.")).toBeVisible()
+    await page.getByRole("button", { name: "Back" }).click()
+    await expect(dashboard).toBeVisible()
   }, `--log-net-log=${networkLog}`)
 
   // Chromium starts logging before Playwright can attach to the first window.
@@ -2427,6 +2424,26 @@ test("Single Module verifies the persisted editor and links to its identity", as
       return recruiterPage.url()
     })).toContain("moduleId=new-1")
   })
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await page.getByRole("button", { name: "Run History" }).click()
+    const search = page.getByLabel("Search runs")
+    await search.fill("unrelated")
+    await expect(page.getByText("No matching runs.")).toBeVisible()
+    await search.fill("logic 12")
+    await page.getByText(/Completed/).click()
+    await expect(page.getByRole("link", { name: "Logic 12" })).toHaveAttribute("href",
+      "https://team2.algobash.com/modules?group=company&show=new-1")
+    const path = info.outputPath("report.txt")
+    await desktop.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+    }, path)
+    await page.getByRole("button", { name: "Download report" }).click()
+    await expect(page.getByText("Report saved.")).toBeVisible()
+    const summary = await readFile(path, "utf8")
+    expect(summary).toContain("New 1 · Reused 0 · Duration 20 min")
+    expect(summary).toMatch(/Started .*Z.*Updated .*Z.*Elapsed \d+(?:\.\d+)? s/)
+    expect(summary).not.toMatch(/Choose λ|Pick one|Three|ada@example/)
+  })
 })
 
 for (const [fault, message] of [
@@ -2448,6 +2465,13 @@ for (const [fault, message] of [
     if (restart) test.setTimeout(90000)
     const id = fault === "answer"
     await singleModule(info, async (page, desktop) => {
+      let logs = ""
+      if (id) {
+        desktop.process().stdout?.on("data", chunk => { logs += chunk })
+        desktop.process().stderr?.on("data", chunk => { logs += chunk })
+        page.on("console", message => { logs += message.text() })
+        await changeDashboard(desktop, 'document.cookie = "sid=private-history-cookie; Secure; Path=/"')
+      }
       await changeDashboard(desktop, 'sessionStorage.fault = "' + fault + '"')
       await page.getByRole("button", { name: id ? "Buat dan verifikasi modul" : "Create and verify module" }).click()
       if (fault.startsWith("waiting ")) {
@@ -2460,6 +2484,20 @@ for (const [fault, message] of [
       await expect(page.getByRole("alert")).toContainText(message, { timeout: 20000 })
       await expect(page.getByRole("alert").getByRole("link")).toHaveAttribute("href", /moduleId=new-1$/)
       await expect(page.getByRole("link", { name: /Verified module|Modul terverifikasi/ })).toHaveCount(0)
+      if (id) {
+        await page.getByRole("button", { name: "Kembali", exact: true }).click()
+        await page.getByRole("button", { name: "Riwayat Proses" }).click()
+        await page.getByText(/Sebagian/).click()
+        const path = info.outputPath("ringkasan.txt")
+        await desktop.evaluate(({ dialog }, filePath) => {
+          dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+        }, path)
+        await page.getByRole("button", { name: "Unduh laporan" }).click()
+        await expect(page.getByText("Laporan disimpan.")).toBeVisible()
+        const summary = await readFile(path, "utf8")
+        expect(summary).toContain("Kunci jawaban · Berbeda · Buat revisi")
+        expect(/private-history-cookie|Choose λ|Pick one|Three|B → A|"Answer":"B"|data:image/.test(summary + logs)).toBe(false)
+      }
       if (restart) {
         if (fault === "silent") await changeDashboard(desktop, 'sessionStorage.persisted = "yes"')
         await page.getByRole("button", { name: "Check organization" }).click()
@@ -2565,6 +2603,12 @@ test("Modules-only continues after an explicit isolated rejection", async ({}, i
     await expect(run).toContainText("Verified modules 2/3 · Questions 3/4", { timeout: 15000 })
     await expect(run.getByRole("alert")).toContainText("Batch 2 · Module rejected")
   })
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await page.getByRole("button", { name: "Run History" }).click()
+    await page.getByText(/Partial/).click()
+    await expect(page.getByRole("article")).toContainText("Batch 2 · Module rejected")
+    await expect(page.getByRole("article")).toContainText("Verified 2/3")
+  })
 })
 
 for (const [notice, message] of [
@@ -2609,7 +2653,22 @@ for (const [scenario, message] of [
       await expect(run).toContainText("Batch 3 · Not started", { timeout: 15000 })
       await changeDashboard(desktop, 'if (sessionStorage.creates !== "1") throw Error("Unexpected allocation")')
       await expect(run).toContainText(message)
-      if (scenario === "interrupted") await expect(run).toContainText("Question 2 · Answer")
+      if (scenario === "interrupted") {
+        await expect(run).toContainText("Question 2 · Answer")
+        const click = (name: string) => page.getByRole("button", { name, exact: true }).click()
+        await click("Back")
+        await click("Sign out")
+        await expect(page.getByRole("button", { name: "Connect to Algobash", exact: true })).toBeVisible()
+        await click("New Import")
+        await expect(run).not.toContainText("Expected B")
+        await click("Back")
+        await click("Run History")
+        await page.getByText(/Partial/).click()
+        const record = page.getByRole("article")
+        await expect(record).toContainText("Question 1 · Answer")
+        await expect(record).toContainText("Question 2 · Answer")
+        await expect(record).not.toContainText("Expected B")
+      }
       if (scenario === "library throttle") await changeDashboard(desktop,
         'if (!sessionStorage.limited || performance.timeOrigin - Number(sessionStorage.limited) < 1900) throw Error("Early navigation")')
     })
@@ -3088,10 +3147,18 @@ test("mixed workbook hands off the approved interleaved identities once", async 
       await recruiterPage.context().browser()!.close()
     })
     await expect(page.getByText(/Publication unconfirmed/)).toBeVisible()
+    await expect(page.getByText("Compare verified form")).toHaveCount(0)
     await expect(page.getByRole("link", { name: "Verified module" })).toHaveCount(2)
     await page.getByRole("button", { name: "Recheck publication" }).click()
     await expect(page.getByText(/Sign in directly/)).toBeVisible()
     await expect(page.getByText(/Publication unconfirmed/)).toBeVisible()
+  })
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await page.getByRole("button", { name: "Run History" }).click()
+    await page.getByText(/Publication unconfirmed/).click()
+    await expect(page.getByRole("article")).toContainText("New 2 · Reused 2")
+    await expect(page.getByRole("article")).toContainText("Check publication in Algobash")
+    await expect(page.getByRole("article")).not.toContainText("Assessment published")
   })
 })
 
@@ -3254,9 +3321,12 @@ test("human Save redirects late, wrong list identity requires read-only recheck"
       const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
       return recruiterPage.evaluate(() => localStorage.views).catch(() => undefined)
     })).toBe("3")
+    await page.getByRole("button", { name: "Back", exact: true }).click()
+    await page.getByRole("button", { name: "Run History" }).click()
+    await expect(page.locator("summary").filter({ hasText: "Hiring / April" })).toContainText("Publication unconfirmed")
     await changeDashboard(desktop, 'delete localStorage.wrong')
     await page.getByRole("button", { name: "Recheck publication" }).click()
-    await expect(page.getByText(/Assessment published/)).toBeVisible()
+    await expect(page.locator("summary").filter({ hasText: "Hiring / April" })).toContainText("Assessment published")
     await changeDashboard(desktop, 'if (sessionStorage.saves !== "1" || Number(localStorage.views) < 2) throw Error("Expected one Save and fresh detail")')
   })
 })
@@ -3272,25 +3342,37 @@ test("an unrelated matching detail after an identity-free review cannot confirm 
   })
 })
 
-test("a missed redirect can be checked without disturbing the form and closure retains confirmation", async ({}, info) => {
-  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
-    await (await prepareAssembly(page, desktop, "stayed")).click()
-    await expect(page.getByText(/Ready for review/)).toBeVisible({ timeout: 12000 })
-    await recruiterClick(desktop, "Simpan")
-    await expect(page.getByText(/Assessment published/)).toBeVisible({ timeout: 8000 })
-    await changeDashboard(desktop, 'if (!document.querySelector("form") || sessionStorage.saves !== "1") throw Error("Form lost or resubmitted")')
-    await desktop.evaluate(async () => {
-      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
-      await recruiterPage.close()
+for (const [signal, expire] of [
+  ["HTTP 401", 'fetch("/session").then(response => { if (response.status !== 401) throw Error() })'],
+  ["a session expiry notice", 'document.body.insertAdjacentHTML("beforeend", "<h2>Sesi Anda telah berakhir</h2>")'],
+]) {
+  test("a missed redirect retains confirmation and clears comparisons after " + signal, async ({}, info) => {
+    await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+      await (await prepareAssembly(page, desktop, "stayed")).click()
+      await expect(page.getByText(/Ready for review/)).toBeVisible({ timeout: 12000 })
+      await recruiterClick(desktop, "Simpan")
+      await expect(page.getByText(/Assessment published/)).toBeVisible({ timeout: 8000 })
+      await changeDashboard(desktop, 'if (!document.querySelector("form") || sessionStorage.saves !== "1") throw Error("Form lost or resubmitted")')
+      const comparison = page.getByText("Compare verified form")
+      await expect(comparison).toBeVisible()
+      await changeDashboard(desktop, expire)
+      await expect(comparison).toHaveCount(0)
+      const status = await page.evaluate(() => window.recruiter.check())
+      expect(status.publication?.outcome).toBe("published")
+      expect(status.publication?.comparisons.length).toBe(0)
+      await desktop.evaluate(async () => {
+        const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+        await recruiterPage.close()
+      })
+      await expect(page.getByText(/Could not check Algobash/)).toBeVisible()
+      await expect(page.getByText(/Assessment published/)).toBeVisible()
+      const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"), { readOnly: true })
+      try {
+        expect(db.prepare("SELECT stage, remote_id FROM assessment_attempts").get()).toEqual({ stage: "published", remote_id: "draft17" })
+      } finally { db.close() }
     })
-    await expect(page.getByText(/Could not check Algobash/)).toBeVisible()
-    await expect(page.getByText(/Assessment published/)).toBeVisible()
-    const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"), { readOnly: true })
-    try {
-      expect(db.prepare("SELECT stage, remote_id FROM assessment_attempts").get()).toEqual({ stage: "published", remote_id: "draft17" })
-    } finally { db.close() }
   })
-})
+}
 
 test("failed Save on an ID-less form cannot adopt an older matching Assessment", async ({}, info) => {
   await withDesktop(info.outputPath("profile"), async (page, desktop) => {
@@ -3352,6 +3434,13 @@ test("cancel keeps verified work and leaves remaining Modules untouched", async 
     await expect(page.getByRole("button", { name: "Lanjutkan proses" })).toHaveCount(0)
     await changeDashboard(desktop, 'if (sessionStorage.creates !== "1" || !sessionStorage["saved:new-1"]) throw Error()')
   })
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await page.getByRole("button", { name: "Riwayat Proses" }).click()
+    await page.locator("summary").filter({ hasText: "Dibatalkan" }).click()
+    await expect(page.getByRole("article")).toContainText("Batch 2 · Dibatalkan sebelum dimulai")
+    await expect(page.getByRole("article")).toContainText("Terverifikasi 1/2")
+    await expect(page.getByRole("button", { name: "Unduh laporan" })).toBeVisible()
+  })
 })
 
 test("resume stops before further writes if a verified Answer Key changed", async ({}, info) => {
@@ -3396,6 +3485,12 @@ for (const timing of ["before", "after"]) {
       })
       expect(!!record).toBe(timing === "after")
       await crashDesktop(desktop)
+    })
+    await withDesktop(info.outputPath("profile"), async page => {
+      await page.getByRole("button", { name: "Run History" }).click()
+      await page.locator("summary").filter({ hasText: "Partial" }).click()
+      await expect(page.getByRole("article")).toContainText("Started · Result unknown")
+      await expect(page.getByRole("link", { name: "Logic 12" })).toHaveAttribute("href", /show=new-1$/)
     })
     await singleModule(info, async (page, desktop) => {
       if (record) await changeDashboard(desktop, 'sessionStorage["saved:new-1"] = ' + JSON.stringify(record))
@@ -3470,6 +3565,13 @@ test("after restart a matching Assessment is checked without opening or publishi
     await click("Approve and assemble")
     await expect(page.getByText(/Assessment published/)).toBeVisible({ timeout: 12000 })
     await changeDashboard(desktop, 'if (sessionStorage.opened || sessionStorage.saves || !localStorage.views) throw Error()')
+  })
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await page.getByRole("button", { name: "Run History" }).click()
+    await page.getByText(/Assessment published/).click()
+    await expect(page.getByRole("article")).toHaveCount(1)
+    await expect(page.getByRole("article")).toContainText("New 0 · Reused 2")
+    await expect(page.getByRole("link", { name: "Hiring / April" })).toHaveAttribute("href", /assessments\?assessmentId=/)
   })
 })
 

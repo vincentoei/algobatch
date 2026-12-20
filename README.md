@@ -278,6 +278,26 @@ Algobatch keeps the attempt in local SQLite and blocks another creation
 for the same organization, type and normalized name, even after restart.
 It never retries an uncertain save or deletes an unfinished Module.
 
+## Review Run History
+
+Open **Run History** on the original laptop. Search by Module name,
+Assessment title, Run number, status or UTC date. Expand a Run to see
+its approved counts and duration, verified new Modules, gaps and next
+steps. Elapsed time runs from approval to the last recorded update,
+including pauses. Links open Algobash in your default browser. Check
+the account and organization there before inspecting the record.
+
+**Ready for review** leaves publication unconfirmed. Check the existing
+Assessment in Algobash before taking further action. Only a successful
+publication check produces **Assessment published**.
+
+Choose **Download report** and a new .txt filename to save the summary
+in your display language. The file includes names, links and issue
+locations. Keep it private. Detailed comparisons stay in local review.
+History is available offline in this desktop profile for 90 days after
+the last update. Earlier versions did not record these summaries.
+Downloads remain wherever you saved them.
+
 ## Reuse Module settings
 
 In Presets, save a named preset on this device. Each Level has an editable

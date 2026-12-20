@@ -120,6 +120,12 @@ export function assessmentNames(draft: Pick<Draft, "sheets" | "moduleNaming">, d
   return names
 }
 
+export function planDuration(active: { action: string, selected?: ExistingModule, settings?: Fields }[]) {
+  const reused = moduleMinutes(active.filter(item => item.action === "reuse").map(item => item.selected))
+  const minutes = active.reduce((sum, item) => sum + Number(item.settings?.Minutes ?? 0), reused.value)
+  return { minutes, partial: reused.partial }
+}
+
 export function previewPlan(draft: Draft, live: Workspace, decisions: Decisions = {}, review: Review = {}) {
   if (!draft.preview.ok) throw Error("Invalid workbook")
   const row = rows(draft, "Assessment")[0]?.fields
@@ -197,9 +203,8 @@ export function previewPlan(draft: Draft, live: Workspace, decisions: Decisions 
     if (!live.operations.includes("Assessment")) issues.push("Assessment")
     issues.push(...checked!.issues)
   } else if (!active.some(module => module.action !== "reuse")) issues.push("empty")
-  const reused = moduleMinutes(active.filter(item => item.action === "reuse").map(item => item.selected))
-  const minutes = active.reduce((sum, item) => sum + Number(item.settings?.Minutes ?? 0), reused.value)
-  const report = input && assessmentReport(input, minutes, reused.partial)
+  const { minutes, partial } = planDuration(active)
+  const report = input && assessmentReport(input, minutes, partial)
   const { library, ...workspace } = live
   return structuredClone({
     workspace, manual: assessment ? ["review"] : [], decisions, warnings: draft.preview.warnings ?? [],

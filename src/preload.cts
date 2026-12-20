@@ -1,3 +1,4 @@
+import type { HistoryItem } from "./run-history.js"
 import type { AssemblyInput, AssessmentEvidence } from "./assessment.js"
 import type { Sheet } from "./workbook.js"
 import type { Decisions } from "./preview.js"
@@ -26,6 +27,18 @@ const roles = {
 }
 
 contextBridge.exposeInMainWorld("roles", roles)
+
+const runHistory = {
+  subscribe: (refresh: () => void) => {
+    const listener = () => refresh()
+    ipcRenderer.on("history-changed", listener)
+    return () => { ipcRenderer.off("history-changed", listener) }
+  },
+  list: (language: Language): Promise<HistoryItem[]> => ipcRenderer.invoke("history", language),
+  save: (language: Language, id: number): Promise<boolean> => ipcRenderer.invoke("history", language, id),
+  open: (language: Language, id: number, link: string): Promise<void> => ipcRenderer.invoke("history", language, id, link),
+}
+contextBridge.exposeInMainWorld("runHistory", runHistory)
 
 const preferences = {
   durationThreshold: (minutes?: number | null): Promise<number | null> => ipcRenderer.invoke("duration:threshold", minutes),
@@ -115,6 +128,7 @@ contextBridge.exposeInMainWorld("recruiter", recruiter)
 
 declare global {
   interface Window {
+    runHistory: typeof runHistory
     recruiter: typeof recruiter
     presets: typeof presets
     roles: typeof roles

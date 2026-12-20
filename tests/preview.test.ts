@@ -621,7 +621,7 @@ test("Run recovery needs the same operator, organization and fresh workbook afte
   expect(() => restart.resume(identity, [], "approved")).toThrow()
   expect(() => restart.resume(identity, sheets, "different")).toThrow()
   restart.resume(identity, sheets, "approved")
-  expect(restart.interrupt("approved", "cancelled")).toBe(true)
+  expect(restart.interrupt("approved", "cancelled")).toBe(original)
   expect(restart.find(identity, sheets)).toBeNull()
   expect(() => restart.resume(identity, sheets, "approved")).toThrow()
   expect(restart.begin(identity, sheets, input)).not.toBe(original)
@@ -663,5 +663,71 @@ test("a rollback preserves duplicate protection and keeps older desktop writes s
     const upgraded = new RunJournal(db)
     expect(() => upgraded.recordIntent(id, "other", "approved")).toThrow()
     expect(upgraded.attempts(id)).toEqual([{ target: "original", stage: "intent", url: null }])
+  } finally { db.close() }
+})
+
+test("Run reports preserve issue locations without exporting private evidence", async () => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const { RunHistory, workbookSummary, report } = await import("../src/run-history")
+  const db = new DatabaseSync(":memory:")
+  try {
+    const plan = previewPlan(await workbook(), workspace())
+    const history = new RunHistory(db, 1000)
+    const run = history.start("workbook:7", workbookSummary(plan))
+    const evidence = { state: "difference" as const, question: 1, field: "Answer",
+      expected: "private key", observed: "private answer", cookie: "private cookie", screenshot: "private image" }
+    new RunHistory(db, 4000).record(run, { modules: [{ name: "Logic", total: 1, outcome: evidence }], verified: 0 })
+    const [saved] = new RunHistory(db, 9000).list()
+    expect(saved).toMatchObject({ started: 1000, updated: 4000, status: "partial" })
+    expect(JSON.stringify(saved)).not.toMatch(/private|Test\?|ada@example/)
+    expect(report(saved, "en")).toContain("Logic · Question 1 · Answer")
+    expect(report(saved, "en")).toContain("Create a revision")
+    expect(report(saved, "id")).toContain("Logic · Soal 1 · Kunci jawaban")
+    expect(new RunHistory(db, 4000 + 90 * 86400000).list()).toEqual([])
+  } finally { db.close() }
+})
+
+test("history distinguishes an interrupted module from untouched work and reports settings gaps", async () => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const { RunHistory, report } = await import("../src/run-history")
+  const db = new DatabaseSync(":memory:")
+  try {
+    const history = new RunHistory(db)
+    const id = history.start("workbook:1", { modules: ["First", "Last"].map(name => ({ name, reused: false })) })
+    history.record(id, { modules: [], verified: 0, current: { index: 0, phase: "writing", question: 1 } }, { moduleId: "new-42" })
+    const interrupted = report(new RunHistory(db).list()[0], "en")
+    expect(interrupted).toContain("First · Started")
+    expect(interrupted).toContain("https://team2.algobash.com/modules?group=company&show=new-42")
+    expect(interrupted).toContain("Last · Not started")
+    history.record(id, { verified: 0, interrupted: "cancelled", modules: [{ name: "First", total: 1,
+      outcome: { state: "difference", field: "Randomize Options", expected: "Yes", observed: "No" } }] })
+    expect(report(history.list()[0], "id")).toContain("Acak pilihan")
+    expect(report(history.list()[0], "en")).toContain("Last · Cancelled")
+  } finally { db.close() }
+})
+
+test("a paused workbook with only reused modules retains its recovery path and acknowledged mismatch", async () => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const { RunHistory, workbookSummary, report } = await import("../src/run-history")
+  const db = new DatabaseSync(":memory:")
+  try {
+    const draft = await workbook()
+    draft.edit("Assessment", "A4", "Exam")
+    draft.edit("Assessment", "C4", "Yes")
+    draft.edit("Assessment", "D4", "No")
+    const live = workspace()
+    live.choices.Webcam = live.choices.Screen = ["Yes", "No"]
+    live.library.push({ source: "company", name: "Logic", id: "42", metadata: "10 min", type: "Multiple Choice",
+      content: { type: "Multiple Choice", questions: [{ Question: "private prompt" }] } })
+    const plan = previewPlan(draft, live, { 4: { action: "reuse", acknowledged: true, exclude: true, key: "company:42" } })
+    expect(plan.ready).toBe(true)
+    const history = new RunHistory(db)
+    const id = history.start("workbook:42", workbookSummary(plan))
+    history.record(id, { modules: [], verified: 0, interrupted: "paused" })
+    const summary = report(history.list()[0], "en")
+    expect(summary).toContain("Reopen the matching workbook")
+    expect(summary).toContain("Workbook differs")
+    expect(summary).toContain("Reused 1 · Duration 10 min")
+    expect(summary).not.toContain("private prompt")
   } finally { db.close() }
 })

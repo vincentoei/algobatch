@@ -1,3 +1,4 @@
+import { HistoryView } from "./history-view"
 import { DurationThreshold } from "./assessment-builder"
 import { Connection } from "./connection"
 import { PresetEditor } from "./presets"
@@ -25,22 +26,20 @@ const messages = {
   en: {
     dashboard: "Dashboard", back: "Back", language: "Display language",
     saveError: "Could not save the display language. Try again.",
-    unavailable: "Unavailable in this version",
     moduleLanguageHelp: <>On the {modulesSheet} sheet, enter {english} or {indonesian} in the {languageColumn} column for each new module.</>,
     import: { name: "New Import", action: "Choose workbook", description: "Start with an Assessment Workbook in Excel." },
     library: { name: "Module Library", action: "Search modules", description: "Find existing modules to reuse." },
-    history: { name: "Run History", action: "Open run", description: "Review past runs and their results." },
+    history: { name: "Run History", description: "Review past runs and their results." },
     presets: { name: "Presets", description: "Save module settings and manage role abbreviations." },
     settings: { name: "Settings", description: "Choose your display language." },
   },
   id: {
     dashboard: "Dasbor", back: "Kembali", language: "Bahasa tampilan",
     saveError: "Bahasa tampilan gagal disimpan. Coba lagi.",
-    unavailable: "Belum tersedia dalam versi ini",
     moduleLanguageHelp: <>Di lembar {modulesSheet}, isi kolom {languageColumn} dengan {english} atau {indonesian} untuk setiap modul baru.</>,
     import: { name: "Impor Baru", action: "Pilih buku kerja", description: "Mulai dengan buku kerja asesmen di Excel." },
     library: { name: "Pustaka Modul", action: "Cari modul", description: "Temukan modul yang sudah ada untuk digunakan kembali." },
-    history: { name: "Riwayat Proses", action: "Buka proses", description: "Tinjau proses sebelumnya dan hasilnya." },
+    history: { name: "Riwayat Proses", description: "Tinjau proses sebelumnya dan hasilnya." },
     presets: { name: "Prasetel", description: "Simpan pengaturan modul dan kelola singkatan peran." },
     settings: { name: "Pengaturan", description: "Pilih bahasa tampilan Anda." },
   },
@@ -109,10 +108,7 @@ function App({ initialLanguage }: { initialLanguage: Language }) {
                 <RoleDirectory language={language} />
               </>
             ) : (
-              <>
-                <Button disabled aria-describedby="availability">{t[current].action}</Button>
-                <p id="availability" className="mt-3 text-sm text-slate-600">{t.unavailable}</p>
-              </>
+              <HistoryView language={language} />
             )}
             {saveFailed && <p role="alert" className="mt-3 text-red-800">{t.saveError}</p>}
           </section>
