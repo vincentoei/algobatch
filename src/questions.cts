@@ -16,9 +16,13 @@ export function questionFields(question: Record<string, string>) {
 }
 
 type Question = ReturnType<typeof questionFields>
+export function promptFrame(form: Locator) {
+  return form.locator('iframe[title*="Rich Text Area" i]:visible').contentFrame().locator("body")
+}
+
 export function questionEditor(page: Page, form: Locator, weighted: ReturnType<typeof weightedEditor> | undefined,
   evidence: (field: string) => void, guard: () => Promise<void>) {
-  const frame = form.locator('iframe[title*="Rich Text Area" i]:visible').contentFrame().locator("body")
+  const frame = promptFrame(form)
   const group = form.getByRole("group", { name: /^(Options|Pilihan)$/i })
   const inputs = weighted?.inputs ?? group.getByRole("textbox")
   const radios = weighted?.radios ?? group.getByRole("radio")
@@ -214,13 +218,14 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
   return { active, numbers, starter, enter, compare }
 }
 
-export async function writePrompt(frame: Locator, prompt: string, initial: string, guard: () => Promise<void>) {
+export async function writePrompt(frame: Locator, prompt: string, initial: string, guard: () => Promise<void>, emptyMarkup?: string) {
   // Chromium fill inserts an extra line for empty paragraphs in contenteditable.
   await frame.focus()
   await guard()
-  await frame.evaluate((body, { prompt, initial }) => {
+  await frame.evaluate((body, { prompt, initial, emptyMarkup }) => {
     // TinyMCE can adopt a body created in the parent window.
-    if (body !== document.body || !document.body.isContentEditable || document.body.innerText !== initial) throw Error()
+    if (body !== document.body || !document.body.isContentEditable) throw Error()
+    if (emptyMarkup === undefined ? document.body.innerText !== initial : body.innerHTML !== emptyMarkup) throw Error()
     // TinyMCE trims spaces after line breaks in ordinary inline elements.
     const text = document.createElement("pre")
     text.style.whiteSpace = "pre-wrap"
@@ -228,7 +233,7 @@ export async function writePrompt(frame: Locator, prompt: string, initial: strin
     text.textContent = prompt
     body.replaceChildren(text)
     body.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: prompt }))
-  }, { prompt, initial })
+  }, { prompt, initial, emptyMarkup })
   await frame.blur()
 }
 

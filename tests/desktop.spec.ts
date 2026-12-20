@@ -2038,9 +2038,11 @@ if (sessionStorage.mode === "preview") {
     body.contentEditable = "true"
     const fields = [...form.querySelectorAll("input,textarea,select,output")]
     if (sessionStorage.saves && !saved) {
+      if (sessionStorage.essay === "image") body.innerHTML = "<p><img alt='Existing content'></p>"
       if (sessionStorage.essay === "conflict") body.innerText = "Another prompt"
       if (sessionStorage.essay === "ambiguous") form.querySelector("p").hidden = true
-      form.oninput = () => sessionStorage.overwritten = "yes"
+      if (sessionStorage.essay === "redirect") history.replaceState({}, "", "?moduleId=m1")
+      if (sessionStorage.essay !== "late save") form.oninput = () => sessionStorage.overwritten = "yes"
     }
     if (saved) {
       sessionStorage.reloaded = location.search
@@ -2051,11 +2053,12 @@ if (sessionStorage.mode === "preview") {
     }
     jobs.querySelector("button").onclick = () => {
       if (jobs.querySelector("input").checked) form.querySelector("output").value = "BA"
+      if (sessionStorage.saves && sessionStorage.essay === "late save") form.querySelector("p").innerText = "Saved"
       jobs.close()
     }
     form.querySelector("#save").onclick = () => {
       sessionStorage.saves = Number(sessionStorage.saves || 0) + 1
-      if (sessionStorage.saves === "1" && ["unfinished", "conflict", "ambiguous"].includes(sessionStorage.essay)) return
+      if (sessionStorage.saves === "1" && ["unfinished", "conflict", "ambiguous", "image", "late save", "redirect"].includes(sessionStorage.essay)) return
       sessionStorage.essayRecord = JSON.stringify({
         ...Object.fromEntries(fields.map(field => [field.ariaLabel, field.type === "checkbox" ? field.checked : field.value])),
         prompt: body.innerText,
@@ -2208,7 +2211,7 @@ async function essayModule(info: import("@playwright/test").TestInfo, scenario: 
   const book = new ExcelJS.Workbook()
   await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
   book.getWorksheet("Modules")!.getRow(4).values =
-    ["M", "Essay 21", "New", "Essay", "", "", "", 20, "English", "Easy", "Logic", "BA", "", "", "Sample", "Explain why"]
+    ["M", scenario === "other run" ? "Essay 22" : "Essay 21", "New", "Essay", "", "", "", 20, "English", "Easy", "Logic", "BA", "", "", "Sample", "Explain why"]
   book.getWorksheet("Essay")!.getRow(4).values = ["M", "Explain λ\n  x < y", "Paragraph"]
   const path = info.outputPath("essay.xlsx")
   await book.xlsx.writeFile(path)
@@ -2217,12 +2220,18 @@ async function essayModule(info: import("@playwright/test").TestInfo, scenario: 
     await connectPreview(page, desktop)
     await changeDashboard(desktop, 'sessionStorage.essay = ' + JSON.stringify(scenario))
     const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 6000 })
-    await click("New Import")
+    const id = scenario === "conflict"
+    if (id) {
+      await click("Settings")
+      await page.getByLabel("Display language").selectOption("id")
+      await click("Kembali")
+    }
+    await click(id ? "Impor Baru" : "New Import")
     await page.locator('input[type=file]').setInputFiles(path)
-    await click("Continue")
-    await click("Check organization")
-    await click("Approve automation plan")
-    await click("Create and verify module")
+    await click(id ? "Lanjutkan" : "Continue")
+    await click(id ? "Periksa organisasi" : "Check organization")
+    await click(id ? "Setujui rencana otomatisasi" : "Approve automation plan")
+    await click(id ? "Buat dan verifikasi modul" : "Create and verify module")
     await check(page, desktop)
   })
 }
@@ -2245,7 +2254,10 @@ for (const scenario of ["confirmed", "unfinished", "silent"]) {
 }
 
 for (const [scenario, message] of [
-  ["conflict", "Could not verify. Check the module in Algobash. · Question"],
+  ["image", "Could not verify. Check the module in Algobash. · Question"],
+  ["late save", "Could not verify. Check the module in Algobash. · Save confirmation"],
+  ["redirect", "Could not verify. Check the module in Algobash. · moduleId"],
+  ["conflict", "Tidak dapat memverifikasi. Periksa modul di Algobash. · Soal"],
   ["ambiguous", "Could not verify. Check the module in Algobash. · Save confirmation"],
   ["drift", "Format · Paragraph → Paragraph, File Upload"],
 ]) {
@@ -2259,6 +2271,18 @@ for (const [scenario, message] of [
     })
   })
 }
+
+test("Paragraph Essay refuses an unfinished identity from another Run absent from the library", async ({}, info) => {
+  test.setTimeout(60000)
+  await essayModule(info, "ambiguous", async page => {
+    await expect(page.getByRole("alert")).toContainText("Save confirmation", { timeout: 14000 })
+  })
+  // A new browser session returns the same ID for a different approved workbook.
+  await essayModule(info, "other run", async (page, desktop) => {
+    await expect(page.getByText(/Workspace changed/)).toBeVisible({ timeout: 12000 })
+    await changeDashboard(desktop, 'if (sessionStorage.saves) throw Error("Reused another Run’s ID")')
+  })
+})
 
 test("Single Module verifies the persisted editor and links to its identity", async ({}, info) => {
   await singleModule(info, async (page, desktop) => {

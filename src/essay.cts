@@ -1,27 +1,49 @@
 import { errors } from "playwright-core"
-import type { Locator, Page } from "playwright-core"
+import type { Locator } from "playwright-core"
 import type { Checkpoint, Creation, Progress } from "./editor.cjs"
 import type { CreationResult } from "./preload.cjs"
-import { readPrompt, writePrompt } from "./questions.cjs"
+import { promptFrame, readPrompt, writePrompt } from "./questions.cjs"
 
 export const essayType = /^(Essay|Esai dan Papan Tulis)$/i
-const positions = /^(Positions|Posisi)$/i
-const save = /^(Save|Simpan)$/i
 const text = ["Name", "Minutes", "Description", "Instructions"]
 const selects = ["Language", "Difficulty", "Category", "AI Scoring"]
 const formats = ["Paragraph", "File Upload", "Whiteboard"]
 
-export async function runEssay(page: Page, { settings, questions }: Creation, jobs: string[], url: string,
-  guard: () => Promise<void>, dispatch: (button: Locator, stage: "picker" | "saving") => Promise<void>,
-  checkpoint: Checkpoint, progress?: Progress): Promise<CreationResult> {
-  const form = page.getByRole("form", { name: essayType })
-  const field = (key: string) => form.getByLabel(key, { exact: true }).filter({ visible: true })
-  const frame = form.locator('iframe[title*="Rich Text Area" i]:visible').contentFrame().locator("body")
-  const picked = form.getByRole("status", { name: positions })
-  const confirmation = page.getByRole("status").filter({ hasText: /^(Module saved|Module saved successfully|Modul berhasil disimpan|Berhasil menyimpan modul)[.!]?$/i })
+type EssayEditor = {
+  form: Locator
+  field: (key: string) => Locator
+  confirmation: Locator
+  picked: Locator
+  jobs: string[]
+  pickPositions: () => Promise<void>
+  guard: () => Promise<void>
+  save: (target: Locator) => Promise<void>
+  checkpoint: Checkpoint
+  progress?: Progress
+}
+
+export async function runEssay({ settings, questions }: Creation, url: string,
+  { form, field, confirmation, picked, jobs, pickPositions, guard, save, checkpoint, progress }: EssayEditor
+): Promise<CreationResult> {
+  const page = form.page()
+  const frame = promptFrame(form)
+  const state = page.getByRole("status", { name: /^(Module status|Status modul)$/i })
+  const unfinished = form.filter({ has: state.filter({ hasText: /^(Unfinished|Belum selesai)$/i }) })
   const expected: Record<string, string> = { ...settings, Minutes: String(Number(settings.Minutes)), "AI Scoring": "None" }
   const prompt = questions[0].Question
   let evidence = "moduleId"
+
+  async function verifyIdentity() {
+    const previous = evidence
+    evidence = "moduleId"
+    await guard()
+    evidence = previous
+  }
+
+  async function requireUnfinished() {
+    await verifyIdentity()
+    if (await recordState() !== "unfinished") throw Error()
+  }
 
   async function checked(key: string) {
     return field(key).evaluate(node => {
@@ -31,7 +53,7 @@ export async function runEssay(page: Page, { settings, questions }: Creation, jo
   }
 
   async function compare(): Promise<CreationResult | undefined> {
-    await guard()
+    await verifyIdentity()
     function difference(expected: string, observed: string): CreationResult {
       return { state: "difference", url, field: evidence, expected, observed }
     }
@@ -54,16 +76,17 @@ export async function runEssay(page: Page, { settings, questions }: Creation, jo
     for (const key of formats) if (await checked(key)) enabled.push(key)
     if (enabled.join(", ") !== "Paragraph") return difference("Paragraph", enabled.join(", "))
     evidence = "Question"
+    if (await frame.locator("*:not(p,br,pre,span,div)").count()) throw Error()
     const observed = await readPrompt(frame)
     if (observed !== prompt) return difference(prompt, observed)
-    await guard()
+    await verifyIdentity()
   }
 
   async function recordState() {
     evidence = "confirmation"
-    const state = form.getByRole("status", { name: /^(Module status|Status modul)$/i })
-    if (!await state.isVisible()) throw Error()
-    const label = (await state.innerText()).trim()
+    const status = form.locator(state)
+    if (!await status.isVisible()) throw Error()
+    const label = (await status.innerText()).trim()
     if (/^(Saved|Tersimpan)$/i.test(label)) return "saved"
     if (/^(Unfinished|Belum selesai)$/i.test(label)) return "unfinished"
     throw Error()
@@ -71,8 +94,7 @@ export async function runEssay(page: Page, { settings, questions }: Creation, jo
 
   async function write() {
     await frame.waitFor()
-    await guard()
-    if (await recordState() !== "unfinished") throw Error()
+    await requireUnfinished()
     for (const key of [...text, ...selects]) {
       evidence = key
       const value = await field(key).inputValue()
@@ -83,8 +105,11 @@ export async function runEssay(page: Page, { settings, questions }: Creation, jo
     evidence = "Format"
     for (const key of formats) if (await checked(key)) throw Error()
     evidence = "Question"
-    if (await readPrompt(frame)) throw Error()
-    await guard()
+    // An image-only prompt has empty innerText. Only known empty editor
+    // markup can be replaced, and it must still match at the moment of entry.
+    const emptyMarkup = await frame.innerHTML()
+    if (!["", "<p></p>", '<p><br data-mce-bogus="1"></p>'].includes(emptyMarkup)) throw Error()
+    await requireUnfinished()
     progress?.("writing", 1)
     for (const key of text) {
       evidence = key
@@ -95,21 +120,18 @@ export async function runEssay(page: Page, { settings, questions }: Creation, jo
       await field(key).selectOption({ label: expected[key].trim() })
     }
     evidence = "Positions"
-    await form.getByRole("button", { name: positions }).click()
-    const dialog = page.getByRole("dialog", { name: positions })
-    for (const job of jobs) await dialog.getByRole("checkbox", { name: job, exact: true }).check()
-    await dispatch(dialog.getByRole("button", { name: save }), "picker")
-    await dialog.waitFor({ state: "hidden" })
-    await guard()
+    await pickPositions()
+    await requireUnfinished()
     evidence = "Format"
     await field("Paragraph").check()
     evidence = "Question"
-    await writePrompt(frame, prompt, "", guard)
+    await writePrompt(frame, prompt, "", requireUnfinished, emptyMarkup)
     const mismatch = await compare()
     if (mismatch) return mismatch
     evidence = "confirmation"
     if (await confirmation.count()) throw Error()
-    await dispatch(form.getByRole("button", { name: save }), "saving")
+    await requireUnfinished()
+    await save(unfinished)
   }
 
   try {
@@ -124,10 +146,10 @@ export async function runEssay(page: Page, { settings, questions }: Creation, jo
       } catch (error) {
         if (!(error instanceof errors.TimeoutError)) throw error
       }
-      await guard()
+      await verifyIdentity()
       await page.goto(url, { waitUntil: "domcontentloaded" })
       await frame.waitFor()
-      await guard()
+      await verifyIdentity()
       if (await recordState() === "saved") break
       if (confirmed || attempt) throw Error()
     }
