@@ -73,7 +73,16 @@ test("protected recovery round trips edits, reads legacy edits and fails closed 
   expect(saved).not.toContain("private answer")
   expect(readEdits(storage, saved)).toBe(edits)
   expect(readEdits(storage, edits)).toBe(edits)
-  expect(() => readEdits({ ...storage, isEncryptionAvailable: () => false }, saved)).toThrow()
+  const locked = { ...storage, isEncryptionAvailable: () => false }
+  expect(() => readEdits(locked, saved)).toThrow()
+  expect(() => protectEdits(locked, edits)).toThrow()
+  if (process.platform === "linux") {
+    for (const backend of ["basic_text", "unknown"]) {
+      const weak = { ...storage, getSelectedStorageBackend: () => backend }
+      expect(() => protectEdits(weak, edits)).toThrow()
+      expect(() => readEdits(weak, saved)).toThrow()
+    }
+  }
 })
 
 test("background cleanup expires a screenshot without opening Settings and retries after a database outage", async () => {
@@ -109,4 +118,29 @@ test("background cleanup expires a screenshot without opening Settings and retri
     db.close()
     rmSync(profile, { recursive: true, force: true })
   }
+})
+
+test("cleanup encrypts legacy edits after unlock without extending their recovery deadline", async () => {
+  const { encryptLegacyEdits, readEdits } = await import("../src/local-data")
+  const { DatabaseSync } = await import("node:sqlite")
+  const db = new DatabaseSync(":memory:")
+  const storage = {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => "gnome_libsecret",
+    encryptString: (text: string) => Buffer.from(text).reverse(),
+    decryptString: (bytes: Buffer) => bytes.reverse().toString(),
+  }
+  const edits = '["legacy answer"]'
+  try {
+    db.exec("CREATE TABLE workbook_changes (fingerprint TEXT PRIMARY KEY, changes TEXT, expires INTEGER)")
+    db.prepare("INSERT INTO workbook_changes VALUES ('original', ?, 123)").run(edits)
+    const saved = () => db.prepare("SELECT changes, expires FROM workbook_changes").get()!
+    encryptLegacyEdits(db, { ...storage, isEncryptionAvailable: () => false })
+    expect(saved().changes).toBe(edits)
+    encryptLegacyEdits(db, storage)
+    expect(saved().changes).not.toContain("legacy answer")
+    expect(saved().expires).toBe(123)
+    encryptLegacyEdits(db, storage)
+    expect(readEdits(storage, String(saved().changes))).toBe(edits)
+  } finally { db.close() }
 })

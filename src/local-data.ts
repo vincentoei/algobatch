@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite"
 import { lifetime, type LocalCategory } from "./retention.js"
 import { secureStorageAvailable, type SecureStorage } from "./session.js"
 import { lstatSync, readdirSync, unlinkSync } from "node:fs"
@@ -45,13 +46,8 @@ export function diagnostics(profile: string, now: number, clear?: LocalCategory)
   return counts
 }
 
-// On Linux without a keyring, retain the existing owner-only SQLite protection.
-// Never reinterpret encrypted edits as plaintext if the keyring becomes locked.
 export function protectEdits(storage: SecureStorage, edits: string) {
-  if (!secureStorageAvailable(storage)) {
-    if (process.platform === "linux" && storage.getSelectedStorageBackend() === "basic_text") return edits
-    throw Error("Secure storage unavailable")
-  }
+  if (!secureStorageAvailable(storage)) throw Error("Secure storage unavailable")
   return "os:" + storage.encryptString(edits).toString("base64")
 }
 
@@ -59,4 +55,15 @@ export function readEdits(storage: SecureStorage, saved: string) {
   if (!saved.startsWith("os:")) return saved
   if (!secureStorageAvailable(storage)) throw Error("Secure storage unavailable")
   return storage.decryptString(Buffer.from(saved.slice(3), "base64"))
+}
+
+// Upgrade older drafts in place. Leave their original expiry intact and
+// never overwrite a concurrent save or recreate a deleted draft.
+export function encryptLegacyEdits(db: DatabaseSync, storage: SecureStorage) {
+  const legacy = db.prepare("SELECT fingerprint, changes FROM workbook_changes WHERE substr(changes, 1, 3) <> 'os:'").all()
+  if (!legacy.length || !secureStorageAvailable(storage)) return
+  const update = db.prepare("UPDATE workbook_changes SET changes = ? WHERE fingerprint = ? AND changes = ?")
+  for (const { fingerprint, changes } of legacy) {
+    update.run(protectEdits(storage, String(changes)), fingerprint, changes)
+  }
 }

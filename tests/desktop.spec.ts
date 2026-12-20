@@ -28,6 +28,22 @@ async function withDesktop(profile: string, check: (page: Page, desktop: Electro
   }
 }
 
+// Headless Linux runners may lack a keyring. Supply a reversible test double
+// only for scenarios that need successful autosave across desktop restarts.
+async function withRecoveryDesktop(profile: string, check: (page: Page, desktop: ElectronApplication) => Promise<void>) {
+  await withDesktop(profile, async (page, desktop) => {
+    await desktop.evaluate(({ safeStorage }) => {
+      if (process.platform !== "linux" || (safeStorage.isEncryptionAvailable() &&
+          !["basic_text", "unknown"].includes(safeStorage.getSelectedStorageBackend()))) return
+      safeStorage.isEncryptionAvailable = () => true
+      safeStorage.getSelectedStorageBackend = () => "gnome_libsecret"
+      safeStorage.encryptString = text => Buffer.from(text).reverse()
+      safeStorage.decryptString = bytes => bytes.reverse().toString()
+    })
+    await check(page, desktop)
+  })
+}
+
 test("Settings switches the desktop and import instructions in both directions", async ({}, testInfo) => {
   await withDesktop(testInfo.outputPath("profile"), async page => {
     const button = (name: string) => page.getByRole("button", { name, exact: true })
@@ -302,7 +318,7 @@ test("inline corrections survive language changes and Back, and only a new file 
   choice.getCell("O5").value = null
   await book.xlsx.writeFile(source)
   const original = await readFile(source)
-  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+  await withRecoveryDesktop(info.outputPath("profile"), async (page, desktop) => {
     const button = (name: string) => page.getByRole("button", { name, exact: true })
     const field = page.getByRole("textbox")
     await button("New Import").click()
@@ -593,7 +609,7 @@ test("resume confirmed changes from the original workbook without export or stal
   for (const address of ["I4", "I5", "J4"]) book.getWorksheet("Modules")!.getCell(address).value = null
   await book.xlsx.writeFile(source)
   const original = await readFile(source)
-  await withDesktop(profile, async page => {
+  await withRecoveryDesktop(profile, async page => {
     await savePreset(page)
     const click = (name: string) => page.getByRole("button", { name, exact: true }).click()
     await click("Back")
@@ -614,7 +630,7 @@ test("resume confirmed changes from the original workbook without export or stal
   })
   expect(await readFile(source)).toEqual(original)
   await writeFile(info.outputPath("original.xlsx"), original)
-  await withDesktop(profile, async page => {
+  await withRecoveryDesktop(profile, async page => {
     const button = (name: string) => page.getByRole("button", { name, exact: true })
     await button("Impor Baru").click()
     await chooseWorkbook(page, "Pilih buku kerja", source)
@@ -634,7 +650,7 @@ test("resume confirmed changes from the original workbook without export or stal
     await page.getByLabel("Bahasa tampilan").selectOption("en")
     await expect(page.locator("html")).toHaveAttribute("lang", "en")
   })
-  await withDesktop(profile, async page => {
+  await withRecoveryDesktop(profile, async page => {
     const button = (name: string) => page.getByRole("button", { name, exact: true })
     await button("New Import").click()
     book.getWorksheet("Modules")!.getCell("I4").value = "English"
@@ -658,7 +674,7 @@ test("resume confirmed changes from the original workbook without export or stal
 test("failed autosave keeps edits visible and the next save recovers them until day seven", async ({}, info) => {
   const profile = info.outputPath("profile")
   const source = resolve("docs/algobatch-sample.xlsx")
-  await withDesktop(profile, async (page, desktop) => {
+  await withRecoveryDesktop(profile, async (page, desktop) => {
     const button = (name: string) => page.getByRole("button", { name, exact: true })
     await button("New Import").click()
     await chooseWorkbook(page, "Choose workbook", source)
@@ -1553,7 +1569,8 @@ async function singleModule(info: import("@playwright/test").TestInfo,
   book.getWorksheet("Multiple Choice")!.getRow(4).values = ["M", "Choose λ\n  x", "Single", "One", "Two", "Three", "", "", "", "", "", "B"]
   const path = info.outputPath("single.xlsx")
   await book.xlsx.writeFile(path)
-  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+  const launch = correction ? withRecoveryDesktop : withDesktop
+  await launch(info.outputPath("profile"), async (page, desktop) => {
     await desktop.evaluate(() => { process.env.ALGOBATCH_OPERATOR = "ada@example.test" })
     await connectPreview(page, desktop)
     const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 6000 })
@@ -3626,7 +3643,7 @@ test("Settings clears saved recovery independently of history and originals", as
   const source = info.outputPath("original.xlsx")
   const bytes = await readFile("docs/algobatch-sample.xlsx")
   await writeFile(source, bytes)
-  await withDesktop(profile, async page => {
+  await withRecoveryDesktop(profile, async page => {
     const click = (name: string) => page.getByRole("button", { name, exact: true }).click()
     await click("New Import")
     await chooseWorkbook(page, "Choose workbook", source)
@@ -3637,6 +3654,7 @@ test("Settings clears saved recovery independently of history and originals", as
     await click("Back")
     await click("Settings")
     await expect(page.getByText("Recovery data · 1")).toBeVisible()
+    expect((await readFile(resolve(profile, "algobatch.sqlite"))).includes("private fixture")).toBe(false)
     await page.getByLabel("Display language").selectOption("id")
     await click("Hapus data pemulihan")
     await click("Konfirmasi penghapusan")
@@ -3800,4 +3818,29 @@ test("Bahasa Indonesia offers export before confirmed discard on completion", as
     await expect(page.getByRole("button", { name: "Pilih buku kerja" })).toBeVisible()
     expect(await page.evaluate(() => window.preferences.localData())).toMatchObject({ recovery: 0, history: 1 })
   }, true)
+})
+
+test("without secure storage corrections stay in memory and can still be exported", async ({}, info) => {
+  const profile = info.outputPath("profile")
+  const copy = info.outputPath("export.xlsx")
+  await withDesktop(profile, async (page, desktop) => {
+    await desktop.evaluate(({ safeStorage, dialog }, filePath) => {
+      if (process.platform !== "linux") safeStorage.isEncryptionAvailable = () => false
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+    }, copy)
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click()
+    await click("New Import")
+    await chooseWorkbook(page, "Choose workbook", resolve("docs/algobatch-sample.xlsx"))
+    await click("Modules · Row 4 · Instructions")
+    await page.getByRole("textbox").fill("sensitive correction")
+    await click("Apply correction")
+    await expect(page.getByRole("alert")).toContainText("Export a copy before closing")
+    expect(await page.evaluate(() => window.preferences.localData())).toMatchObject({ recovery: 0 })
+    expect((await readFile(resolve(profile, "algobatch.sqlite"))).includes("sensitive correction")).toBe(false)
+    await click("Export copy")
+    await expect(page.getByText("Copy saved.")).toBeVisible()
+    const exported = new ExcelJS.Workbook()
+    await exported.xlsx.readFile(copy)
+    expect(exported.getWorksheet("Modules")!.getCell("P4").text).toBe("sensitive correction")
+  }, "--password-store=basic")
 })

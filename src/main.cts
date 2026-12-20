@@ -1,5 +1,5 @@
 import { retentionDays, type LocalCategory } from "./retention.js"
-import { startCleanup, diagnostics, protectEdits, readEdits } from "./local-data.js"
+import { startCleanup, diagnostics, encryptLegacyEdits, protectEdits, readEdits } from "./local-data.js"
 import { RunHistory, present, report, reusedModule, workbookSummary } from "./run-history.js"
 import { RunJournal, retention, ensureCreationTable } from "./run-journal.js"
 import { assessmentControls } from "./assessment-controls.js"
@@ -85,7 +85,10 @@ function registerHistory() {
 }
 
 function registerRecovery() {
-  startCleanup(app.getPath("userData"), () => withRecovery(db => { localHistory(db) }))
+  startCleanup(app.getPath("userData"), () => withRecovery(db => {
+    localHistory(db)
+    encryptLegacyEdits(db, safeStorage)
+  }))
   ipcMain.handle("local-data", (event, clear?: LocalCategory) => {
     if (event.senderFrame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender) ||
         (clear !== undefined && (typeof clear !== "string" || !Object.hasOwn(retentionDays, clear)))) throw Error()

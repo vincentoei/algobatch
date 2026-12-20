@@ -346,10 +346,14 @@ and technical log files are disabled. Cleanup recognizes only numbered
 `diagnostics` directory. These expire seven and fourteen days after their
 last modification, respectively.
 
-New workbook edits use OS secure storage for encryption when available.
-On Linux with only the basic text backend, edits rely on owner-only SQLite
-file permissions. Older unencrypted edits remain readable until replaced,
-deleted or expired. Use a private OS account and follow your organization's
+Autosave requires OS-backed encryption. If secure storage is unavailable
+(including Linux with only the basic text backend), new edits stay in
+memory. **Export copy** before closing to keep them. Enable or unlock the
+OS keyring to resume secure autosave on the next edit.
+
+Cleanup encrypts older plaintext edits when secure storage is available,
+without extending their seven-day deadline. Until then, older edits remain
+available for recovery or manual deletion. Follow your organization's
 device and retention policies.
 
 ## Open a build
