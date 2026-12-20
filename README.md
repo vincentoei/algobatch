@@ -207,12 +207,16 @@ Scoring choice before creation. A Multiple Choice reference cannot establish
 these choices.
 
 Blank AI Scoring means None. For either format with Paragraph, you can also
-choose Default, Hints or Custom Prompt. AI scoring requires answers in the
-same language as the question and may use credits. For Hints, enter one
-hint per line in AI Guidance. For Custom Prompt, enter the full prompt.
-Both require a visible, editable AI Guidance field during the organization
-check. Review the guidance before approval. Algobatch checks the saved
-settings and guidance without submitting answers or running grading.
+choose Default, Hints or Custom Prompt. The organization check must see
+the requested format selected when it reads the available AI modes.
+AI scoring requires answers in the same language as the question and
+may use credits.
+
+For Hints, enter one hint per line in AI Guidance. For Custom Prompt,
+enter the full prompt. Both require a visible, editable AI Guidance field
+during the organization check. Keep guidance within the character limit,
+if any. Review the guidance before approval. Algobatch checks the saved
+settings and guidance without submitting answers or triggering grading.
 Missing or different guidance prevents verification.
 
 If the save notification is missing, Algobatch reopens the captured Essay

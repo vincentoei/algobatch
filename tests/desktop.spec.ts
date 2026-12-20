@@ -2016,7 +2016,11 @@ if (sessionStorage.mode === "preview") {
       '<select aria-label="Format"><option>Paragraph</option><option>File Upload</option><option>Paragraph + File Upload</option><option>Whiteboard</option></select>' +
       '<select aria-label="AI Scoring"><option>None</option><option>Default</option><option>Hints</option><option>Custom Prompt</option></select>' +
       '<textarea aria-label="AI Guidance"></textarea>')
-    if (sessionStorage.essay === "unsupported guidance") document.querySelector('[aria-label="AI Guidance"]').readOnly = true
+    const guidance = document.querySelector('[aria-label="AI Guidance"]')
+    if (sessionStorage.essay === "read-only guidance") guidance.readOnly = true
+    if (sessionStorage.essay === "aria readonly") guidance.setAttribute("aria-readonly", "true")
+    if (sessionStorage.essay === "short guidance") guidance.maxLength = 5
+    if (sessionStorage.essay === "Hints") document.querySelector('[aria-label="Format"]').value = "Paragraph + File Upload"
     choice.nextSibling.onclick = () => {
       sessionStorage.creates = Number(sessionStorage.creates || 0) + 1
       location.href = "/modules/edit?moduleId=essay-" + sessionStorage.creates
@@ -2263,20 +2267,27 @@ async function essayModule(info: import("@playwright/test").TestInfo, scenario: 
       await expect(page.locator("fieldset").getByText(id ? /bahasa yang sama.*kredit/ : /same language.*credits/)).toBeVisible()
       if (response[2]) await expect(page.locator("fieldset").getByText(response[2], { exact: true })).toBeVisible()
     }
-    if (scenario === "unsupported guidance") return check(page, desktop)
+    if (blockedEssayCases.has(scenario)) return check(page, desktop)
     await click(id ? "Setujui rencana otomatisasi" : "Approve automation plan")
     await click(id ? "Buat dan verifikasi modul" : "Create and verify module")
     await check(page, desktop)
   })
 }
 
-test("Extended Essay blocks read-only guidance before allocation", async ({}, info) => {
-  await essayModule(info, "unsupported guidance", async (page, desktop) => {
-    await expect(page.getByRole("button", { name: "Approve automation plan" })).toBeDisabled()
-    await expect(page.getByText(/Unsupported or unresolved.*AI Guidance/)).toBeVisible()
-    await changeDashboard(desktop, 'if (sessionStorage.creates) throw Error("Unexpected creation")')
-  }, ["Paragraph", "Hints", "Check logic"])
-})
+const blockedEssayCases = new Map([
+  ["read-only guidance", "AI Guidance"], ["aria readonly", "AI Guidance"],
+  ["short guidance", "AI Guidance"], ["unconfirmed combination", "AI Scoring"],
+])
+
+for (const [scenario, issue] of blockedEssayCases) {
+  test("Extended Essay blocks " + scenario + " before allocation", async ({}, info) => {
+    await essayModule(info, scenario, async (page, desktop) => {
+      await expect(page.getByRole("button", { name: "Approve automation plan" })).toBeDisabled()
+      await expect(page.getByText("Unsupported or unresolved · " + issue, { exact: true })).toBeVisible()
+      await changeDashboard(desktop, 'if (sessionStorage.creates) throw Error("Unexpected creation")')
+    }, [scenario === "unconfirmed combination" ? "Paragraph + File Upload" : "Paragraph", "Hints", "Check logic"])
+  })
+}
 
 for (const [scenario, message] of [
   ["missing guidance", "Could not verify. Check the module in Algobash. · AI Guidance"],

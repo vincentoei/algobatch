@@ -1,3 +1,4 @@
+import { guidanceText, requiresGuidance } from "./essay-settings.js"
 import { randomization, selectionControls } from "./assessment-controls.js"
 import { orderedAssembly, pickerReview, moduleMinutes, moduleTotals } from "./assessment.js"
 import { multipleChoice, assessmentSettings, assessmentReport, selectionSettings, type Review, uniqueChoice } from "./assessment-settings.js"
@@ -67,7 +68,11 @@ function creationIssues(live: Workspace, settings: Fields, questions: Fields[]) 
       check("Format", question.Format)
       const mode = question["AI Scoring"].trim() || "None"
       check("AI Scoring", mode)
-      if ((mode === "Hints" || mode === "Custom Prompt") && !live.essayGuidance) issues.add("AI Guidance")
+      if (mode !== "None" && live.essayAI?.format !== question.Format.trim()) issues.add("AI Scoring")
+      if (requiresGuidance(mode)) {
+        const limit = live.essayAI?.guidanceMaxLength
+        if (limit === undefined || (limit >= 0 && guidanceText(question["AI Guidance"]).length > limit)) issues.add("AI Guidance")
+      }
     }
   }
   return [...issues]

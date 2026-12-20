@@ -1,3 +1,4 @@
+import { guidanceText, requiresGuidance } from "./essay-settings.js"
 import { errors } from "playwright-core"
 import type { Locator } from "playwright-core"
 import type { Checkpoint, Creation, Progress } from "./editor.cjs"
@@ -31,10 +32,10 @@ export async function runEssay({ settings, questions }: Creation, url: string,
   const unfinished = form.filter({ has: state.filter({ hasText: /^(Unfinished|Belum selesai)$/i }) })
   const [question] = questions
   const mode = question["AI Scoring"].trim()
-  const guided = mode === "Hints" || mode === "Custom Prompt"
+  const guided = requiresGuidance(mode)
   const expected: Record<string, string> = {
     ...settings, Minutes: String(Number(settings.Minutes)), "AI Scoring": mode,
-    "AI Guidance": guided ? question["AI Guidance"].replace(/\r\n?/g, "\n") : "",
+    "AI Guidance": guided ? guidanceText(question["AI Guidance"]) : "",
   }
   const prompt = question.Question
   const responses = question.Format.trim().split(" + ")
@@ -116,7 +117,7 @@ export async function runEssay({ settings, questions }: Creation, url: string,
     // write the same control in one browser task after focus handlers run.
     await control.evaluate((node, { url, initial, select, value }) => {
       if (location.href !== url || !node.isConnected || document.activeElement !== node ||
-        node.matches(":disabled,[readonly],[aria-disabled=true]")) throw Error()
+        node.matches(":disabled,[readonly],[aria-disabled=true],[aria-readonly=true]")) throw Error()
       if (select) {
         if (!(node instanceof HTMLSelectElement) || node.multiple || node.value !== initial) throw Error()
         const matches = Array.from(node.options).filter(option => option.label === value && !option.matches(":disabled,[hidden]"))
@@ -126,6 +127,7 @@ export async function runEssay({ settings, questions }: Creation, url: string,
       } else {
         if (!(node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) ||
           node.validity.badInput || node.value !== initial) throw Error()
+        if (node.maxLength >= 0 && value.length > node.maxLength) throw Error()
         const prototype = node instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype
         const setter = Object.getOwnPropertyDescriptor(prototype, "value")!.set!
         setter.call(node, value)

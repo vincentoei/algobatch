@@ -1,3 +1,4 @@
+import { aiWarning } from "./essay-settings"
 import { assessmentCopy } from "./assessment-builder"
 import { indonesianControls } from "./assessment-controls"
 import { AssessmentSettingsForm, SelectionReview } from "./assessment-settings-form"
@@ -12,7 +13,7 @@ import { fixes } from "./workbook-validation"
 
 const copy = {
   en: {
-    ai: "AI scoring requires a paragraph answer in the same language as the question and may use credits.",
+    aiFormat: "Check the organization again with the requested response format selected in Algobash to verify AI availability.",
     rejected: "Module rejected. Check the record and correct the workbook before creating a revision.",
     quota: "Quota reached. Ask your administrator to check available capacity.",
     subscription: "Subscription expired or unavailable. Contact your administrator.",
@@ -44,7 +45,7 @@ const copy = {
     help: "Resolve missing or unsupported values in the workbook. Unverified controls block approval.",
   },
   id: {
-    ai: "Penilaian AI memerlukan jawaban paragraf dalam bahasa yang sama dengan soal dan dapat menggunakan kredit.",
+    aiFormat: "Periksa kembali organisasi dengan format jawaban yang diminta dipilih di Algobash untuk memastikan ketersediaan AI.",
     rejected: "Modul ditolak. Periksa modul dan perbaiki buku kerja sebelum membuat revisi.",
     quota: "Kuota habis. Minta administrator memeriksa kapasitas yang tersedia.",
     subscription: "Langganan berakhir atau tidak tersedia. Hubungi administrator.",
@@ -267,7 +268,10 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
             <div key={i}>
               <Settings language={language} fields={{ Format: question.Format, "AI Scoring": question["AI Scoring"],
                 "AI Guidance": question["AI Guidance"] }} />
-              {question["AI Scoring"].trim() !== "None" && <p>{t.ai}</p>}
+              {question["AI Scoring"].trim() !== "None" && <>
+                <p>{aiWarning[language]}</p>
+                {plan.workspace.essayAI?.format !== question.Format.trim() && <p>{t.aiFormat}</p>}
+              </>}
             </div>)}
           {!!item.matches.length && <label className="block">{t.existing}
             <select className="ml-2 max-w-full rounded border p-2" value={choice?.key ?? ""}

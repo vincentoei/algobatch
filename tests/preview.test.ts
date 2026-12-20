@@ -138,12 +138,18 @@ test("unsupported Essay responses and randomization cannot bypass approval", asy
   expect(previewPlan(draft, live).modules[0].issues).toContain("AI Scoring")
   live.choices["AI Scoring"].push("Hints")
   expect(previewPlan(draft, live).modules[0].issues).toContain("AI Guidance")
-  live.essayGuidance = true
+  live.essayAI = { format: "Paragraph", guidanceMaxLength: 14 }
+  expect(previewPlan(draft, live).modules[0].issues).toContain("AI Guidance")
+  live.essayAI.guidanceMaxLength = 15
   const approved = previewPlan(draft, live)
   expect(singleCreation(approved)?.questions[0]["AI Guidance"]).toBe("Check reasoning")
   draft.edit("Essay", "E4", "Check examples")
   expect(await approvePlan(approved, previewPlan(draft, live))).toBeUndefined()
-  live.essayGuidance = false
+  draft.edit("Essay", "C4", "Paragraph + File Upload")
+  expect(previewPlan(draft, live).modules[0].issues).toContain("AI Scoring")
+  live.essayAI.format = "Paragraph + File Upload"
+  expect(singleCreation(previewPlan(draft, live))).toBeDefined()
+  delete live.essayAI
   expect(singleCreation(previewPlan(draft, live))).toBeUndefined()
 })
 

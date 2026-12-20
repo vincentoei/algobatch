@@ -14,7 +14,7 @@ export type Workspace = {
   minimum: Limits
   step: Limits
   multiplePositions: boolean
-  essayGuidance?: boolean
+  essayAI?: { format: string, guidanceMaxLength?: number }
   defaults?: Record<string, string>
   moduleRandomization?: Record<string, string[]>
   choices: Record<string, string[]>
@@ -103,7 +103,14 @@ export async function readControls(page: Page): Promise<Omit<Workspace, "library
     const multiplePositions = positions instanceof HTMLSelectElement && positions.multiple
     const guidance = Array.from(document.querySelectorAll("textarea"))
       .filter(node => visible(node) && controlLabel(node) === "AI Guidance")
-    const essayGuidance = guidance.length === 1 && !guidance[0].matches(':disabled,[readonly],[aria-disabled=true]')
-    return { limits, minimum, step, multiplePositions, choices, defaults, moduleRandomization, operations, ...(essayGuidance && { essayGuidance }) }
+    // AI options may depend on the active response format. Never change a
+    // dashboard control during inspection to infer another combination.
+    const format = control("Format")
+    const selected = format instanceof HTMLSelectElement && !format.multiple ? format.selectedOptions[0] : undefined
+    const essayAI: Workspace["essayAI"] = selected && choices["AI Scoring"] ? { format: selected.label.trim() } : undefined
+    if (essayAI && guidance.length === 1 && !guidance[0].matches(':disabled,[readonly],[aria-disabled=true],[aria-readonly=true]')) {
+      essayAI.guidanceMaxLength = guidance[0].maxLength
+    }
+    return { limits, minimum, step, multiplePositions, choices, defaults, moduleRandomization, operations, essayAI }
   }, { assemblyButtons, randomization, toggles: [...assessmentControls, ...selectionControls], localized: { Modules: "Modul", ...indonesianControls } as Record<string, string> })
 }
