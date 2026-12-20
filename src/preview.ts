@@ -225,7 +225,11 @@ export function moduleCreations(plan: Plan) {
   const creations = []
   for (const { number, action, settings, questions, selection } of plan.modules) {
     if (action === "remove" || action === "reuse") continue
-    if (!["create", "revision"].includes(action) || settings?.Type.trim() !== "Multiple Choice" ||
+    if (!["create", "revision"].includes(action) || !settings) return
+    if (settings.Type.trim() === "Essay") {
+      if (plan.modules.length !== 1 || plan.assessment || questions.length !== 1 ||
+        questions[0].Format.trim() !== "Paragraph" || questions[0]["AI Scoring"].trim() !== "None") return
+    } else if (settings.Type.trim() !== "Multiple Choice" ||
       !questions.length || questions.some(q => !["Single", "Weighted"].includes(q.Scoring.trim()))) return
     const editor = plan.workspace.picker && plan.workspace.reference && selection
       ? { ...settings, ...Object.fromEntries(selectionControls.map(key => [key, ""])) } : settings

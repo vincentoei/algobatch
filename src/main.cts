@@ -218,15 +218,19 @@ async function workbookWorkspace(recruiter: Recruiter, names?: string[]) {
   return recruiter.pickerWorkspace(live, [...names, ...revisions.map(item => item.name)])
 }
 
-function withCreationStages<T extends AssessmentEvidence>(live: T) {
-  // An acknowledgement of unavailable library content cannot clear a failed read-back.
-  const stages = withDatabase(db => {
+function creationStages(organization: string) {
+  return withDatabase(db => {
     ensureCreationTable(db)
     const rows = db.prepare(`SELECT url, stage FROM module_creation
       WHERE json_extract(target, '$[0]') = ? AND url IS NOT NULL`)
-      .all(live.identity.organization)
+      .all(organization)
     return new Map(rows.map(row => [editorId(String(row.url)), row.stage]))
   })
+}
+
+function withCreationStages<T extends AssessmentEvidence>(live: T) {
+  // An acknowledgement of unavailable library content cannot clear a failed read-back.
+  const stages = creationStages(live.identity.organization)
   for (const item of live.library) {
     if (item.source === "company" && stages.has(item.id)) {
       item.creationStage = stages.get(item.id) === "verified" ? "verified" : "unverified"
@@ -338,6 +342,10 @@ function registerRecruiter() {
         }
         creations.forEach(approvedFields)
         const existing = new Set(live.library.map(item => item.id))
+        // Unfinished Essays may never appear in the Company library.
+        if (creations.some(item => item.settings.Type.trim() === "Essay")) {
+          for (const id of creationStages(live.identity.organization).keys()) if (id) existing.add(id)
+        }
         const allocated = new Map<string, string>()
         const verified = new Map<number, string>()
         const progress: BatchProgress = {

@@ -1,3 +1,4 @@
+import { essayType, runEssay } from "./essay.cjs"
 import { errors } from "playwright-core"
 import { searchLibrary } from "./library.cjs"
 import { weightedEditor } from "./weighted.cjs"
@@ -28,7 +29,8 @@ const textFields = ["Name", "Minutes", "Description", "Instructions"]
 const selects = ["Language", "Difficulty", "Category", "Randomize Questions", "Randomize Options"]
 
 export function approvedFields({ settings, questions }: Creation) {
-  return { questions: questions.map(questionFields), jobs: settings.Positions.split("|").map(job => job.trim()) }
+  const jobs = settings.Positions.split("|").map(job => job.trim())
+  return { questions: settings.Type.trim() === "Essay" ? [] : questions.map(questionFields), jobs }
 }
 
 type Operation =
@@ -41,7 +43,8 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
   const { questions, jobs } = approvedFields(creation)
   const expected: Record<string, string> = { ...settings, Minutes: String(Number(settings.Minutes)) }
   const weighted = operation.kind === "reconcile" || operation.weighted ? weightedEditor(page) : undefined
-  const form = weighted ? page.locator("body") : page.getByRole("form", { name: type })
+  const essay = settings.Type.trim() === "Essay"
+  const form = weighted ? page.locator("body") : page.getByRole("form", { name: essay ? essayType : type })
   const field = (key: string) => form.getByLabel(key, { exact: true }).filter({ visible: true })
   const saved = /^(Module saved|Module saved successfully|Modul berhasil disimpan|Berhasil menyimpan modul)[.!]?$/i
   const confirmation = weighted ? page.getByText(saved).filter({ visible: true }) : page.getByRole("status").filter({ hasText: saved })
@@ -99,6 +102,29 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
         element.click()
       }, current)
     }
+    async function pickPositions() {
+      await (weighted?.positions ?? form.getByRole("button", { name: positions })).click()
+      const dialog = weighted?.dialog ?? page.getByRole("dialog", { name: positions })
+      for (const job of jobs) {
+        if (weighted) await dialog.getByRole("button", { name: job, exact: true }).click()
+        else await dialog.getByRole("checkbox", { name: job, exact: true }).check()
+      }
+      await dispatch(dialog.getByRole("button", { name: save }), "picker")
+      evidence = "Positions"
+      await dialog.waitFor({ state: "hidden" })
+    }
+    if (essay) {
+      const guardEssay = async () => {
+        currentQuestionUrl = await checkIdentity()
+        if (currentQuestionUrl !== url) throw Error()
+        await guard()
+      }
+      return await runEssay(creation, url, {
+        form, field, confirmation, pickPositions, guard: guardEssay, checkpoint, progress, jobs,
+        picked: form.getByRole("status", { name: positions }),
+        save: (target) => dispatch(target.getByRole("button", { name: save }), "saving"),
+      })
+    }
     await ready.waitFor()
     await weighted?.waitForStarter(field => { evidence = field })
     currentQuestionUrl = await checkIdentity()
@@ -128,15 +154,7 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       }
     }
     evidence = "Positions"
-    await (weighted?.positions ?? form.getByRole("button", { name: positions })).click()
-    const dialog = weighted?.dialog ?? page.getByRole("dialog", { name: positions })
-    for (const job of jobs) {
-      if (weighted) await dialog.getByRole("button", { name: job, exact: true }).click()
-      else await dialog.getByRole("checkbox", { name: job, exact: true }).check()
-    }
-    await dispatch(dialog.getByRole("button", { name: save }), "picker")
-    evidence = "Positions"
-    await dialog.waitFor({ state: "hidden" })
+    await pickPositions()
     await checkIdentity()
     for (const [index, q] of questions.entries()) {
       question = questions.length > 1 ? index + 1 : undefined
