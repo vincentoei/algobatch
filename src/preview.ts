@@ -67,8 +67,7 @@ function creationIssues(live: Workspace, settings: Fields, questions: Fields[]) 
       check("Format", question.Format)
       const mode = question["AI Scoring"].trim() || "None"
       check("AI Scoring", mode)
-      // AI credit and language prerequisites cannot yet be verified read-only.
-      if (mode !== "None" || question["AI Guidance"].trim()) issues.add("AI Scoring")
+      if ((mode === "Hints" || mode === "Custom Prompt") && !live.essayGuidance) issues.add("AI Guidance")
     }
   }
   return [...issues]
@@ -227,8 +226,7 @@ export function moduleCreations(plan: Plan) {
     if (action === "remove" || action === "reuse") continue
     if (!["create", "revision"].includes(action) || !settings) return
     if (settings.Type.trim() === "Essay") {
-      if (plan.modules.length !== 1 || plan.assessment || questions.length !== 1 ||
-        questions[0].Format.trim() !== "Paragraph" || questions[0]["AI Scoring"].trim() !== "None") return
+      if (plan.modules.length !== 1 || plan.assessment || questions.length !== 1) return
     } else if (settings.Type.trim() !== "Multiple Choice" ||
       !questions.length || questions.some(q => !["Single", "Weighted"].includes(q.Scoring.trim()))) return
     const editor = plan.workspace.picker && plan.workspace.reference && selection

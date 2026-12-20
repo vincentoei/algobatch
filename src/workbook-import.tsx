@@ -12,7 +12,7 @@ import type { WorkbookChange, WorkbookDraft, Problem } from "./workbook"
 const messages = {
   en: {
     essay: "For Essay, choose Paragraph, File Upload, Paragraph + File Upload or Whiteboard alone. Availability depends on Algobash.",
-    ai: "Blank AI Scoring means None. AI scoring requires a paragraph answer in the same language as the question and may use credits. Algobatch blocks AI automation until it can verify these requirements.",
+    ai: "Blank AI Scoring means None. AI scoring requires a paragraph answer in the same language as the question and may use credits.",
     guidance: "For Hints, enter one hint per line. For Custom Prompt, enter grading instructions. Leave AI Guidance blank for None or Default.",
     retention: "Confirmed edits are saved locally for 7 days. Reopen the unchanged original to resume.",
     paused: "Recovery data deleted. Autosave is off until you reopen the workbook. Export a copy to keep your edits.",
@@ -49,7 +49,7 @@ const messages = {
   },
   id: {
     essay: "Untuk Essay, pilih Paragraph, File Upload, Paragraph + File Upload, atau Whiteboard saja. Ketersediaan bergantung pada Algobash.",
-    ai: "AI Scoring yang kosong berarti None. Penilaian AI memerlukan jawaban paragraf dalam bahasa yang sama dengan soal dan dapat menggunakan kredit. Algobatch memblokir otomatisasi AI hingga persyaratan ini dapat diverifikasi.",
+    ai: "AI Scoring yang kosong berarti None. Penilaian AI memerlukan jawaban paragraf dalam bahasa yang sama dengan soal dan dapat menggunakan kredit.",
     guidance: "Untuk Hints, masukkan satu petunjuk per baris. Untuk Custom Prompt, masukkan instruksi penilaian. Kosongkan AI Guidance untuk None atau Default.",
     retention: "Perubahan yang diterapkan tersimpan secara lokal selama 7 hari. Buka kembali berkas asli yang belum diubah untuk melanjutkan.",
     paused: "Data pemulihan dihapus. Simpan otomatis nonaktif hingga buku kerja dibuka kembali. Ekspor salinan untuk menyimpan perubahan.",

@@ -201,9 +201,19 @@ For Weighted, leave Answer blank and fill each option's score, including
 zero. At least one score must be positive. You can mix both modes.
 
 For a single Essay, leave Assessment blank and use one new Essay Module
-with one Paragraph question. Leave AI Scoring blank or select None. The
-workspace must expose the Essay, Paragraph and None choices before creation.
-A Multiple Choice reference cannot establish those choices.
+with one question. Choose Paragraph, File Upload, Paragraph + File Upload
+or Whiteboard alone. The workspace must offer the exact format and AI
+Scoring choice before creation. A Multiple Choice reference cannot establish
+these choices.
+
+Blank AI Scoring means None. For either format with Paragraph, you can also
+choose Default, Hints or Custom Prompt. AI scoring requires answers in the
+same language as the question and may use credits. For Hints, enter one
+hint per line in AI Guidance. For Custom Prompt, enter the full prompt.
+Both require a visible, editable AI Guidance field during the organization
+check. Review the guidance before approval. Algobatch checks the saved
+settings and guidance without submitting answers or running grading.
+Missing or different guidance prevents verification.
 
 If the save notification is missing, Algobatch reopens the captured Essay
 ID. It checks a saved record without rewriting it. During the same Run,

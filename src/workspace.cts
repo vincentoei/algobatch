@@ -14,6 +14,7 @@ export type Workspace = {
   minimum: Limits
   step: Limits
   multiplePositions: boolean
+  essayGuidance?: boolean
   defaults?: Record<string, string>
   moduleRandomization?: Record<string, string[]>
   choices: Record<string, string[]>
@@ -31,7 +32,7 @@ export async function readControls(page: Page): Promise<Omit<Workspace, "library
     }
     const controls = Array.from(document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input,select"))
       .filter(node => visible(node) && !node.matches(':disabled,[aria-disabled=true]'))
-    function controlLabel(node: HTMLInputElement | HTMLSelectElement) {
+    function controlLabel(node: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement) {
       return (node.getAttribute("aria-label") ?? node.labels?.[0]?.firstChild?.textContent)?.trim()
     }
     function control(key: string) {
@@ -100,6 +101,9 @@ export async function readControls(page: Page): Promise<Omit<Workspace, "library
     const operations = Object.entries(labels).filter(([, names]) => names.some(name => buttons.includes(name))).map(([key]) => key)
     const positions = control("Positions")
     const multiplePositions = positions instanceof HTMLSelectElement && positions.multiple
-    return { limits, minimum, step, multiplePositions, choices, defaults, moduleRandomization, operations }
+    const guidance = Array.from(document.querySelectorAll("textarea"))
+      .filter(node => visible(node) && controlLabel(node) === "AI Guidance")
+    const essayGuidance = guidance.length === 1 && !guidance[0].matches(':disabled,[readonly],[aria-disabled=true]')
+    return { limits, minimum, step, multiplePositions, choices, defaults, moduleRandomization, operations, ...(essayGuidance && { essayGuidance }) }
   }, { assemblyButtons, randomization, toggles: [...assessmentControls, ...selectionControls], localized: { Modules: "Modul", ...indonesianControls } as Record<string, string> })
 }

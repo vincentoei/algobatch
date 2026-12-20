@@ -29,8 +29,15 @@ export async function runEssay({ settings, questions }: Creation, url: string,
   const frame = promptFrame(form)
   const state = page.getByRole("status", { name: /^(Module status|Status modul)$/i })
   const unfinished = form.filter({ has: state.filter({ hasText: /^(Unfinished|Belum selesai)$/i }) })
-  const expected: Record<string, string> = { ...settings, Minutes: String(Number(settings.Minutes)), "AI Scoring": "None" }
-  const prompt = questions[0].Question
+  const [question] = questions
+  const mode = question["AI Scoring"].trim()
+  const guided = mode === "Hints" || mode === "Custom Prompt"
+  const expected: Record<string, string> = {
+    ...settings, Minutes: String(Number(settings.Minutes)), "AI Scoring": mode,
+    "AI Guidance": guided ? question["AI Guidance"].replace(/\r\n?/g, "\n") : "",
+  }
+  const prompt = question.Question
+  const responses = question.Format.trim().split(" + ")
   let evidence = "moduleId"
 
   async function verifyIdentity() {
@@ -66,6 +73,11 @@ export async function runEssay({ settings, questions }: Creation, url: string,
       const target = selects.includes(key) ? expected[key].trim() : expected[key]
       if (value !== target) return difference(target, value)
     }
+    evidence = "AI Guidance"
+    if (guided || await field(evidence).count()) {
+      const guidance = await field(evidence).inputValue()
+      if (guidance !== expected[evidence]) return difference(expected[evidence], guidance)
+    }
     evidence = "Positions"
     const actual = await picked.innerText()
     if (actual.split(/[,|]/).map(job => job.trim()).sort().join("|") !== [...jobs].sort().join("|")) {
@@ -74,7 +86,7 @@ export async function runEssay({ settings, questions }: Creation, url: string,
     evidence = "Format"
     const enabled = []
     for (const key of formats) if (await checked(key)) enabled.push(key)
-    if (enabled.join(", ") !== "Paragraph") return difference("Paragraph", enabled.join(", "))
+    if (enabled.join(", ") !== responses.join(", ")) return difference(responses.join(", "), enabled.join(", "))
     evidence = "Question"
     if (await frame.locator("*:not(p,br,pre,span,div)").count()) throw Error()
     const observed = await readPrompt(frame)
@@ -134,6 +146,8 @@ export async function runEssay({ settings, questions }: Creation, url: string,
       if (value && !(key === "Name" && value === "Untitled Module")) throw Error()
       initial.set(key, value)
     }
+    evidence = "AI Guidance"
+    if (await field(evidence).count() && await field(evidence).inputValue()) throw Error()
     evidence = "Positions"
     if (await picked.innerText()) throw Error()
     evidence = "Format"
@@ -145,12 +159,18 @@ export async function runEssay({ settings, questions }: Creation, url: string,
     if (!["", "<p></p>", '<p><br data-mce-bogus="1"></p>'].includes(emptyMarkup)) throw Error()
     await requireUnfinished()
     progress?.("writing", 1)
-    for (const [key, value] of initial) await enterMetadata(key, value)
+    for (const [key, value] of initial) {
+      if (key !== "AI Scoring") await enterMetadata(key, value)
+    }
     evidence = "Positions"
     await pickPositions()
-    await requireUnfinished()
-    evidence = "Format"
-    await field("Paragraph").check()
+    for (const key of responses) {
+      await requireUnfinished()
+      evidence = "Format"
+      await field(key).check()
+    }
+    await enterMetadata("AI Scoring", "")
+    if (guided) await enterMetadata("AI Guidance", "")
     evidence = "Question"
     await writePrompt(frame, prompt, "", requireUnfinished, emptyMarkup)
     const mismatch = await compare()
