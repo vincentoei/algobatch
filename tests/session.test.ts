@@ -35,3 +35,43 @@ test("only protected session cookies survive restart, and sign-out removes them"
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+test("local cleanup expires only managed failure screenshots and logs at seven and fourteen days", async () => {
+  const { diagnostics } = await import("../src/local-data")
+  const { mkdirSync, writeFileSync, utimesSync } = await import("node:fs")
+  const profile = mkdtempSync(join(tmpdir(), "algobatch-"))
+  const directory = join(profile, "diagnostics")
+  mkdirSync(directory)
+  const day = 86400000
+  try {
+    for (const file of ["failure-1.png", "technical-1.log", "download.xlsx", "original.png"]) {
+      const path = join(directory, file)
+      writeFileSync(path, "synthetic")
+      utimesSync(path, 0, 0)
+    }
+    expect(diagnostics(profile, 7 * day - 1)).toEqual({ screenshots: 1, logs: 1 })
+    expect(diagnostics(profile, 7 * day)).toEqual({ screenshots: 0, logs: 1 })
+    expect(existsSync(join(directory, "failure-1.png"))).toBe(false)
+    expect(diagnostics(profile, 14 * day)).toEqual({ screenshots: 0, logs: 0 })
+    expect(existsSync(join(directory, "technical-1.log"))).toBe(false)
+    for (const file of ["download.xlsx", "original.png"]) expect(readFileSync(join(directory, file), "utf8")).toBe("synthetic")
+  } finally {
+    rmSync(profile, { recursive: true, force: true })
+  }
+})
+
+test("protected recovery round trips edits, reads legacy edits and fails closed on a locked keychain", async () => {
+  const { protectEdits, readEdits } = await import("../src/local-data")
+  const edits = '["private answer"]'
+  const storage = {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => "gnome_libsecret",
+    encryptString: (text: string) => Buffer.from(text).reverse(),
+    decryptString: (bytes: Buffer) => bytes.reverse().toString(),
+  }
+  const saved = protectEdits(storage, edits)
+  expect(saved).not.toContain("private answer")
+  expect(readEdits(storage, saved)).toBe(edits)
+  expect(readEdits(storage, edits)).toBe(edits)
+  expect(() => readEdits({ ...storage, isEncryptionAvailable: () => false }, saved)).toThrow()
+})

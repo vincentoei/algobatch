@@ -1,3 +1,4 @@
+import { lifetime } from "./retention.js"
 import { label as fieldLabel } from "./field-label.js"
 import type { DatabaseSync } from "node:sqlite"
 import type { AssemblyOutcome, BatchProgress, CreationResult, Language } from "./preload.cjs"
@@ -56,7 +57,7 @@ function ensureHistory(db: DatabaseSync, now: number) {
   db.exec(`CREATE TABLE IF NOT EXISTS run_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT, run_key TEXT UNIQUE, started INTEGER, updated INTEGER, summary TEXT
   )`)
-  db.prepare("DELETE FROM run_history WHERE updated <= ?").run(now - 90 * 86400000)
+  db.prepare("DELETE FROM run_history WHERE updated <= ?").run(now - lifetime("history"))
 }
 
 type RunKey = `workbook:${number}` | `library:${string}`

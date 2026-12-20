@@ -142,7 +142,8 @@ function RunProgress({ progress, language, open, elapsed }: {
   </section>
 }
 
-export function AutomationPreview({ draft, language, verified, onRunning }: {
+export function AutomationPreview({ draft, language, verified, onRunning, onComplete }: {
+  onComplete: () => void
   draft: WorkbookDraft, language: Language, verified: boolean, onRunning: (running: boolean) => void
 }) {
   const t = copy[language]
@@ -219,7 +220,10 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
         const library = fresh.library.filter(item => item.source !== "company" || item.id !== id)
         const original = previewPlan(draft, { ...fresh, library }, choices, review)
         const recovered = await window.recruiter.reconcile(target, JSON.stringify(original))
-        if (recovered?.state === "verified") setRun(undefined)
+        if (recovered?.state === "verified") {
+          setRun(undefined)
+          onComplete()
+        }
         setResult(recovered ?? previous)
         return
       }
@@ -271,9 +275,11 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
         setProgress(progress)
       })
       if (outcome.state === "batch") {
+        if (outcome.progress.complete) onComplete()
         if (outcome.progress.complete || outcome.progress.interrupted === "cancelled") setRun(undefined)
         return setProgress(outcome.progress)
       }
+      if (outcome.state === "verified") onComplete()
       if (outcome.state === "verified" || outcome.state === "operator") setRun(undefined)
       setProgress(undefined)
       if (outcome.state === "changed") {

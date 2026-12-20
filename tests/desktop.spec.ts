@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs"
 import { DatabaseSync } from "node:sqlite"
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test"
-import { mkdir, readFile, rmdir, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rmdir, stat, utimes, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
 const executable = {
@@ -1541,7 +1541,7 @@ for (const outcome of ["wrong link", "menu alert", "verified", "saved without to
 }
 
 async function singleModule(info: import("@playwright/test").TestInfo,
-  run: (page: Page, desktop: ElectronApplication) => Promise<void>, id = false, recovery = false) {
+  run: (page: Page, desktop: ElectronApplication) => Promise<void>, id = false, recovery = false, correction?: string) {
   const book = new ExcelJS.Workbook()
   await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
   book.getWorksheet("Modules")!.getRow(4).values =
@@ -1560,6 +1560,11 @@ async function singleModule(info: import("@playwright/test").TestInfo,
     }
     await click(id ? "Impor Baru" : "New Import")
     await page.locator('input[type=file]').setInputFiles(path)
+    if (correction) {
+      await click("Modules · Row 4 · Instructions")
+      await page.getByRole("textbox").fill(correction)
+      await click("Apply correction")
+    }
     await click(id ? "Lanjutkan" : "Continue")
     await changeDashboard(desktop, 'sessionStorage.fault = "menu"')
     await click(id ? "Periksa organisasi" : "Check organization")
@@ -3610,4 +3615,106 @@ test("restart restores only the captured unfinished Essay with untouched default
     await changeDashboard(desktop, `if (sessionStorage.creates || sessionStorage.saves !== "1" ||
       sessionStorage.reloaded !== "?moduleId=essay-1") throw Error("Expected restoration of the same Essay")`)
   })
+})
+
+test("Settings clears saved recovery independently of history and originals", async ({}, info) => {
+  const profile = info.outputPath("profile")
+  const source = info.outputPath("original.xlsx")
+  const bytes = await readFile("docs/algobatch-sample.xlsx")
+  await writeFile(source, bytes)
+  await withDesktop(profile, async page => {
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click()
+    await click("New Import")
+    await chooseWorkbook(page, "Choose workbook", source)
+    await click("Modules · Row 4 · Instructions")
+    await page.getByRole("textbox").fill("private fixture")
+    await click("Apply correction")
+    await expect(page.getByText(/Changes saved on this device/)).toBeVisible()
+    await click("Back")
+    await click("Settings")
+    await expect(page.getByText("Recovery data · 1")).toBeVisible()
+    await page.getByLabel("Display language").selectOption("id")
+    await click("Hapus data pemulihan")
+    await click("Konfirmasi penghapusan")
+    await expect(page.getByText("Data pemulihan · 0")).toBeVisible()
+    await click("Kembali")
+    await click("Impor Baru")
+    await chooseWorkbook(page, "Pilih buku kerja", source)
+    await expect(page.getByRole("button", { name: "Modules · Baris 4 · Instructions" })).toHaveText("")
+    expect(await readFile(source)).toEqual(bytes)
+  })
+})
+
+test("completion offers corrected export, keeps edits on cancellation and clears only the app copy", async ({}, info) => {
+  const copy = info.outputPath("download.xlsx")
+  await singleModule(info, async (page, desktop) => {
+    const original = await readFile(info.outputPath("single.xlsx"))
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 5000 })
+    await click("Create and verify module")
+    await expect(page.getByRole("link", { name: "Verified module" })).toBeVisible({ timeout: 12000 })
+    await desktop.evaluate(({ dialog }) => {
+      dialog.showSaveDialog = async () => ({ canceled: true, filePath: "" })
+    })
+    await click("Export and clear workbook")
+    await expect(page.getByRole("button", { name: "Export and clear workbook" })).toBeEnabled()
+    await expect.poll(() => page.evaluate(async () => (await window.preferences.localData()).recovery)).toBe(1)
+    await desktop.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+    }, copy)
+    await click("Export and clear workbook")
+    await expect(page.getByRole("button", { name: "Choose workbook" })).toBeVisible()
+    expect(await page.evaluate(() => window.preferences.localData())).toMatchObject({ recovery: 0, history: 1 })
+    expect(await readFile(info.outputPath("single.xlsx"))).toEqual(original)
+    await click("Back")
+    await click("Settings")
+    await click("Delete run history")
+    await click("Confirm deletion")
+    await expect(page.getByText("Run history · 0")).toBeVisible()
+    expect(await page.evaluate(() => window.recruiter.attempt("Logic 12"))).toMatchObject({ url: expect.stringContaining("moduleId=new-1") })
+    const exported = new ExcelJS.Workbook()
+    await exported.xlsx.readFile(copy)
+    expect(exported.getWorksheet("Modules")!.getCell("P4").text).toBe("Edited instructions")
+  }, false, false, "Edited instructions")
+})
+
+test("startup expires old diagnostics and Settings removes current files without sending local history", async ({}, info) => {
+  const profile = info.outputPath("profile")
+  const directory = info.outputPath("profile", "diagnostics")
+  const networkLog = info.outputPath("network.json")
+  await mkdir(directory, { recursive: true })
+  for (const file of ["failure-1.png", "failure-2.png", "technical-1.log", "technical-2.log", "download.txt"]) {
+    const path = resolve(directory, file)
+    await writeFile(path, "synthetic")
+    if (file.includes("-1.")) await utimes(path, 0, 0)
+  }
+  const { RunHistory } = await import("../src/run-history")
+  const db = new DatabaseSync(resolve(profile, "algobatch.sqlite"))
+  try {
+    new RunHistory(db).start("workbook:1", { modules: [], title: "Private fixture title" })
+  } finally { db.close() }
+  await withDesktop(profile, async page => {
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click()
+    await click("Run History")
+    await expect(page.getByText(/Private fixture title/)).toBeVisible()
+    for (const file of ["failure-1.png", "technical-1.log"]) {
+      await expect(stat(resolve(directory, file))).rejects.toMatchObject({ code: "ENOENT" })
+    }
+    await click("Back")
+    await click("Settings")
+    for (const [name, file] of [["failure screenshots", "failure-2.png"], ["technical logs", "technical-2.log"]]) {
+      await click("Delete " + name)
+      await click("Confirm deletion")
+      await expect.poll(async () => stat(resolve(directory, file)).then(() => true, () => false)).toBe(false)
+    }
+    await expect(page.getByText("Run history · 1")).toBeVisible()
+    expect(await readFile(resolve(directory, "download.txt"), "utf8")).toBe("synthetic")
+    if (process.platform !== "win32") expect((await stat(resolve(profile, "algobatch.sqlite"))).mode & 0o777).toBe(0o600)
+    const error = await page.evaluate(() => window.workbook.saveChanges("a".repeat(64), "private-answer-key")
+      .catch(error => String(error)))
+    expect(error).toContain("Workbook recovery unavailable")
+    expect(error).not.toContain("private-answer-key")
+  }, `--log-net-log=${networkLog}`)
+  const { events } = JSON.parse(await readFile(networkLog, "utf8"))
+  expect(events.length).toBeGreaterThan(0)
+  expect(events.filter((event: { params?: { url?: string } }) => /^(https?|wss?):/i.test(event.params?.url ?? ""))).toEqual([])
 })

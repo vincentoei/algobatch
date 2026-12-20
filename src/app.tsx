@@ -1,3 +1,4 @@
+import { LocalData } from "./local-data-view"
 import { HistoryView } from "./history-view"
 import { DurationThreshold } from "./assessment-builder"
 import { Connection } from "./connection"
@@ -47,6 +48,7 @@ const messages = {
 
 function App({ initialLanguage }: { initialLanguage: Language }) {
   const [language, setLanguage] = useState(initialLanguage)
+  const [recoveryVersion, resetRecovery] = useState(0)
   const [verified, setVerified] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
@@ -84,7 +86,7 @@ function App({ initialLanguage }: { initialLanguage: Language }) {
           <FileSpreadsheet className="mb-4 text-teal-800" size={32} />
           <p className="mb-6">{t.import.description}</p>
           <p className="mb-6 text-slate-700">{t.moduleLanguageHelp}</p>
-          <WorkbookImport verified={verified} active={current === "import"} language={language} action={t.import.action} />
+          <WorkbookImport recoveryVersion={recoveryVersion} verified={verified} active={current === "import"} language={language} action={t.import.action} />
         </section>
         {current === "import" || current === "library" ? null : current && CurrentIcon ? (
           <section className="rounded-2xl border border-slate-200 bg-white p-8">
@@ -101,6 +103,7 @@ function App({ initialLanguage }: { initialLanguage: Language }) {
                   </select>
                 </label>
                 <DurationThreshold language={language} />
+                <LocalData language={language} cleared={() => resetRecovery(n => n + 1)} />
               </div>
             ) : current === "presets" ? (
               <>
