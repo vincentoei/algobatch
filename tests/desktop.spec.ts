@@ -3342,25 +3342,37 @@ test("an unrelated matching detail after an identity-free review cannot confirm 
   })
 })
 
-test("a missed redirect can be checked without disturbing the form and closure retains confirmation", async ({}, info) => {
-  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
-    await (await prepareAssembly(page, desktop, "stayed")).click()
-    await expect(page.getByText(/Ready for review/)).toBeVisible({ timeout: 12000 })
-    await recruiterClick(desktop, "Simpan")
-    await expect(page.getByText(/Assessment published/)).toBeVisible({ timeout: 8000 })
-    await changeDashboard(desktop, 'if (!document.querySelector("form") || sessionStorage.saves !== "1") throw Error("Form lost or resubmitted")')
-    await desktop.evaluate(async () => {
-      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
-      await recruiterPage.close()
+for (const [signal, expire] of [
+  ["HTTP 401", 'fetch("/session").then(response => { if (response.status !== 401) throw Error() })'],
+  ["a session expiry notice", 'document.body.insertAdjacentHTML("beforeend", "<h2>Sesi Anda telah berakhir</h2>")'],
+]) {
+  test("a missed redirect retains confirmation and clears comparisons after " + signal, async ({}, info) => {
+    await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+      await (await prepareAssembly(page, desktop, "stayed")).click()
+      await expect(page.getByText(/Ready for review/)).toBeVisible({ timeout: 12000 })
+      await recruiterClick(desktop, "Simpan")
+      await expect(page.getByText(/Assessment published/)).toBeVisible({ timeout: 8000 })
+      await changeDashboard(desktop, 'if (!document.querySelector("form") || sessionStorage.saves !== "1") throw Error("Form lost or resubmitted")')
+      const comparison = page.getByText("Compare verified form")
+      await expect(comparison).toBeVisible()
+      await changeDashboard(desktop, expire)
+      await expect(comparison).toHaveCount(0)
+      const status = await page.evaluate(() => window.recruiter.check())
+      expect(status.publication?.outcome).toBe("published")
+      expect(status.publication?.comparisons.length).toBe(0)
+      await desktop.evaluate(async () => {
+        const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+        await recruiterPage.close()
+      })
+      await expect(page.getByText(/Could not check Algobash/)).toBeVisible()
+      await expect(page.getByText(/Assessment published/)).toBeVisible()
+      const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"), { readOnly: true })
+      try {
+        expect(db.prepare("SELECT stage, remote_id FROM assessment_attempts").get()).toEqual({ stage: "published", remote_id: "draft17" })
+      } finally { db.close() }
     })
-    await expect(page.getByText(/Could not check Algobash/)).toBeVisible()
-    await expect(page.getByText(/Assessment published/)).toBeVisible()
-    const db = new DatabaseSync(info.outputPath("profile", "algobatch.sqlite"), { readOnly: true })
-    try {
-      expect(db.prepare("SELECT stage, remote_id FROM assessment_attempts").get()).toEqual({ stage: "published", remote_id: "draft17" })
-    } finally { db.close() }
   })
-})
+}
 
 test("failed Save on an ID-less form cannot adopt an older matching Assessment", async ({}, info) => {
   await withDesktop(info.outputPath("profile"), async (page, desktop) => {
