@@ -84,6 +84,7 @@ test("only merged cells require unmerging", async () => {
     { code: "value", sheet: "Essay", cell: "B4" },
     { code: "merged", sheet: "Essay", cell: "B5" },
     ...[4, 5].map(row => expect.objectContaining({ sheet: "Essay", row, field: "Ref" })),
+    ...[4, 5].flatMap(row => ["Question", "Format"].map(field => expect.objectContaining({ sheet: "Essay", row, field }))),
   ] })
 })
 
@@ -518,4 +519,81 @@ test("Level changes remap only preset-derived Difficulty, including the fallback
   expect(draft.text("Modules", "J4")).toBe("Easy")
   draft.edit("Modules", "G5", "Intermediate")
   expect(draft.text("Modules", "J5")).toBe("Complex")
+})
+
+function addEssay(book: ExcelJS.Workbook, row: number, ref: string) {
+  book.getWorksheet("Modules")!.getRow(row).values = [ref, ref, "New", "Essay", "", "", "", 10, "English"]
+  return book.getWorksheet("Essay")!
+}
+
+test("each new Essay needs one row with a prompt, matching trimmed references regardless of case", async () => {
+  const preview = await fixture(book => {
+    addEssay(book, 4, "missing")
+    const sheet = addEssay(book, 6, "two")
+    sheet.getRow(5).values = [" TWO ", "Explain", "Paragraph"]
+    sheet.getRow(9).values = ["two", "  ", "Paragraph"]
+  })
+  expect(preview).toMatchObject({ ok: false, errors: expect.arrayContaining([
+    expect.objectContaining({ sheet: "Modules", row: 4, field: "Ref", fix: "missingEssay" }),
+    ...[5, 9].map(row => expect.objectContaining({ sheet: "Essay", row, field: "Ref", fix: "duplicateEssay" })),
+    expect.objectContaining({ sheet: "Essay", row: 9, field: "Question", fix: "required" }),
+  ]) })
+})
+
+function addEssayRows(book: ExcelJS.Workbook, rows: string[][]) {
+  rows.forEach((values, index) => {
+    const ref = "E" + index
+    const row = index + 4
+    addEssay(book, row, ref).getRow(row).values = [ref, "Explain", ...values]
+  })
+}
+
+test("Essay accepts the four response formats and preserves multilingual AI guidance", async () => {
+  const preview = await fixture(book => {
+    addEssayRows(book, [
+      ["Paragraph"], ["File Upload", "None"], ["Whiteboard"],
+      ["Paragraph + File Upload", "Hints", "α\n  Jelaskan"],
+      ["Paragraph", "Default"], ["Paragraph", "Custom Prompt", "  First\n    Next"],
+    ])
+  })
+  if (!preview.ok) throw Error(JSON.stringify(preview.errors))
+  const essay = preview.sheets.find(sheet => sheet.name === "Essay")!
+  expect(essay.rows[3].values[4]).toBe("α\n  Jelaskan")
+  expect(essay.rows[5].values[4]).toBe("  First\n    Next")
+})
+
+test("Essay rejects missing formats and unsupported combinations at Format", async () => {
+  const preview = await fixture(book => {
+    addEssayRows(book, [[""], ["Video"], ["Paragraph + Whiteboard"], ["Whiteboard + File Upload"]])
+  })
+  expect(preview).toMatchObject({ ok: false, errors: [4, 5, 6, 7].map(row =>
+    ({ sheet: "Essay", row, field: "Format" })) })
+})
+
+test("Essay locates invalid AI modes, non-paragraph responses and missing or irrelevant guidance", async () => {
+  const cases = [
+    ["Paragraph", "Other", "", "AI Scoring"],
+    ["File Upload", "Default", "", "AI Scoring"],
+    ["Whiteboard", "Hints", "Look", "AI Scoring"],
+    ["File Upload", "Custom Prompt", "Grade", "AI Scoring"],
+    ["Paragraph", "Hints", "", "AI Guidance"],
+    ["Paragraph", "Hints", "One\r\n  \r\nTwo", "AI Guidance"],
+    ["Paragraph", "Custom Prompt", "  ", "AI Guidance"],
+    ["Paragraph", "Default", "Extra", "AI Guidance"],
+    ["Paragraph", "None", "Extra", "AI Guidance"],
+    ["Paragraph", "", "Extra", "AI Guidance"],
+  ]
+  const preview = await fixture(book => {
+    addEssayRows(book, cases.map(([format, mode, guidance]) => [format, mode, guidance]))
+  })
+  expect(preview).toMatchObject({ ok: false, errors: cases.map(([, , , field], i) =>
+    ({ sheet: "Essay", row: i + 4, field })) })
+})
+
+test("Essay reports response and guidance problems alongside a missing Ref", async () => {
+  const preview = await fixture(book => {
+    book.getWorksheet("Essay")!.getRow(7).values = ["", "Explain", "File Upload", "Hints"]
+  })
+  expect(preview).toMatchObject({ ok: false, errors: ["Ref", "AI Scoring", "AI Guidance"].map(field =>
+    ({ sheet: "Essay", row: 7, field })) })
 })

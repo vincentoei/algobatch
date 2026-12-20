@@ -35,6 +35,34 @@ export const fixes = {
     en: "Use the unique Ref of a new module of this question type. Remove questions for reused modules.",
     id: "Gunakan Ref unik modul baru dengan jenis soal ini. Hapus soal untuk modul yang digunakan kembali.",
   },
+  aiMode: {
+    en: "Choose None, Default, Hints or Custom Prompt. A blank cell means None.",
+    id: "Pilih None, Default, Hints, atau Custom Prompt. Sel kosong berarti None.",
+  },
+  aiParagraph: {
+    en: "Choose None or change Format to Paragraph or Paragraph + File Upload for AI scoring.",
+    id: "Pilih None atau ubah Format menjadi Paragraph atau Paragraph + File Upload untuk penilaian AI.",
+  },
+  hints: {
+    en: "Enter one hint per line and remove blank lines.",
+    id: "Masukkan satu petunjuk per baris dan hapus baris kosong.",
+  },
+  customPrompt: {
+    en: "Enter a grading prompt for Custom Prompt.",
+    id: "Masukkan instruksi penilaian untuk Custom Prompt.",
+  },
+  essayFormat: {
+    en: "Choose Paragraph, File Upload, Paragraph + File Upload or Whiteboard alone.",
+    id: "Pilih Paragraph, File Upload, Paragraph + File Upload, atau Whiteboard saja.",
+  },
+  missingEssay: {
+    en: "Add one question with this Ref on the Essay sheet.",
+    id: "Tambahkan satu soal dengan Ref ini di lembar Essay.",
+  },
+  duplicateEssay: {
+    en: "Keep only one Essay row for this Ref.",
+    id: "Sisakan satu baris Essay untuk Ref ini.",
+  },
   questions: {
     en: "Add a question with this Ref on the Multiple Choice sheet.",
     id: "Tambahkan soal dengan Ref ini di lembar Multiple Choice.",
@@ -146,6 +174,8 @@ export function validateWorkbook(sheets: Sheet[]) {
     return isNew ? moduleNameKey(name) : ""
   })
   const choices = entries(sheets, "Multiple Choice", errors)
+  const essays = entries(sheets, "Essay", errors)
+  const essaysByRef = groupModules(essays, row => row.ref)
   const refsWithQuestions = new Set(choices.filter(({ fields }) => text(fields.Question)).map(row => row.ref))
   for (const { number, fields, ref, report } of modules) {
     if (!ref) report("Ref", "required")
@@ -167,17 +197,22 @@ export function validateWorkbook(sheets: Sheet[]) {
     const type = text(fields.Type)
     if (!["Multiple Choice", "Essay"].includes(type)) report("Type", "type")
     if (type === "Multiple Choice" && ref && !refsWithQuestions.has(ref)) report("Ref", "questions")
+    if (type === "Essay" && ref && !essaysByRef.has(ref)) report("Ref", "missingEssay")
     checkMinutes(fields.Minutes, "Minutes", report)
     if (!["English", "Indonesian"].includes(text(fields.Language))) report("Language", "language")
   }
 
   for (const sheet of ["Multiple Choice", "Essay"]) {
-    const rows = sheet === "Multiple Choice" ? choices : entries(sheets, sheet, errors)
+    const rows = sheet === "Multiple Choice" ? choices : essays
     for (const { ref, report } of rows) {
       const matches = byRef.get(ref)
       if (!ref || matches?.length !== 1 || text(matches[0].fields.Source) !== "New"
         || text(matches[0].fields.Type) !== sheet) report("Ref", "reference")
     }
+  }
+  for (const { ref, fields, report } of essays) {
+    if (ref && essaysByRef.get(ref)!.length > 1) report("Ref", "duplicateEssay")
+    checkEssay(fields, report)
   }
   const warnings: Finding[] = []
   const seen = new Set<string>()
@@ -191,6 +226,23 @@ export function validateWorkbook(sheets: Sheet[]) {
     seen.add(prompt)
   }
   return { errors, warnings, naming }
+}
+
+function checkEssay(fields: Record<string, Value>, report: Report) {
+  if (!text(fields.Question)) report("Question", "required")
+  const format = text(fields.Format)
+  const paragraph = format === "Paragraph" || format === "Paragraph + File Upload"
+  if (!paragraph && format !== "File Upload" && format !== "Whiteboard") report("Format", "essayFormat")
+
+  const mode = text(fields["AI Scoring"]) || "None"
+  if (!["None", "Default", "Hints", "Custom Prompt"].includes(mode)) return report("AI Scoring", "aiMode")
+  if (mode !== "None" && !paragraph) report("AI Scoring", "aiParagraph")
+  const guidance = String(fields["AI Guidance"] ?? "")
+  if (mode === "Hints") {
+    if (guidance.split(/\r\n?|\n/).some(line => !line.trim())) report("AI Guidance", "hints")
+  } else if (mode === "Custom Prompt") {
+    if (!guidance.trim()) report("AI Guidance", "customPrompt")
+  } else if (guidance.trim()) report("AI Guidance", "clear")
 }
 
 export const letters = [..."ABCDEFGH"]
