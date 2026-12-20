@@ -211,8 +211,7 @@ export function validateWorkbook(sheets: Sheet[]) {
     }
   }
   for (const { ref, fields, report } of essays) {
-    if (!ref) continue
-    if (essaysByRef.get(ref)!.length > 1) report("Ref", "duplicateEssay")
+    if (ref && essaysByRef.get(ref)!.length > 1) report("Ref", "duplicateEssay")
     checkEssay(fields, report)
   }
   const warnings: Finding[] = []

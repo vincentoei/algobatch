@@ -84,6 +84,7 @@ test("only merged cells require unmerging", async () => {
     { code: "value", sheet: "Essay", cell: "B4" },
     { code: "merged", sheet: "Essay", cell: "B5" },
     ...[4, 5].map(row => expect.objectContaining({ sheet: "Essay", row, field: "Ref" })),
+    ...[4, 5].flatMap(row => ["Question", "Format"].map(field => expect.objectContaining({ sheet: "Essay", row, field }))),
   ] })
 })
 
@@ -539,17 +540,21 @@ test("each new Essay needs one row with a prompt, matching trimmed references re
   ]) })
 })
 
+function addEssayRows(book: ExcelJS.Workbook, rows: string[][]) {
+  rows.forEach((values, index) => {
+    const ref = "E" + index
+    const row = index + 4
+    addEssay(book, row, ref).getRow(row).values = [ref, "Explain", ...values]
+  })
+}
+
 test("Essay accepts the four response formats and preserves multilingual AI guidance", async () => {
   const preview = await fixture(book => {
-    const rows = [
+    addEssayRows(book, [
       ["Paragraph"], ["File Upload", "None"], ["Whiteboard"],
       ["Paragraph + File Upload", "Hints", "α\n  Jelaskan"],
       ["Paragraph", "Default"], ["Paragraph", "Custom Prompt", "  First\n    Next"],
-    ]
-    rows.forEach((values, index) => {
-      const ref = "E" + index
-      addEssay(book, index + 4, ref).getRow(index + 4).values = [ref, "Explain", ...values]
-    })
+    ])
   })
   if (!preview.ok) throw Error(JSON.stringify(preview.errors))
   const essay = preview.sheets.find(sheet => sheet.name === "Essay")!
@@ -559,10 +564,7 @@ test("Essay accepts the four response formats and preserves multilingual AI guid
 
 test("Essay rejects missing formats and unsupported combinations at Format", async () => {
   const preview = await fixture(book => {
-    for (const [i, format] of ["", "Video", "Paragraph + Whiteboard", "Whiteboard + File Upload"].entries()) {
-      const ref = "E" + i
-      addEssay(book, i + 4, ref).getRow(i + 4).values = [ref, "Explain", format]
-    }
+    addEssayRows(book, [[""], ["Video"], ["Paragraph + Whiteboard"], ["Whiteboard + File Upload"]])
   })
   expect(preview).toMatchObject({ ok: false, errors: [4, 5, 6, 7].map(row =>
     ({ sheet: "Essay", row, field: "Format" })) })
@@ -582,11 +584,16 @@ test("Essay locates invalid AI modes, non-paragraph responses and missing or irr
     ["Paragraph", "", "Extra", "AI Guidance"],
   ]
   const preview = await fixture(book => {
-    cases.forEach(([format, mode, guidance], i) => {
-      const ref = "E" + i
-      addEssay(book, i + 4, ref).getRow(i + 4).values = [ref, "Explain", format, mode, guidance]
-    })
+    addEssayRows(book, cases.map(([format, mode, guidance]) => [format, mode, guidance]))
   })
   expect(preview).toMatchObject({ ok: false, errors: cases.map(([, , , field], i) =>
     ({ sheet: "Essay", row: i + 4, field })) })
+})
+
+test("Essay reports response and guidance problems alongside a missing Ref", async () => {
+  const preview = await fixture(book => {
+    book.getWorksheet("Essay")!.getRow(7).values = ["", "Explain", "File Upload", "Hints"]
+  })
+  expect(preview).toMatchObject({ ok: false, errors: ["Ref", "AI Scoring", "AI Guidance"].map(field =>
+    ({ sheet: "Essay", row: 7, field })) })
 })

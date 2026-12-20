@@ -237,6 +237,7 @@ test("New Import preserves workbook content and translates validation feedback i
       ["New Import", "Choose workbook", "Row", "Restore the header"],
       ["Impor Baru", "Pilih buku kerja", "Baris", "Kembalikan judul kolom"],
     ]) {
+      const english = row === "Row"
       if (destination === "Impor Baru") {
         await button("Back").click()
         await button("Settings").click()
@@ -261,7 +262,7 @@ test("New Import preserves workbook content and translates validation feedback i
         }
         if (name === "Multiple Choice") {
           expect(await cell(4, "B").textContent()).toBe("    return x")
-          await expect(page.getByRole("status")).toContainText(row === "Row" ? "difference in indentation" : "perbedaan indentasi")
+          await expect(page.getByRole("status")).toContainText(english ? "difference in indentation" : "perbedaan indentasi")
           expect(await cell(4, "Question").textContent()).toBe(prompt)
           await expect(cell(4, "Answer")).toHaveText("B")
           for (const [field, score] of Object.entries({ "Score A": "10", "Score B": "3", "Score C": "0", "Score D": "" })) {
@@ -269,12 +270,11 @@ test("New Import preserves workbook content and translates validation feedback i
           }
         }
       }
-      await expect(page.getByText(row === "Row" ? "may use credits" : "dapat menggunakan kredit")).toBeVisible()
-      await expect(page.getByText(row === "Row" ? "same language" : "bahasa yang sama")).toBeVisible()
+      await expect(page.getByText(english ? "may use credits" : "dapat menggunakan kredit")).toBeVisible()
+      await expect(page.getByText(english ? "same language" : "bahasa yang sama")).toBeVisible()
       await chooseWorkbook(page, choose, invalid)
       await expect(page.getByRole("alert")).toContainText("Modules · I3")
       await expect(page.getByRole("alert")).toContainText(fix + " “Language”")
-      const english = row === "Row"
       const alert = page.getByRole("alert")
       await expect(alert).toContainText(`Essay · ${row} 4 · AI Guidance`)
       await expect(alert).toContainText(english ? "one hint per line" : "satu petunjuk per baris")
