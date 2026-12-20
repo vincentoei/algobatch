@@ -665,3 +665,24 @@ test("a rollback preserves duplicate protection and keeps older desktop writes s
     expect(upgraded.attempts(id)).toEqual([{ target: "original", stage: "intent", url: null }])
   } finally { db.close() }
 })
+
+test("Run reports preserve issue locations without exporting private evidence", async () => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const { RunHistory, workbookSummary, report } = await import("../src/run-history")
+  const db = new DatabaseSync(":memory:")
+  try {
+    const plan = previewPlan(await workbook(), workspace())
+    const history = new RunHistory(db, 1000)
+    const run = history.start("workbook:7", workbookSummary(plan))
+    const evidence = { state: "difference" as const, question: 1, field: "Answer",
+      expected: "private key", observed: "private answer", cookie: "private cookie", screenshot: "private image" }
+    new RunHistory(db, 4000).record(run, { modules: [{ name: "Logic", total: 1, outcome: evidence }], verified: 0 })
+    const [saved] = new RunHistory(db, 9000).list()
+    expect(saved).toMatchObject({ started: 1000, updated: 4000, status: "partial" })
+    expect(JSON.stringify(saved)).not.toMatch(/private|Test\?|ada@example/)
+    expect(report(saved, "en")).toContain("Logic · Question 1 · Answer")
+    expect(report(saved, "en")).toContain("Create a revision")
+    expect(report(saved, "id")).toContain("Logic · Soal 1 · Kunci jawaban")
+    expect(new RunHistory(db, 4000 + 90 * 86400000).list()).toEqual([])
+  } finally { db.close() }
+})

@@ -70,17 +70,14 @@ test("packaged Dashboard navigates offline and marks unavailable actions", async
     await chooseWorkbook(page, "Choose workbook", resolve("docs/algobatch-sample.xlsx"))
     await expect(page.getByRole("heading", { name: "Multiple Choice (2)" })).toBeVisible()
     await page.getByRole("button", { name: "Back" }).click()
-    for (const [destination, action] of [
-      ["Module Library", "Search modules"],
-      ["Run History", "Open run"],
-    ]) {
-      await page.getByRole("button", { name: destination, exact: true }).click()
-      await expect(page.getByRole("heading", { name: destination })).toBeVisible()
-      await expect(page.getByRole("button", { name: action })).toBeDisabled()
-      await expect(page.getByText(destination === "Module Library" ? "Connect to Algobash to search." : "Unavailable in this version")).toBeVisible()
-      await page.getByRole("button", { name: "Back" }).click()
-      await expect(dashboard).toBeVisible()
-    }
+    await page.getByRole("button", { name: "Module Library", exact: true }).click()
+    await expect(page.getByRole("button", { name: "Search modules" })).toBeDisabled()
+    await expect(page.getByText("Connect to Algobash to search.")).toBeVisible()
+    await page.getByRole("button", { name: "Back" }).click()
+    await page.getByRole("button", { name: "Run History" }).click()
+    await expect(page.getByText("No runs on this device yet.")).toBeVisible()
+    await page.getByRole("button", { name: "Back" }).click()
+    await expect(dashboard).toBeVisible()
   }, `--log-net-log=${networkLog}`)
 
   // Chromium starts logging before Playwright can attach to the first window.
@@ -2427,6 +2424,26 @@ test("Single Module verifies the persisted editor and links to its identity", as
       return recruiterPage.url()
     })).toContain("moduleId=new-1")
   })
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await page.getByRole("button", { name: "Run History" }).click()
+    const search = page.getByLabel("Search runs")
+    await search.fill("unrelated")
+    await expect(page.getByText("No matching runs.")).toBeVisible()
+    await search.fill("logic 12")
+    await page.getByText(/Completed/).click()
+    await expect(page.getByRole("link", { name: "Logic 12" })).toHaveAttribute("href",
+      "https://team2.algobash.com/modules?group=company&show=new-1")
+    const path = info.outputPath("report.txt")
+    await desktop.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+    }, path)
+    await page.getByRole("button", { name: "Download report" }).click()
+    await expect(page.getByText("Report saved.")).toBeVisible()
+    const summary = await readFile(path, "utf8")
+    expect(summary).toContain("New 1 · Reused 0 · Duration 20 min")
+    expect(summary).toMatch(/Started .*Z.*Updated .*Z.*Elapsed \d+ s/)
+    expect(summary).not.toMatch(/Choose λ|Pick one|Three|ada@example/)
+  })
 })
 
 for (const [fault, message] of [
@@ -2565,6 +2582,12 @@ test("Modules-only continues after an explicit isolated rejection", async ({}, i
     await expect(run).toContainText("Verified modules 2/3 · Questions 3/4", { timeout: 15000 })
     await expect(run.getByRole("alert")).toContainText("Batch 2 · Module rejected")
   })
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await page.getByRole("button", { name: "Run History" }).click()
+    await page.getByText(/Partial/).click()
+    await expect(page.getByRole("article")).toContainText("Batch 2 · Module rejected")
+    await expect(page.getByRole("article")).toContainText("Verified 2/3")
+  })
 })
 
 for (const [notice, message] of [
@@ -2609,7 +2632,22 @@ for (const [scenario, message] of [
       await expect(run).toContainText("Batch 3 · Not started", { timeout: 15000 })
       await changeDashboard(desktop, 'if (sessionStorage.creates !== "1") throw Error("Unexpected allocation")')
       await expect(run).toContainText(message)
-      if (scenario === "interrupted") await expect(run).toContainText("Question 2 · Answer")
+      if (scenario === "interrupted") {
+        await expect(run).toContainText("Question 2 · Answer")
+        const click = (name: string) => page.getByRole("button", { name, exact: true }).click()
+        await click("Back")
+        await click("Sign out")
+        await expect(page.getByRole("button", { name: "Connect to Algobash", exact: true })).toBeVisible()
+        await click("New Import")
+        await expect(run).not.toContainText("Expected B")
+        await click("Back")
+        await click("Run History")
+        await page.getByText(/Partial/).click()
+        const record = page.getByRole("article")
+        await expect(record).toContainText("Question 1 · Answer")
+        await expect(record).toContainText("Question 2 · Answer")
+        await expect(record).not.toContainText("Expected B")
+      }
       if (scenario === "library throttle") await changeDashboard(desktop,
         'if (!sessionStorage.limited || performance.timeOrigin - Number(sessionStorage.limited) < 1900) throw Error("Early navigation")')
     })
@@ -3093,6 +3131,13 @@ test("mixed workbook hands off the approved interleaved identities once", async 
     await expect(page.getByText(/Sign in directly/)).toBeVisible()
     await expect(page.getByText(/Publication unconfirmed/)).toBeVisible()
   })
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await page.getByRole("button", { name: "Run History" }).click()
+    await page.getByText(/Publication unconfirmed/).click()
+    await expect(page.getByRole("article")).toContainText("New 2 · Reused 2")
+    await expect(page.getByRole("article")).toContainText("Check publication in Algobash")
+    await expect(page.getByRole("article")).not.toContainText("Assessment published")
+  })
 })
 
 test("mixed workbook stops before assembly when a verified identity is replaced", async ({}, info) => {
@@ -3352,6 +3397,12 @@ test("cancel keeps verified work and leaves remaining Modules untouched", async 
     await expect(page.getByRole("button", { name: "Lanjutkan proses" })).toHaveCount(0)
     await changeDashboard(desktop, 'if (sessionStorage.creates !== "1" || !sessionStorage["saved:new-1"]) throw Error()')
   })
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await page.getByRole("button", { name: "Riwayat Proses" }).click()
+    await page.getByText(/Dibatalkan/).click()
+    await expect(page.getByRole("article")).toContainText("Terverifikasi 1/2")
+    await expect(page.getByRole("button", { name: "Unduh laporan" })).toBeVisible()
+  })
 })
 
 test("resume stops before further writes if a verified Answer Key changed", async ({}, info) => {
@@ -3470,6 +3521,13 @@ test("after restart a matching Assessment is checked without opening or publishi
     await click("Approve and assemble")
     await expect(page.getByText(/Assessment published/)).toBeVisible({ timeout: 12000 })
     await changeDashboard(desktop, 'if (sessionStorage.opened || sessionStorage.saves || !localStorage.views) throw Error()')
+  })
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await page.getByRole("button", { name: "Run History" }).click()
+    await page.getByText(/Assessment published/).click()
+    await expect(page.getByRole("article")).toHaveCount(1)
+    await expect(page.getByRole("article")).toContainText("New 0 · Reused 2")
+    await expect(page.getByRole("link", { name: "Hiring / April" })).toHaveAttribute("href", /assessments\?assessmentId=/)
   })
 })
 

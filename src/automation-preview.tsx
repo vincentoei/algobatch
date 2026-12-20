@@ -1,6 +1,6 @@
 import { aiWarning } from "./essay-settings"
 import { assessmentCopy } from "./assessment-builder"
-import { indonesianControls } from "./assessment-controls"
+import { label } from "./field-label"
 import { AssessmentSettingsForm, SelectionReview } from "./assessment-settings-form"
 import type { Review } from "./assessment-settings"
 import { useEffect, useState } from "react"
@@ -92,24 +92,6 @@ const copy = {
   },
 }
 
-const indonesian = new Map(Object.entries({
-  Answer: "Kunci jawaban", confirmation: "Konfirmasi penyimpanan", moduleId: "ID modul",
-  picked: "Posisi dipilih", question: "Penyimpanan soal", entered: "Soal tersimpan", saved: "Modul tersimpan",
-  changed: "Isi berubah", restoring: "Pemulihan esai", intent: "Pembuatan dimulai", created: "Modul dibuat", picker: "Pemilihan posisi", saving: "Penyimpanan", verified: "Terverifikasi",
-  Minutes: "Menit", Questions: "Soal", Options: "Pilihan", Modules: "Modul", Assessment: "Asesmen",
-  ...indonesianControls, Title: "Judul", "Expected Minutes": "Perkiraan menit",
-  "Passing Score": "Nilai kelulusan", Category: "Kategori", Positions: "Posisi", Language: "Bahasa",
-  Difficulty: "Kesulitan", Name: "Nama", Type: "Jenis", Source: "Sumber", Role: "Peran", Level: "Tingkat",
-  Scoring: "Penilaian",
-  "Multiple Choice": "Pilihan Ganda", Essay: "Esai", Question: "Soal", "AI Scoring": "Penilaian AI",
-  Description: "Deskripsi", Instructions: "Petunjuk", "AI Guidance": "Panduan AI", Format: "Format",
-}))
-
-function label(key: string, language: Language) {
-  if (language === "id" && /^Score [A-H]$/.test(key)) return "Skor " + key.slice(-1)
-  return language === "id" ? indonesian.get(key) ?? key : key === "confirmation" ? "Save confirmation" : key
-}
-
 function Settings({ fields, language }: { fields: Record<string, string>, language: Language }) {
   return <dl className="grid gap-1 sm:grid-cols-2">
     {Object.entries(fields).filter(([, value]) => value.trim()).map(([key, value]) =>
@@ -184,6 +166,14 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
   useEffect(() => {
     // Keep local outcomes visible if session polling loses the workspace.
     if (!verified && !busy) {
+      setProgress(previous => previous && ({ ...previous, modules: previous.modules.map(item => {
+        const outcome = item.outcome
+        if (outcome?.state === "difference") {
+          const { field, question, url } = outcome
+          return { ...item, outcome: { state: "missing" as const, field, question, url } }
+        }
+        return outcome && "discrepancy" in outcome ? { ...item, outcome: { ...outcome, discrepancy: undefined } } : item
+      }) }))
       setLive(undefined)
       setChoices({})
       setReview({})
