@@ -1,4 +1,4 @@
-import { expect, test } from "vitest"
+import { expect, test, vi } from "vitest"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -74,4 +74,39 @@ test("protected recovery round trips edits, reads legacy edits and fails closed 
   expect(readEdits(storage, saved)).toBe(edits)
   expect(readEdits(storage, edits)).toBe(edits)
   expect(() => readEdits({ ...storage, isEncryptionAvailable: () => false }, saved)).toThrow()
+})
+
+test("background cleanup expires a screenshot without opening Settings and retries after a database outage", async () => {
+  const { startCleanup } = await import("../src/local-data")
+  const { mkdirSync, writeFileSync, utimesSync } = await import("node:fs")
+  const { RunHistory } = await import("../src/run-history")
+  const { DatabaseSync } = await import("node:sqlite")
+  const db = new DatabaseSync(":memory:")
+  const profile = mkdtempSync(join(tmpdir(), "algobatch-"))
+  const screenshot = join(profile, "diagnostics", "failure-2.png")
+  vi.useFakeTimers()
+  try {
+    const hour = 3600000
+    vi.setSystemTime(7 * 86400000 - hour)
+    mkdirSync(join(profile, "diagnostics"))
+    writeFileSync(screenshot, "synthetic")
+    utimesSync(screenshot, 0, 0)
+    const history = new RunHistory(db, -83 * 86400000)
+    history.start("workbook:1", { title: "synthetic", modules: [] })
+    let locked = true
+    const timer = startCleanup(profile, () => {
+      if (locked) throw Error("locked")
+      new RunHistory(db)
+    })
+    expect(existsSync(screenshot)).toBe(true)
+    locked = false
+    vi.advanceTimersByTime(hour)
+    expect(existsSync(screenshot)).toBe(false)
+    expect(history.list()).toEqual([])
+    clearInterval(timer)
+  } finally {
+    vi.useRealTimers()
+    db.close()
+    rmSync(profile, { recursive: true, force: true })
+  }
 })

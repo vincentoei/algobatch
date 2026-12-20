@@ -8,7 +8,7 @@ const labels = {
   id: { recovery: "Data pemulihan", screenshots: "Tangkapan layar kegagalan", logs: "Log teknis", history: "Riwayat proses" },
 }
 
-export function LocalData({ language, cleared }: { language: Language, cleared: () => void }) {
+export function LocalData({ language, cleared, running }: { running: boolean, language: Language, cleared: () => void }) {
   const en = language === "en"
   const [counts, setCounts] = useState<LocalCounts>()
   const [confirm, setConfirm] = useState<LocalCategory>()
@@ -29,10 +29,11 @@ export function LocalData({ language, cleared }: { language: Language, cleared: 
     <h2 className="text-lg font-semibold">{en ? "On this device" : "Di perangkat ini"}</h2>
     <p>{en ? "Originals, downloads, module IDs and duplicate checks are kept."
       : "Berkas asli, unduhan, ID modul, dan catatan pemeriksaan duplikat tetap tersimpan."}</p>
+    {running && <p>{en ? "Pause the run before deleting recovery data." : "Jeda proses sebelum menghapus data pemulihan."}</p>}
     {counts && (Object.keys(days) as LocalCategory[]).map(kind => {
       const name = labels[language][kind]
       return <div key={kind} className="flex flex-wrap items-center justify-between gap-2">
-        <div><p>{name} · {counts[kind]}</p>
+        <div><p>{name} · {counts[kind] ?? (en ? "Unavailable" : "Tidak tersedia")}</p>
           <p className="text-sm text-slate-600">{en ? `Kept for ${days[kind]} days` : `Disimpan selama ${days[kind]} hari`}</p>
         </div>
         {confirm === kind ? <div className="grid gap-2">
@@ -42,7 +43,7 @@ export function LocalData({ language, cleared }: { language: Language, cleared: 
             : en ? "Delete all these records permanently?" : "Hapus semua catatan ini secara permanen?"}</p>
           <div><Button disabled={busy} onClick={() => refresh(kind)}>{en ? "Confirm deletion" : "Konfirmasi penghapusan"}</Button>
             <Button disabled={busy} variant="ghost" onClick={() => setConfirm(undefined)}>{en ? "Cancel" : "Batal"}</Button></div>
-        </div> : <Button variant="ghost" disabled={busy || !counts[kind]} onClick={() => setConfirm(kind)}>
+        </div> : <Button variant="ghost" disabled={busy || !counts[kind] || (kind === "recovery" && running)} onClick={() => setConfirm(kind)}>
           {en ? "Delete " : "Hapus "}{name.toLowerCase()}
         </Button>}
       </div>

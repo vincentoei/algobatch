@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs"
 import { DatabaseSync } from "node:sqlite"
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test"
-import { mkdir, readFile, rmdir, stat, utimes, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, rmdir, stat, utimes, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
 const executable = {
@@ -1517,10 +1517,14 @@ for (const outcome of ["wrong link", "menu alert", "verified", "saved without to
           await click("Check organization")
           await expect(page.getByRole("link", { name: /Creation already attempted/ })).toBeVisible({ timeout: 12000 })
           await changeDashboard(desktop, 'delete sessionStorage.changedMinutes')
+          expect(await page.evaluate(() => window.preferences.localData("history"))).toMatchObject({ history: 0, recovery: 1 })
           await click("Check organization")
         }
         if (["verified", "saved without toast", "unrecognized notice", "late confirmation"].includes(outcome)) {
           await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href", /moduleId=fresh$/, { timeout: 26000 })
+          if (outcome === "late confirmation") {
+            expect(await page.evaluate(() => window.preferences.localData())).toMatchObject({ history: 0, recovery: 0 })
+          }
           await changeDashboard(desktop, 'if (sessionStorage.saves !== "1") throw Error("Unexpected save count")')
         } else if (outcome.startsWith("unexpected") || outcome === "extra question") {
           await expect(page.getByRole("alert")).toContainText(outcome === "extra question" ? "· Questions" : "· Options", { timeout: 15000 })
@@ -3648,6 +3652,19 @@ test("Settings clears saved recovery independently of history and originals", as
 test("completion offers corrected export, keeps edits on cancellation and clears only the app copy", async ({}, info) => {
   const copy = info.outputPath("download.xlsx")
   await singleModule(info, async (page, desktop) => {
+    await desktop.evaluate(() => {
+      const channels = process.getBuiltinModule("diagnostics_channel")
+      const external: string[] = []
+      Object.assign(globalThis, { external })
+      for (const name of ["http.client.request.start", "undici:request:create"]) {
+        channels.subscribe(name, () => external.push(name))
+      }
+      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+      recruiterPage.context().on("request", request => {
+        const origin = new URL(request.url()).origin
+        if (origin !== "https://team2.algobash.com") external.push(origin)
+      })
+    })
     const original = await readFile(info.outputPath("single.xlsx"))
     const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 5000 })
     await click("Create and verify module")
@@ -3671,6 +3688,7 @@ test("completion offers corrected export, keeps edits on cancellation and clears
     await click("Confirm deletion")
     await expect(page.getByText("Run history · 0")).toBeVisible()
     expect(await page.evaluate(() => window.recruiter.attempt("Logic 12"))).toMatchObject({ url: expect.stringContaining("moduleId=new-1") })
+    expect(await desktop.evaluate(() => (globalThis as unknown as { external: string[] }).external)).toEqual([])
     const exported = new ExcelJS.Workbook()
     await exported.xlsx.readFile(copy)
     expect(exported.getWorksheet("Modules")!.getCell("P4").text).toBe("Edited instructions")
@@ -3717,4 +3735,69 @@ test("startup expires old diagnostics and Settings removes current files without
   const { events } = JSON.parse(await readFile(networkLog, "utf8"))
   expect(events.length).toBeGreaterThan(0)
   expect(events.filter((event: { params?: { url?: string } }) => /^(https?|wss?):/i.test(event.params?.url ?? ""))).toEqual([])
+})
+
+test("clearing paused recovery requires fresh choices and preserves the created Module", async ({}, info) => {
+  await batch(info, [2, 1], "resume", async (page, desktop) => {
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 6000 })
+    await click("Pause Run")
+    await expect(page.getByText(/Run paused/)).toBeVisible({ timeout: 15000 })
+    await click("Back")
+    await click("Settings")
+    await click("Delete recovery data")
+    await click("Confirm deletion")
+    await expect(page.getByText("Recovery data · 0")).toBeVisible()
+    await click("Back")
+    await click("New Import")
+    await expect(page.getByRole("button", { name: "Resume Run" })).toHaveCount(0)
+    await click("Check organization")
+    await expect(page.getByText(/repeat your approved choices/)).toBeVisible()
+    await changeDashboard(desktop, 'if (sessionStorage.creates !== "1" || !sessionStorage["saved:new-1"]) throw Error()')
+  })
+})
+
+test("unreadable edits can be deleted even with unavailable diagnostic storage", async ({}, info) => {
+  const profile = info.outputPath("profile")
+  const file = resolve("docs/algobatch-sample.xlsx")
+  const { createHash } = await import("node:crypto")
+  const key = createHash("sha256").update(await readFile(file)).digest("hex")
+  await withDesktop(profile, async page => {
+    const db = new DatabaseSync(resolve(profile, "algobatch.sqlite"))
+    try {
+      db.prepare("INSERT INTO workbook_changes VALUES (?, ?, ?)").run(key, "os:unreadable", Date.now() + 86400000)
+    } finally { db.close() }
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 3000 })
+    await click("New Import")
+    await chooseWorkbook(page, "Choose workbook", file)
+    await expect(page.getByText(/Could not load saved changes/)).toBeVisible()
+    await click("Delete recovery data")
+    await click("Confirm deletion")
+    await expect(page.getByText(/Recovery data deleted/)).toBeVisible()
+    expect(await page.evaluate(key => window.workbook.readChanges(key), key)).toBeNull()
+    const directory = resolve(profile, "diagnostics")
+    await mkdir(directory, { recursive: true })
+    if (process.platform !== "win32") await chmod(directory, 0)
+    try {
+      await click("Back")
+      await click("Settings")
+      await expect(page.getByText("Recovery data · 0")).toBeVisible()
+      if (process.platform !== "win32") await expect(page.getByText("Technical logs · Unavailable")).toBeVisible()
+    } finally {
+      if (process.platform !== "win32") await chmod(directory, 0o700)
+    }
+  })
+})
+
+test("Bahasa Indonesia offers export before confirmed discard on completion", async ({}, info) => {
+  await singleModule(info, async page => {
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click()
+    await click("Buat dan verifikasi modul")
+    await expect(page.getByRole("button", { name: "Ekspor dan hapus buku kerja" })).toBeVisible({ timeout: 12000 })
+    await click("Hapus tanpa mengekspor")
+    await click("Batal")
+    await click("Hapus tanpa mengekspor")
+    await click("Konfirmasi penghapusan")
+    await expect(page.getByRole("button", { name: "Pilih buku kerja" })).toBeVisible()
+    expect(await page.evaluate(() => window.preferences.localData())).toMatchObject({ recovery: 0, history: 1 })
+  }, true)
 })

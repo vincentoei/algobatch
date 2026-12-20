@@ -1,5 +1,5 @@
 import { retentionDays, type LocalCategory } from "./retention.js"
-import { diagnostics, protectEdits, readEdits } from "./local-data.js"
+import { startCleanup, diagnostics, protectEdits, readEdits } from "./local-data.js"
 import { RunHistory, present, report, reusedModule, workbookSummary } from "./run-history.js"
 import { RunJournal, retention, ensureCreationTable } from "./run-journal.js"
 import { assessmentControls } from "./assessment-controls.js"
@@ -85,20 +85,7 @@ function registerHistory() {
 }
 
 function registerRecovery() {
-  function cleanup() {
-    try {
-      diagnostics(app.getPath("userData"), Date.now())
-    } catch {
-      // A locked diagnostic file must not prevent database expiry.
-    }
-    try {
-      withRecovery(db => { localHistory(db) })
-    } catch {
-      // Keep import available. The next operation reports storage failures in the UI.
-    }
-  }
-  cleanup()
-  setInterval(cleanup, 60 * 60 * 1000).unref()
+  startCleanup(app.getPath("userData"), () => withRecovery(db => { localHistory(db) }))
   ipcMain.handle("local-data", (event, clear?: LocalCategory) => {
     if (event.senderFrame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender) ||
         (clear !== undefined && (typeof clear !== "string" || !Object.hasOwn(retentionDays, clear)))) throw Error()
@@ -443,9 +430,8 @@ function registerRecruiter() {
           const run = journal.owner(key)
           const history = localHistory(db)
           const id = run && history.find(`workbook:${run}`)
-          if (!id) return
           const complete = result.state === "verified"
-          history.record(id, { modules: [{ name: input.name, total: creation.questions.length, outcome: result }],
+          if (id) history.record(id, { modules: [{ name: input.name, total: creation.questions.length, outcome: result }],
             verified: complete ? creation.questions.length : 0, complete })
           if (complete) journal.complete(fingerprint)
         })

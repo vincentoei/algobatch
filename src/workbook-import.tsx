@@ -91,7 +91,10 @@ const messages = {
   },
 }
 
-export function WorkbookImport({ active, language, action, verified, recoveryVersion }: { recoveryVersion: number, verified: boolean, active: boolean, language: Language, action: string }) {
+export function WorkbookImport({ active, language, action, verified, recoveryVersion, running, setRunning }: {
+  recoveryVersion: number, verified: boolean, active: boolean, language: Language, action: string
+  running: boolean, setRunning: (value: boolean) => void
+}) {
   const t = messages[language]
   const picker = useRef<HTMLInputElement>(null)
   const [loading, setLoading] = useState(false)
@@ -104,7 +107,6 @@ export function WorkbookImport({ active, language, action, verified, recoveryVer
   const latest = useRef(0)
   const [failed, setFailed] = useState(false)
   const [completed, setCompleted] = useState(false)
-  const [running, setRunning] = useState(false)
   const [review, setReview] = useState(false)
   const [approved, setApproved] = useState(false)
   const [save, setSave] = useState<"saving" | "saved" | "failed">()
@@ -113,7 +115,10 @@ export function WorkbookImport({ active, language, action, verified, recoveryVer
   const [value, setEditorValue] = useState("")
   const [versionBase, setVersionBase] = useState<string>()
   useEffect(() => {
-    if (!recoveryVersion) return
+    if (recoveryVersion) recoveryCleared()
+  }, [recoveryVersion])
+
+  function recoveryCleared() {
     latest.current++
     setConfirmDelete(false)
     if (pending) {
@@ -121,7 +126,7 @@ export function WorkbookImport({ active, language, action, verified, recoveryVer
       setPending(undefined)
       setRecovery(undefined)
     } else if (draft) setRecovery("paused")
-  }, [recoveryVersion])
+  }
 
   function setValue(next: string) {
     setVersionBase(undefined)
@@ -204,13 +209,7 @@ export function WorkbookImport({ active, language, action, verified, recoveryVer
     try {
       await window.workbook.deleteChanges(fingerprint)
       if (sequence !== latest.current) return
-      if (pending) {
-        setDraft(pending.original)
-        setPending(undefined)
-        setRecovery(undefined)
-      } else {
-        setRecovery("paused")
-      }
+      recoveryCleared()
     } catch {
       if (sequence === latest.current) setRecovery("deleteError")
     } finally {
@@ -229,7 +228,8 @@ export function WorkbookImport({ active, language, action, verified, recoveryVer
   async function clearCompleted() {
     setLoading(true)
     try {
-      if (fingerprint) await window.workbook.deleteChanges(fingerprint)
+      if (!fingerprint) throw Error()
+      await window.workbook.deleteChanges(fingerprint)
       latest.current++
       setRecovery(undefined)
       setConfirmDelete(false)
@@ -307,8 +307,8 @@ export function WorkbookImport({ active, language, action, verified, recoveryVer
         try {
           const digest = await crypto.subtle.digest("SHA-256", bytes)
           const key = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("")
-          const data = await window.workbook.readChanges(key)
           setFingerprint(key)
+          const data = await window.workbook.readChanges(key)
           if (data) {
             setPending({ original, bytes })
             return
@@ -372,7 +372,7 @@ export function WorkbookImport({ active, language, action, verified, recoveryVer
               <p>{t.guidance}</p>
             </aside>
           )}
-          {review && <AutomationPreview onComplete={() => { setCompleted(true); setConfirmDelete(false) }} onRunning={setRunning} verified={verified && active} draft={draft} language={language} />}
+          {review && <AutomationPreview key={recoveryVersion} onComplete={() => { setCompleted(true); setConfirmDelete(false) }} onRunning={setRunning} verified={verified && active} draft={draft} language={language} />}
           {review && !verified && draft.canApplyPreset && <p className="text-sm text-amber-900">{t.availability}</p>}
           {assessment && (
             <p className="font-medium">
