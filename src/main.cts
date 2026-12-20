@@ -1,3 +1,5 @@
+import { retentionDays, type LocalCategory } from "./retention.js"
+import { startCleanup, diagnostics, encryptLegacyEdits, protectEdits, readEdits } from "./local-data.js"
 import { RunHistory, present, report, reusedModule, workbookSummary } from "./run-history.js"
 import { RunJournal, retention, ensureCreationTable } from "./run-journal.js"
 import { assessmentControls } from "./assessment-controls.js"
@@ -24,6 +26,7 @@ function withDatabase<T>(operation: (db: DatabaseSync) => T) {
   const db = new DatabaseSync(path)
   try {
     if (process.platform !== "win32") chmodSync(path, 0o600)
+    db.exec("PRAGMA secure_delete = ON")
     db.exec("CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     db.exec(`CREATE TABLE IF NOT EXISTS roles (
       id INTEGER PRIMARY KEY, name TEXT NOT NULL, abbreviation TEXT NOT NULL, normalized TEXT UNIQUE NOT NULL
@@ -37,8 +40,7 @@ function withDatabase<T>(operation: (db: DatabaseSync) => T) {
 
 function withRecovery<T>(operation: (db: DatabaseSync, journal: RunJournal) => T) {
   return withDatabase(db => {
-    db.exec(`PRAGMA secure_delete = ON;
-      CREATE TABLE IF NOT EXISTS workbook_changes (
+    db.exec(`CREATE TABLE IF NOT EXISTS workbook_changes (
         fingerprint TEXT PRIMARY KEY, changes TEXT NOT NULL, expires INTEGER NOT NULL
       )`)
     const journal = new RunJournal(db)
@@ -83,32 +85,52 @@ function registerHistory() {
 }
 
 function registerRecovery() {
-  function cleanup() {
+  startCleanup(app.getPath("userData"), () => withRecovery(db => {
+    localHistory(db)
+    encryptLegacyEdits(db, safeStorage)
+  }))
+  ipcMain.handle("local-data", (event, clear?: LocalCategory) => {
+    if (event.senderFrame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender) ||
+        (clear !== undefined && (typeof clear !== "string" || !Object.hasOwn(retentionDays, clear)))) throw Error()
     try {
-      withRecovery(() => {})
-      withHistory(() => {})
-    } catch {
-      // Keep import available. The next operation reports storage failures in the UI.
-    }
-  }
-  cleanup()
-  setInterval(cleanup, 60 * 60 * 1000).unref()
+      const files = diagnostics(app.getPath("userData"), Date.now(), clear)
+      return withRecovery(db => {
+        localHistory(db)
+        if (clear === "recovery") {
+          db.exec(`BEGIN IMMEDIATE;
+            DELETE FROM workbook_changes;
+            UPDATE workbook_runs SET choices = NULL WHERE choices IS NOT NULL;
+            COMMIT`)
+        }
+        if (clear === "history") db.exec("DELETE FROM run_history")
+        const counts = db.prepare(`SELECT
+          (SELECT count(*) FROM workbook_changes) + (SELECT count(*) FROM workbook_runs WHERE choices IS NOT NULL) AS recovery,
+          (SELECT count(*) FROM run_history) AS history`).get()!
+        return { ...files, recovery: Number(counts.recovery), history: Number(counts.history) }
+      })
+    } catch { throw Error("Local data unavailable") }
+  })
   ipcMain.handle("workbook:changes", (event, key: unknown, changes: unknown) => {
     if (event.senderFrame !== event.sender.mainFrame || typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key)) {
       throw new Error("Invalid workbook fingerprint")
     }
-    return withRecovery(db => {
-      if (changes === undefined) {
-        return db.prepare("SELECT changes FROM workbook_changes WHERE fingerprint = ?").get(key)?.changes ?? null
-      }
-      if (changes === null) {
-        db.prepare("DELETE FROM workbook_changes WHERE fingerprint = ?").run(key)
-      } else if (typeof changes === "string" && Array.isArray(JSON.parse(changes))) {
-        db.prepare("INSERT OR REPLACE INTO workbook_changes VALUES (?, ?, ?)").run(key, changes, Date.now() + retention)
-      } else {
-        throw new Error("Invalid workbook changes")
-      }
-    })
+    try {
+      return withRecovery(db => {
+        if (changes === null) {
+          db.prepare("DELETE FROM workbook_changes WHERE fingerprint = ?").run(key)
+          return
+        }
+        const saved = db.prepare("SELECT changes FROM workbook_changes WHERE fingerprint = ?").get(key)?.changes
+        const previous = typeof saved === "string" ? readEdits(safeStorage, saved) : null
+        if (changes === undefined) return previous
+        if (typeof changes !== "string" || !Array.isArray(JSON.parse(changes))) throw Error()
+        db.prepare("INSERT OR REPLACE INTO workbook_changes VALUES (?, ?, ?)")
+          .run(key, protectEdits(safeStorage, changes), Date.now() + retention)
+      })
+    } catch {
+      // JSON and filesystem errors can include cell values or local paths.
+      throw Error("Workbook recovery unavailable")
+    }
   })
 }
 
@@ -219,7 +241,9 @@ app.whenReady().then(() => {
     if (canceled) return false
     if (!/\.xlsx$/i.test(filePath)) throw new Error("Invalid workbook extension")
     // Exclusive creation also protects originals reached through aliases or symlinks.
-    await writeFile(filePath, new Uint8Array(bytes), { flag: "wx" })
+    try {
+      await writeFile(filePath, new Uint8Array(bytes), { flag: "wx", mode: 0o600 })
+    } catch { throw Error("Workbook export unavailable") }
     return true
   })
   registerRecruiter()
@@ -409,9 +433,8 @@ function registerRecruiter() {
           const run = journal.owner(key)
           const history = localHistory(db)
           const id = run && history.find(`workbook:${run}`)
-          if (!id) return
           const complete = result.state === "verified"
-          history.record(id, { modules: [{ name: input.name, total: creation.questions.length, outcome: result }],
+          if (id) history.record(id, { modules: [{ name: input.name, total: creation.questions.length, outcome: result }],
             verified: complete ? creation.questions.length : 0, complete })
           if (complete) journal.complete(fingerprint)
         })

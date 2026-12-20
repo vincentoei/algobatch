@@ -1,10 +1,11 @@
+import { lifetime } from "./retention.js"
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import type { RunInput } from "./preload.cjs"
 import type { Identity } from "./recruiter.cjs"
 import type { Sheet } from "./workbook.js"
 
-export const retention = 7 * 86400000
+export const retention = lifetime("recovery")
 
 // Keep the workbook and Answer Keys out of the journal. Even before expiry the
 // recruiter must supply the matching source. The plan is checked separately.

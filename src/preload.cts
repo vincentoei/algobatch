@@ -1,3 +1,4 @@
+import type { LocalCategory, LocalCounts } from "./retention.js"
 import type { HistoryItem } from "./run-history.js"
 import type { AssemblyInput, AssessmentEvidence } from "./assessment.js"
 import type { Sheet } from "./workbook.js"
@@ -41,6 +42,7 @@ const runHistory = {
 contextBridge.exposeInMainWorld("runHistory", runHistory)
 
 const preferences = {
+  localData: (clear?: LocalCategory): Promise<LocalCounts> => ipcRenderer.invoke("local-data", clear),
   durationThreshold: (minutes?: number | null): Promise<number | null> => ipcRenderer.invoke("duration:threshold", minutes),
   readLanguage: (): Promise<Language> => ipcRenderer.invoke("language:read"),
   saveLanguage: (language: Language): Promise<void> => ipcRenderer.invoke("language:save", language),

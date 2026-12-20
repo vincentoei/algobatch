@@ -2,24 +2,24 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs"
 import type { Cookie } from "playwright-core"
 import type { Identity } from "./recruiter.cjs"
 
-type SecureStorage = {
+export type SecureStorage = {
   isEncryptionAvailable(): boolean
   getSelectedStorageBackend(): string
   encryptString(value: string): Buffer
   decryptString(data: Buffer): string
 }
 
+export function secureStorageAvailable(storage: SecureStorage) {
+  return storage.isEncryptionAvailable() && (process.platform !== "linux"
+    || !["basic_text", "unknown"].includes(storage.getSelectedStorageBackend()))
+}
+
 export class SessionStore {
   constructor(private file: string, private storage: SecureStorage) {}
 
-  private available() {
-    return this.storage.isEncryptionAvailable() && (process.platform !== "linux"
-      || !["basic_text", "unknown"].includes(this.storage.getSelectedStorageBackend()))
-  }
-
   read(expected: Identity): Cookie[] {
     try {
-      if (this.available()) {
+      if (secureStorageAvailable(this.storage)) {
         const saved = JSON.parse(this.storage.decryptString(readFileSync(this.file)))
         if (saved.account === expected.account && saved.organization === expected.organization) return saved.cookies
       }
@@ -32,7 +32,7 @@ export class SessionStore {
   save(identity: Identity, cookies: Cookie[]) {
     this.clear()
     try {
-      if (cookies.length && this.available()) {
+      if (cookies.length && secureStorageAvailable(this.storage)) {
         const encrypted = this.storage.encryptString(JSON.stringify({ ...identity, cookies }))
         writeFileSync(this.file, encrypted, { mode: 0o600, flag: "wx" })
       }

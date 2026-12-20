@@ -3,7 +3,7 @@ import { AutomationPreview } from "./automation-preview"
 import { PresetPicker } from "./presets"
 import { RolePicker } from "./roles"
 import { fixes } from "./workbook-validation"
-import { useReducer, useRef, useState } from "react"
+import { useEffect, useReducer, useRef, useState } from "react"
 import template from "../docs/algobatch-template.xlsx?url&inline"
 import sample from "../docs/algobatch-sample.xlsx?url&inline"
 import { Button } from "./components/ui/button"
@@ -15,14 +15,14 @@ const messages = {
     essay: "For Essay, choose Paragraph, File Upload, Paragraph + File Upload or Whiteboard alone. Availability depends on Algobash.",
     ai: "Blank AI Scoring means None.",
     guidance: "For Hints, enter one hint per line. For Custom Prompt, enter grading instructions. Leave AI Guidance blank for None or Default.",
-    retention: "Confirmed edits are saved locally for 7 days. Reopen the unchanged original to resume.",
+    retention: "With secure storage, confirmed edits are saved locally for 7 days. Reopen the unchanged original to resume.",
     paused: "Recovery data deleted. Autosave is off until you reopen the workbook. Export a copy to keep your edits.",
     resume: "Resume changes", found: "This workbook has saved changes on this device. Review them again before approval.",
     savingDraft: "Saving changes on this device…",
     savedDraft: "Changes saved on this device for 7 days. Reopen the unchanged original to resume.",
     deleteDraft: "Delete recovery data", confirm: "Confirm deletion",
     deleteHelp: "Delete the saved changes for this workbook? Export a copy first to keep your work.",
-    saveError: "Local recovery failed. Your edits are still open. Export a copy before closing.",
+    saveError: "Could not save edits securely. Your edits are still open. Export a copy before closing.",
     readError: "Could not load saved changes. Reopen the original to retry or export a copy of any new edits.",
     deleteError: "Could not delete recovery data. Try again.",
     availability: "Offline preview. Check difficulty and randomization availability in Algobash before using these settings.",
@@ -33,6 +33,8 @@ const messages = {
     rename: "Use this sheet", repair: "Repair sheet",
     help: "Select an issue or cell to edit its value.", apply: "Apply correction", cancel: "Cancel",
     next: "Continue", back: "Back to validation", approve: "Approve workbook", approved: "Workbook approved",
+    completed: "Run complete. Save your corrected workbook before clearing the open workbook and its saved edits.",
+    exportClear: "Export and clear workbook", discard: "Clear without exporting",
     download: "Export copy", saved: "Copy saved.", failed: "Could not save. Choose a new .xlsx filename.",
     minutes: "Minutes", questions: "Questions", unknown: "Incomplete", review: "Review this workbook offline. Approval only applies to these values and makes no changes in Algobash.",
     row: "Row", title: "Workbook preview", assessment: "Assessment and modules",
@@ -52,14 +54,14 @@ const messages = {
     essay: "Untuk Essay, pilih Paragraph, File Upload, Paragraph + File Upload, atau Whiteboard saja. Ketersediaan bergantung pada Algobash.",
     ai: "AI Scoring yang kosong berarti None.",
     guidance: "Untuk Hints, masukkan satu petunjuk per baris. Untuk Custom Prompt, masukkan instruksi penilaian. Kosongkan AI Guidance untuk None atau Default.",
-    retention: "Perubahan yang diterapkan tersimpan secara lokal selama 7 hari. Buka kembali berkas asli yang belum diubah untuk melanjutkan.",
+    retention: "Jika penyimpanan aman tersedia, perubahan tersimpan secara lokal selama 7 hari. Buka kembali berkas asli yang belum diubah untuk melanjutkan.",
     paused: "Data pemulihan dihapus. Simpan otomatis nonaktif hingga buku kerja dibuka kembali. Ekspor salinan untuk menyimpan perubahan.",
     resume: "Pulihkan perubahan", found: "Perubahan buku kerja ini tersimpan di perangkat ini. Tinjau kembali sebelum menyetujui.",
     savingDraft: "Menyimpan perubahan di perangkat ini…",
     savedDraft: "Perubahan tersimpan di perangkat ini selama 7 hari. Buka kembali berkas asli yang belum diubah untuk melanjutkan.",
     deleteDraft: "Hapus data pemulihan", confirm: "Konfirmasi penghapusan",
     deleteHelp: "Hapus perubahan yang tersimpan untuk buku kerja ini? Ekspor salinan dahulu untuk menyimpan pekerjaan Anda.",
-    saveError: "Pemulihan lokal gagal. Perubahan masih terbuka. Ekspor salinan sebelum menutup aplikasi.",
+    saveError: "Perubahan gagal disimpan dengan aman. Perubahan masih terbuka. Ekspor salinan sebelum menutup aplikasi.",
     readError: "Perubahan tersimpan tidak dapat dimuat. Buka kembali berkas asli atau ekspor salinan perubahan baru.",
     deleteError: "Data pemulihan gagal dihapus. Coba lagi.",
     availability: "Pratinjau luring. Periksa ketersediaan tingkat kesulitan dan pengacakan di Algobash sebelum menggunakan pengaturan ini.",
@@ -70,6 +72,8 @@ const messages = {
     rename: "Gunakan lembar ini", repair: "Perbaiki lembar",
     help: "Pilih masalah atau sel untuk mengedit nilainya.", apply: "Terapkan koreksi", cancel: "Batal",
     next: "Lanjutkan", back: "Kembali ke validasi", approve: "Setujui buku kerja", approved: "Buku kerja disetujui",
+    completed: "Proses selesai. Simpan hasil koreksi sebelum menghapus buku kerja yang terbuka dan perubahan tersimpan.",
+    exportClear: "Ekspor dan hapus buku kerja", discard: "Hapus tanpa mengekspor",
     download: "Ekspor salinan", saved: "Salinan tersimpan.", failed: "Gagal menyimpan. Pilih nama berkas baru dengan ekstensi .xlsx.",
     minutes: "Menit", questions: "Soal", unknown: "Belum lengkap", review: "Tinjau buku kerja secara luring. Persetujuan hanya berlaku untuk nilai ini dan tidak mengubah apa pun di Algobash.",
     row: "Baris", title: "Pratinjau buku kerja", assessment: "Asesmen dan modul",
@@ -87,7 +91,10 @@ const messages = {
   },
 }
 
-export function WorkbookImport({ active, language, action, verified }: { verified: boolean, active: boolean, language: Language, action: string }) {
+export function WorkbookImport({ active, language, action, verified, recoveryVersion, running, setRunning }: {
+  recoveryVersion: number, verified: boolean, active: boolean, language: Language, action: string
+  running: boolean, setRunning: (value: boolean) => void
+}) {
   const t = messages[language]
   const picker = useRef<HTMLInputElement>(null)
   const [loading, setLoading] = useState(false)
@@ -99,7 +106,7 @@ export function WorkbookImport({ active, language, action, verified }: { verifie
   const [confirmDelete, setConfirmDelete] = useState(false)
   const latest = useRef(0)
   const [failed, setFailed] = useState(false)
-  const [running, setRunning] = useState(false)
+  const [completed, setCompleted] = useState(false)
   const [review, setReview] = useState(false)
   const [approved, setApproved] = useState(false)
   const [save, setSave] = useState<"saving" | "saved" | "failed">()
@@ -107,6 +114,20 @@ export function WorkbookImport({ active, language, action, verified }: { verifie
   const [repair, setRepair] = useState<{ sheet: string, code: "missing" | "extra" }>()
   const [value, setEditorValue] = useState("")
   const [versionBase, setVersionBase] = useState<string>()
+  useEffect(() => {
+    if (recoveryVersion) recoveryCleared()
+  }, [recoveryVersion])
+
+  function recoveryCleared() {
+    latest.current++
+    setConfirmDelete(false)
+    if (pending) {
+      setDraft(pending.original)
+      setPending(undefined)
+      setRecovery(undefined)
+    } else if (draft) setRecovery("paused")
+  }
+
   function setValue(next: string) {
     setVersionBase(undefined)
     setEditorValue(next)
@@ -188,13 +209,7 @@ export function WorkbookImport({ active, language, action, verified }: { verifie
     try {
       await window.workbook.deleteChanges(fingerprint)
       if (sequence !== latest.current) return
-      if (pending) {
-        setDraft(pending.original)
-        setPending(undefined)
-        setRecovery(undefined)
-      } else {
-        setRecovery("paused")
-      }
+      recoveryCleared()
     } catch {
       if (sequence === latest.current) setRecovery("deleteError")
     } finally {
@@ -210,11 +225,33 @@ export function WorkbookImport({ active, language, action, verified }: { verifie
     setEditing({ sheet, row, field, address })
   }
 
+  async function clearCompleted() {
+    setLoading(true)
+    try {
+      if (!fingerprint) throw Error()
+      await window.workbook.deleteChanges(fingerprint)
+      latest.current++
+      setRecovery(undefined)
+      setConfirmDelete(false)
+      setFingerprint("")
+      setDraft(undefined)
+      setValue("")
+      finishEdit()
+      setReview(false)
+      setCompleted(false)
+    } catch {
+      setRecovery("deleteError")
+    } finally {
+      setLoading(false)
+    }
+  }
+
   async function download() {
     setSave("saving")
     try {
       const saved = await window.workbook.saveCopy(await draft!.exportCopy())
       setSave(saved ? "saved" : undefined)
+      if (saved && completed) await clearCompleted()
     } catch {
       setSave("failed")
     }
@@ -270,8 +307,8 @@ export function WorkbookImport({ active, language, action, verified }: { verifie
         try {
           const digest = await crypto.subtle.digest("SHA-256", bytes)
           const key = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("")
-          const data = await window.workbook.readChanges(key)
           setFingerprint(key)
+          const data = await window.workbook.readChanges(key)
           if (data) {
             setPending({ original, bytes })
             return
@@ -302,7 +339,7 @@ export function WorkbookImport({ active, language, action, verified }: { verifie
       </div>
       {!pending && !recovery && !review && <p className="mt-3 text-sm text-slate-600">{t.retention}</p>}
       {failed && <p role="alert">{t.unreadable}</p>}
-      {(pending || recovery) && (
+      {!completed && (pending || recovery) && (
         <div className="mt-4 space-y-2 rounded-lg bg-slate-50 p-3 text-sm">
           {pending && <p>{t.found}</p>}
           {recovery && <p role={recovery.endsWith("Error") ? "alert" : undefined}>{t[recovery]}</p>}
@@ -335,7 +372,7 @@ export function WorkbookImport({ active, language, action, verified }: { verifie
               <p>{t.guidance}</p>
             </aside>
           )}
-          {review && <AutomationPreview onRunning={setRunning} verified={verified && active} draft={draft} language={language} />}
+          {review && <AutomationPreview key={recoveryVersion} onComplete={() => { setCompleted(true); setConfirmDelete(false) }} onRunning={setRunning} verified={verified && active} draft={draft} language={language} />}
           {review && !verified && draft.canApplyPreset && <p className="text-sm text-amber-900">{t.availability}</p>}
           {assessment && (
             <p className="font-medium">
@@ -343,7 +380,16 @@ export function WorkbookImport({ active, language, action, verified }: { verifie
             </p>
           )}
           <p className="font-medium">{t.questions} · {questions}　{t.minutes} · {draft.minutes ?? t.unknown}</p>
-          <div className="flex flex-wrap items-center gap-3">
+          {completed ? <div className="space-y-3 rounded-lg bg-teal-50 p-4">
+            <p>{t.completed}</p>
+            <Button disabled={loading || save === "saving"} onClick={download}>{t.exportClear}</Button>
+            {confirmDelete ? <>
+              <Button disabled={loading || save === "saving"} onClick={clearCompleted}>{t.confirm}</Button>
+              <Button variant="ghost" onClick={() => setConfirmDelete(false)}>{t.cancel}</Button>
+            </> : <Button variant="ghost" disabled={loading || save === "saving"} onClick={() => setConfirmDelete(true)}>{t.discard}</Button>}
+            {save === "failed" && <p role="alert">{t.failed}</p>}
+            {recovery === "deleteError" && <p role="alert">{t.deleteError}</p>}
+          </div> : <div className="flex flex-wrap items-center gap-3">
             {review ? (
               <>
                 <Button variant="ghost" disabled={running} onClick={() => setReview(false)}>{t.back}</Button>
@@ -355,7 +401,7 @@ export function WorkbookImport({ active, language, action, verified }: { verifie
             <Button disabled={!preview?.ok || !!editing || save === "saving"} onClick={download}>{t.download}</Button>
             {save === "saved" && <span role="status">{t.saved}</span>}
             {save === "failed" && <span role="alert">{t.failed}</span>}
-          </div>
+          </div>}
         </div>
       )}
       {repair && draft && (

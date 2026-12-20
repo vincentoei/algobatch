@@ -325,6 +325,37 @@ inputs when imported. **Delete recovery data** removes the local changes for
 this workbook and pauses autosave for the open draft. The original file
 and exported copies stay unchanged.
 
+### Clear local data
+
+When a Run finishes, choose **Export and clear workbook** to save the
+corrected values to a new file and remove the open draft and saved edits.
+Cancelling the save dialog or a failed save leaves the draft available.
+To discard it, choose **Clear without exporting** and confirm.
+
+**Settings → On this device** shows counts and lets you delete each category
+separately. Removing recovery data clears saved edits and Run choices across
+workbooks. Export open edits first. This pauses autosave for the open draft.
+Resume interrupted work with the matching input and review choices again.
+Module identifiers and duplicate prevention records survive these actions.
+Original files, downloads and Algobash records stay untouched.
+
+Cleanup runs on launch and hourly. Recovery expires after seven days and
+Run History after 90 days since the last update. Routine screenshots, traces
+and technical log files are disabled. Cleanup recognizes only numbered
+`failure-<number>.png` and `technical-<number>.log` files in the app profile's
+`diagnostics` directory. These expire seven and fourteen days after their
+last modification, respectively.
+
+Autosave requires OS-backed encryption. If secure storage is unavailable
+(including Linux with only the basic text backend), new edits stay in
+memory. **Export copy** before closing to keep them. Enable or unlock the
+OS keyring to resume secure autosave on the next edit.
+
+Cleanup encrypts older plaintext edits when secure storage is available,
+without extending their seven-day deadline. Until then, older edits remain
+available for recovery or manual deletion. Follow your organization's
+device and retention policies.
+
 ## Open a build
 
 Use the artifact for your operating system. These development builds are unsigned.
