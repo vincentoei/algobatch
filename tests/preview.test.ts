@@ -627,3 +627,41 @@ test("Run recovery needs the same operator, organization and fresh workbook afte
   expect(restart.begin(identity, sheets, input)).not.toBe(original)
   db.close()
 })
+
+test("the previous desktop can write after a Run upgrade without losing checkpoint ownership", async () => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const { RunJournal } = await import("../src/run-journal")
+  const db = new DatabaseSync(":memory:")
+  try {
+    // The first recovery build stored ownership directly on the shared table.
+    db.exec(`CREATE TABLE module_creation (
+      target TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, stage TEXT NOT NULL, url TEXT, run_id INTEGER
+    );
+    INSERT INTO module_creation VALUES ('saved', 'approved', 'verified', 'editor', 1),
+      ('legacy', 'prior', 'intent', NULL, NULL)`)
+    const journal = new RunJournal(db)
+    const oldInsert = db.prepare("INSERT OR IGNORE INTO module_creation VALUES (?, ?, 'intent', NULL)")
+    expect(oldInsert.run("saved", "prior").changes).toBe(0)
+    expect(oldInsert.run("legacy", "prior").changes).toBe(0)
+    expect(oldInsert.run("other", "prior").changes).toBe(1)
+    expect(journal.attempts(1)).toEqual([{ target: "saved", stage: "verified", url: "editor" }])
+    expect(new RunJournal(db).attempts(1)).toEqual(journal.attempts(1))
+  } finally { db.close() }
+})
+
+test("a rollback preserves duplicate protection and keeps older desktop writes separate from this Run", async () => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const { RunJournal } = await import("../src/run-journal")
+  const db = new DatabaseSync(":memory:")
+  try {
+    const journal = new RunJournal(db)
+    const id = journal.begin(workspace().identity, [], { fingerprint: "approved" })
+    journal.recordIntent(id, "original", "approved")
+    const oldInsert = db.prepare("INSERT OR IGNORE INTO module_creation VALUES (?, ?, 'intent', NULL)")
+    expect(oldInsert.run("original", "different").changes).toBe(0)
+    expect(oldInsert.run("other", "approved").changes).toBe(1)
+    const upgraded = new RunJournal(db)
+    expect(() => upgraded.recordIntent(id, "other", "approved")).toThrow()
+    expect(upgraded.attempts(id)).toEqual([{ target: "original", stage: "intent", url: null }])
+  } finally { db.close() }
+})

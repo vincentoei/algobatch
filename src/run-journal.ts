@@ -12,14 +12,55 @@ function source({ account, organization }: Identity, sheets: Sheet[]) {
   return createHash("sha256").update(JSON.stringify([account, organization, sheets])).digest("hex")
 }
 
+// Earlier desktops use a positional four-value INSERT. Keep that table stable.
+export function ensureCreationTable(db: DatabaseSync) {
+  db.exec(`CREATE TABLE IF NOT EXISTS module_creation (
+    target TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, stage TEXT NOT NULL, url TEXT
+  )`)
+}
+
+function transaction(db: DatabaseSync, write: () => void) {
+  db.exec("BEGIN IMMEDIATE")
+  try {
+    write()
+    db.exec("COMMIT")
+  } catch (error) {
+    db.exec("ROLLBACK")
+    throw error
+  }
+}
+
 export class RunJournal {
   constructor(private db: DatabaseSync, private now = Date.now()) {
-    db.exec(`CREATE TABLE IF NOT EXISTS workbook_runs (
+    ensureCreationTable(db)
+    db.exec(`CREATE TABLE IF NOT EXISTS run_modules (
+      target TEXT PRIMARY KEY REFERENCES module_creation(target) ON DELETE CASCADE, run_id INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS workbook_runs (
       id INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL, source TEXT NOT NULL, state TEXT NOT NULL, choices TEXT, expires INTEGER
     );
     CREATE UNIQUE INDEX IF NOT EXISTS current_approval ON workbook_runs(fingerprint)
       WHERE state IN ('active','paused')`)
+    // Preserve checkpoints from the initial five-column recovery build.
+    if (db.prepare("PRAGMA table_info(module_creation)").all().some(row => row.name === "run_id")) {
+      transaction(db, () => db.exec(`INSERT INTO run_modules (target, run_id)
+        SELECT target, run_id FROM module_creation WHERE run_id IS NOT NULL;
+        ALTER TABLE module_creation DROP COLUMN run_id`))
+    }
     db.prepare("UPDATE workbook_runs SET choices = NULL WHERE choices IS NOT NULL AND expires <= ?").run(now)
+  }
+
+  attempts(id: number) {
+    return this.db.prepare(`SELECT target, stage, url FROM module_creation
+      JOIN run_modules USING (target) WHERE run_id = ?`).all(id)
+  }
+
+  recordIntent(id: number, target: string, fingerprint: string) {
+    transaction(this.db, () => {
+      this.db.prepare("INSERT INTO module_creation (target, fingerprint, stage) VALUES (?, ?, 'intent')")
+        .run(target, fingerprint)
+      this.db.prepare("INSERT INTO run_modules (target, run_id) VALUES (?, ?)").run(target, id)
+    })
   }
 
   find(identity: Identity, sheets: Sheet[]) {

@@ -1,4 +1,4 @@
-import { RunJournal, retention } from "./run-journal.js"
+import { RunJournal, retention, ensureCreationTable } from "./run-journal.js"
 import { assessmentControls } from "./assessment-controls.js"
 import { assemblyPlan, type Assembly, type AssessmentEvidence } from "./assessment.js"
 import { approvedFields, editorId } from "./editor.cjs"
@@ -204,15 +204,6 @@ function creationKey(organization: string, name: string) {
   return JSON.stringify([organization, "Multiple Choice", moduleNameKey(name)])
 }
 
-function ensureCreationTable(db: DatabaseSync) {
-  db.exec(`CREATE TABLE IF NOT EXISTS module_creation (
-    target TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, stage TEXT NOT NULL, url TEXT, run_id INTEGER
-  )`)
-  if (!db.prepare("PRAGMA table_info(module_creation)").all().some(row => row.name === "run_id")) {
-    db.exec("ALTER TABLE module_creation ADD COLUMN run_id INTEGER")
-  }
-}
-
 async function workbookWorkspace(recruiter: Recruiter, names?: string[]) {
   if (names !== undefined && (!Array.isArray(names) || names.some(name => typeof name !== "string"))) throw Error()
   const live = withCreationStages(await recruiter.creationWorkspace())
@@ -318,12 +309,10 @@ function registerRecruiter() {
       if (command === "recovery") {
         const status = await recruiter.check()
         if (status.state !== "verified" || status.identity.account !== process.env.ALGOBATCH_OPERATOR) return null
-        return withRecovery((db, journal) => {
+        return withRecovery((_, journal) => {
           const run = journal.find(status.identity, input)
           if (!run?.expired) return run
-          ensureCreationTable(db)
-          const ids = db.prepare("SELECT url FROM module_creation WHERE run_id = ? AND url IS NOT NULL")
-            .all(run.id).map(row => editorId(String(row.url)))
+          const ids = journal.attempts(run.id).filter(row => row.url).map(row => editorId(String(row.url)))
           return { ...run, ids }
         })
       }
@@ -388,10 +377,10 @@ function registerRecruiter() {
         const allocated = new Map<string, string>()
         const attempts = new Map<string, { stage: string, url?: string }>()
         if (input.resume) {
-          withRecovery((db, journal) => {
+          withRecovery((_, journal) => {
             const run = journal.find(live.identity, sheets)
             if (run?.fingerprint !== fingerprint) throw Error()
-            for (const row of db.prepare("SELECT * FROM module_creation WHERE run_id = ?").all(run.id)) {
+            for (const row of journal.attempts(run.id)) {
               const url = typeof row.url === "string" ? row.url : undefined
               attempts.set(String(row.target), { url, stage: String(row.stage) })
               if (url) allocated.set(editorId(url)!, JSON.parse(String(row.target))[2])
@@ -471,14 +460,12 @@ function registerRecruiter() {
             let restoring = false
             item.outcome = pendingAttempt ?? await recruiter.run(creation, operation ?? {
               kind: "create", existing, weighted: !!live.reference,
-              intent: () => withDatabase(db => {
-                db.prepare("INSERT INTO module_creation (target, fingerprint, stage, run_id) VALUES (?, ?, 'intent', ?)")
-                  .run(key, fingerprint, runId)
-              }),
+              intent: () => withRecovery((_, journal) => journal.recordIntent(runId, key, fingerprint)),
               blockedBeforeClick: () => withDatabase(db => {
                 // Only a confirmed non-click can release this intent. An
                 // uncertain dispatch must still prevent duplicate creation.
-                db.prepare("DELETE FROM module_creation WHERE target = ? AND fingerprint = ? AND stage = 'intent' AND url IS NULL AND run_id = ?")
+                db.prepare(`DELETE FROM module_creation WHERE target = ? AND fingerprint = ? AND stage = 'intent'
+                  AND url IS NULL AND target IN (SELECT target FROM run_modules WHERE run_id = ?)`)
                   .run(key, fingerprint, runId)
               }),
             }, (stage, url) => {
@@ -502,7 +489,8 @@ function registerRecruiter() {
             item.outcome = { state: error instanceof WorkspaceBlock ? error.state : "error" }
           }
           if (prior?.stage === "verified" && item.outcome?.state === "difference") {
-            withDatabase(db => db.prepare("UPDATE module_creation SET stage = 'changed' WHERE target = ? AND run_id = ?")
+            withDatabase(db => db.prepare(`UPDATE module_creation SET stage = 'changed' WHERE target = ?
+              AND target IN (SELECT target FROM run_modules WHERE run_id = ?)`)
               .run(key, runId))
           }
           if (!item.outcome || (prior && item.outcome.state !== "verified") ||
