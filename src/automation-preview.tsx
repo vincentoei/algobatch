@@ -1,3 +1,4 @@
+import { aiWarning } from "./essay-settings"
 import { assessmentCopy } from "./assessment-builder"
 import { indonesianControls } from "./assessment-controls"
 import { AssessmentSettingsForm, SelectionReview } from "./assessment-settings-form"
@@ -12,6 +13,7 @@ import { fixes } from "./workbook-validation"
 
 const copy = {
   en: {
+    aiFormat: "Check the organization again with the requested response format selected in Algobash to verify AI availability.",
     rejected: "Module rejected. Check the record and correct the workbook before creating a revision.",
     quota: "Quota reached. Ask your administrator to check available capacity.",
     subscription: "Subscription expired or unavailable. Contact your administrator.",
@@ -43,6 +45,7 @@ const copy = {
     help: "Resolve missing or unsupported values in the workbook. Unverified controls block approval.",
   },
   id: {
+    aiFormat: "Periksa kembali organisasi dengan format jawaban yang diminta dipilih di Algobash untuk memastikan ketersediaan AI.",
     rejected: "Modul ditolak. Periksa modul dan perbaiki buku kerja sebelum membuat revisi.",
     quota: "Kuota habis. Minta administrator memeriksa kapasitas yang tersedia.",
     subscription: "Langganan berakhir atau tidak tersedia. Hubungi administrator.",
@@ -262,7 +265,14 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
           {item.settings && <Settings language={language} fields={item.settings} />}
           {item.selection && <SelectionReview {...{ language, review, change }} live={plan.workspace} {...item.selection} />}
           {item.settings?.Type?.trim() === "Essay" && item.questions.map((question, i) =>
-            <Settings key={i} language={language} fields={{ Format: question.Format, "AI Scoring": question["AI Scoring"] }} />)}
+            <div key={i}>
+              <Settings language={language} fields={{ Format: question.Format, "AI Scoring": question["AI Scoring"],
+                "AI Guidance": question["AI Guidance"] }} />
+              {question["AI Scoring"].trim() !== "None" && <>
+                <p>{aiWarning[language]}</p>
+                {plan.workspace.essayAI?.format !== question.Format.trim() && <p>{t.aiFormat}</p>}
+              </>}
+            </div>)}
           {!!item.matches.length && <label className="block">{t.existing}
             <select className="ml-2 max-w-full rounded border p-2" value={choice?.key ?? ""}
               onChange={event => choose(event.target.value ? { action: "reuse", key: event.target.value } : undefined)}>

@@ -2013,7 +2013,19 @@ if (sessionStorage.mode === "preview") {
   }
   if (sessionStorage.essay) {
     choice.insertAdjacentHTML("afterend", '<button>Esai dan Papan Tulis</button>' +
-      '<select aria-label="Format"><option>Paragraph</option></select><select aria-label="AI Scoring"><option>None</option></select>')
+      '<select aria-label="Format"><option>Paragraph</option><option>File Upload</option><option>Paragraph + File Upload</option><option>Whiteboard</option></select>' +
+      '<select aria-label="AI Scoring"><option>None</option><option>Default</option><option>Hints</option><option>Custom Prompt</option></select>' +
+      '<textarea aria-label="AI Guidance"></textarea>')
+    const whiteboard = document.querySelector('[aria-label="Format"]').lastElementChild
+    if (sessionStorage.essay === "ARIA-disabled Whiteboard") whiteboard.setAttribute("aria-disabled", "true")
+    if (sessionStorage.essay === "hidden Whiteboard group") {
+      whiteboard.outerHTML = '<optgroup hidden label="Unavailable"><option>Whiteboard</option></optgroup>'
+    }
+    const guidance = document.querySelector('[aria-label="AI Guidance"]')
+    if (sessionStorage.essay === "read-only guidance") guidance.readOnly = true
+    if (sessionStorage.essay === "aria readonly") guidance.setAttribute("aria-readonly", "true")
+    if (sessionStorage.essay === "short guidance") guidance.maxLength = 5
+    if (sessionStorage.essay === "Hints") document.querySelector('[aria-label="Format"]').value = "Paragraph + File Upload"
     choice.nextSibling.onclick = () => {
       sessionStorage.creates = Number(sessionStorage.creates || 0) + 1
       location.href = "/modules/edit?moduleId=essay-" + sessionStorage.creates
@@ -2031,12 +2043,24 @@ if (sessionStorage.mode === "preview") {
       '<button type=button onclick="jobs.showModal()">Positions</button><output aria-label="Positions"></output>' +
       '<iframe hidden title="Rich Text Area"></iframe><iframe title="Rich Text Area"></iframe>' +
       formats.map(key => '<input type=checkbox aria-label="'+key+'">').join("") +
+      '<textarea hidden aria-label="AI Guidance"></textarea>' +
       '<button type=button id=save>Simpan</button></form>' +
       '<dialog id=jobs aria-label="Positions"><label><input type=checkbox>BA</label><button>Simpan</button></dialog>')
     const form = document.querySelector("form")
     const body = form.querySelector("iframe:not([hidden])").contentDocument.body
     body.contentEditable = "true"
     const fields = [...form.querySelectorAll("input,textarea,select,output")]
+    const mode = form.querySelector('[aria-label="AI Scoring"]')
+    const guidance = form.querySelector('[aria-label="AI Guidance"]')
+    if (sessionStorage.essay === "disabled editor mode") mode.lastElementChild.setAttribute("aria-disabled", "true")
+    mode.onchange = () => guidance.hidden = !["Hints", "Custom Prompt"].includes(mode.value)
+    for (const name of ["Submit answer", "Grade"]) {
+      const button = document.createElement("button")
+      button.type = "button"
+      button.textContent = name
+      button.onclick = () => sessionStorage.forbidden = name
+      form.append(button)
+    }
     if (sessionStorage.saves && !saved) {
       if (sessionStorage.essay === "image") body.innerHTML = "<p><img alt='Existing content'></p>"
       if (sessionStorage.essay === "conflict") body.innerText = "Another prompt"
@@ -2060,6 +2084,10 @@ if (sessionStorage.mode === "preview") {
       body.innerText = saved.prompt
       body.style.whiteSpace = "pre-wrap"
       for (const field of fields) field[field.type === "checkbox" ? "checked" : "value"] = saved[field.ariaLabel]
+      mode.onchange()
+      if (sessionStorage.essay === "missing guidance") guidance.remove()
+      if (sessionStorage.essay === "changed guidance") guidance.value = "Different"
+      if (sessionStorage.essay === "changed mode") mode.value = "Default"
       if (sessionStorage.essay === "drift") form.querySelector('[aria-label="File Upload"]').checked = true
     }
     jobs.querySelector("button").onclick = () => {
@@ -2218,12 +2246,12 @@ if (sessionStorage.mode === "preview") {
 </script>`
 
 async function essayModule(info: import("@playwright/test").TestInfo, scenario: string,
-  check: (page: Page, desktop: ElectronApplication) => Promise<void>) {
+  check: (page: Page, desktop: ElectronApplication) => Promise<void>, response = ["Paragraph"]) {
   const book = new ExcelJS.Workbook()
   await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
   book.getWorksheet("Modules")!.getRow(4).values =
     ["M", scenario === "other run" ? "Essay 22" : "Essay 21", "New", "Essay", "", "", "", 20, "English", "Easy", "Logic", "BA", "", "", "Sample", "Explain why"]
-  book.getWorksheet("Essay")!.getRow(4).values = ["M", "Explain λ\n  x < y", "Paragraph"]
+  book.getWorksheet("Essay")!.getRow(4).values = ["M", "Explain λ\n  x < y", ...response]
   const path = info.outputPath("essay.xlsx")
   await book.xlsx.writeFile(path)
   await withDesktop(info.outputPath("profile"), async (page, desktop) => {
@@ -2231,7 +2259,7 @@ async function essayModule(info: import("@playwright/test").TestInfo, scenario: 
     await connectPreview(page, desktop)
     await changeDashboard(desktop, 'sessionStorage.essay = ' + JSON.stringify(scenario))
     const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 6000 })
-    const id = scenario === "conflict"
+    const id = scenario === "conflict" || scenario === "Hints"
     if (id) {
       await click("Settings")
       await page.getByLabel("Display language").selectOption("id")
@@ -2241,9 +2269,88 @@ async function essayModule(info: import("@playwright/test").TestInfo, scenario: 
     await page.locator('input[type=file]').setInputFiles(path)
     await click(id ? "Lanjutkan" : "Continue")
     await click(id ? "Periksa organisasi" : "Check organization")
+    if (response[1]) {
+      await expect(page.locator("fieldset").getByText(id ? /bahasa yang sama.*kredit/ : /same language.*credits/)).toBeVisible()
+      if (response[2]) await expect(page.locator("fieldset").getByText(response[2], { exact: true })).toBeVisible()
+    }
+    if (blockedEssayCases.has(scenario)) return check(page, desktop)
     await click(id ? "Setujui rencana otomatisasi" : "Approve automation plan")
     await click(id ? "Buat dan verifikasi modul" : "Create and verify module")
     await check(page, desktop)
+  })
+}
+
+const blockedEssayCases = new Map([
+  ["ARIA-disabled Whiteboard", "Format"], ["hidden Whiteboard group", "Format"],
+  ["read-only guidance", "AI Guidance"], ["aria readonly", "AI Guidance"],
+  ["short guidance", "AI Guidance"], ["unconfirmed combination", "AI Scoring"],
+])
+
+for (const [scenario, issue] of blockedEssayCases) {
+  test("Extended Essay blocks " + scenario + " before allocation", async ({}, info) => {
+    await essayModule(info, scenario, async (page, desktop) => {
+      await expect(page.getByRole("button", { name: "Approve automation plan" })).toBeDisabled()
+      await expect(page.getByText("Unsupported or unresolved · " + issue, { exact: true })).toBeVisible()
+      await changeDashboard(desktop, 'if (sessionStorage.creates) throw Error("Unexpected creation")')
+    }, issue === "Format" ? ["Whiteboard"] : [scenario === "unconfirmed combination" ? "Paragraph + File Upload" : "Paragraph", "Hints", "Check logic"])
+  })
+}
+
+test("Extended Essay stops before saving if the editor disables the approved mode", async ({}, info) => {
+  await essayModule(info, "disabled editor mode", async (page, desktop) => {
+    await expect(page.getByRole("alert")).toContainText("Could not verify. Check the module in Algobash. · AI Scoring")
+    await changeDashboard(desktop, 'if (sessionStorage.saves || sessionStorage.forbidden) throw Error("Unexpected action")')
+  }, ["Paragraph", "Custom Prompt", "Check logic"])
+})
+
+for (const [scenario, message] of [
+  ["missing guidance", "Could not verify. Check the module in Algobash. · AI Guidance"],
+  ["changed guidance", "AI Guidance · Check logic → Different"],
+  ["changed mode", "AI Scoring · Custom Prompt → Default"],
+]) {
+  test("Extended Essay stops on " + scenario, async ({}, info) => {
+    await essayModule(info, scenario, async (page, desktop) => {
+      await expect(page.getByRole("alert")).toContainText(message, { timeout: 14000 })
+      await expect(page.getByRole("link", { name: "Verified module" })).toHaveCount(0)
+      await changeDashboard(desktop, `{
+        if (sessionStorage.forbidden || sessionStorage.creates !== "1" || sessionStorage.saves !== "1")
+          throw Error("Unexpected action after AI discrepancy")
+      }`)
+    }, ["Paragraph", "Custom Prompt", "Check logic"])
+  })
+}
+
+for (const [mode, guidance] of [
+  ["Default", ""], ["Hints", "First\n  Dampak λ"], ["Custom Prompt", "  Grade <logic>\n    Check examples"],
+]) {
+  test("Extended Essay verifies AI " + mode, async ({}, info) => {
+    await essayModule(info, mode, async (page, desktop) => {
+      await expect(page.getByRole("link", { name: mode === "Hints" ? "Modul terverifikasi" : "Verified module" })).toBeVisible({ timeout: 12000 })
+      await changeDashboard(desktop, `{
+        const saved = JSON.parse(sessionStorage.essayRecord)
+        if (sessionStorage.forbidden || sessionStorage.reloaded !== "?moduleId=essay-1" ||
+          saved["AI Scoring"] !== "${mode}" || saved["AI Guidance"] !== ${JSON.stringify(guidance)})
+          throw Error("Incorrect AI configuration or candidate action")
+      }`)
+    }, [mode === "Hints" ? "Paragraph + File Upload" : "Paragraph", mode, guidance])
+  })
+}
+
+for (const [format, paragraph, file, board] of [
+  ["File Upload", false, true, false],
+  ["Paragraph + File Upload", true, true, false],
+  ["Whiteboard", false, false, true],
+] as const) {
+  test("Extended Essay verifies " + format, async ({}, info) => {
+    await essayModule(info, "confirmed", async (page, desktop) => {
+      await expect(page.getByRole("link", { name: "Verified module" })).toBeVisible()
+      await changeDashboard(desktop, `{
+        const saved = JSON.parse(sessionStorage.essayRecord)
+        if (sessionStorage.reloaded !== "?moduleId=essay-1" || saved.Paragraph !== ${paragraph} ||
+          saved["File Upload"] !== ${file} || saved.Whiteboard !== ${board} || saved["AI Scoring"] !== "None")
+          throw Error("Incorrect response settings")
+      }`)
+    }, [format])
   })
 }
 
