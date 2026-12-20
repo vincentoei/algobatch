@@ -15,27 +15,31 @@ function source({ account, organization }: Identity, sheets: Sheet[]) {
 export class RunJournal {
   constructor(private db: DatabaseSync, private now = Date.now()) {
     db.exec(`CREATE TABLE IF NOT EXISTS workbook_runs (
-      fingerprint TEXT PRIMARY KEY, source TEXT NOT NULL, state TEXT NOT NULL, choices TEXT, expires INTEGER
-    )`)
+      id INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL, source TEXT NOT NULL, state TEXT NOT NULL, choices TEXT, expires INTEGER
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS current_approval ON workbook_runs(fingerprint)
+      WHERE state IN ('active','paused')`)
     db.prepare("UPDATE workbook_runs SET choices = NULL WHERE choices IS NOT NULL AND expires <= ?").run(now)
   }
 
   find(identity: Identity, sheets: Sheet[]) {
-    const row = this.db.prepare(`SELECT fingerprint, choices FROM workbook_runs
+    const row = this.db.prepare(`SELECT id, fingerprint, choices FROM workbook_runs
       WHERE source = ? AND state IN ('active','paused') ORDER BY rowid DESC LIMIT 1`)
       .get(source(identity, sheets))
     if (!row) return null
-    return { fingerprint: String(row.fingerprint), ...(row.choices ? JSON.parse(String(row.choices)) : { expired: true }) }
+    return { id: Number(row.id), fingerprint: String(row.fingerprint), ...(row.choices ? JSON.parse(String(row.choices)) : { expired: true }) }
   }
 
   begin(identity: Identity, sheets: Sheet[], { fingerprint, decisions, review }: RunInput) {
-    this.db.prepare("INSERT INTO workbook_runs VALUES (?, ?, 'active', ?, ?)")
-      .run(fingerprint, source(identity, sheets), JSON.stringify({ decisions, review }), this.now + retention)
+    return Number(this.db.prepare("INSERT INTO workbook_runs VALUES (NULL, ?, ?, 'active', ?, ?)")
+      .run(fingerprint, source(identity, sheets), JSON.stringify({ decisions, review }), this.now + retention).lastInsertRowid)
   }
 
   resume(identity: Identity, sheets: Sheet[], fingerprint: string) {
-    if (!this.db.prepare(`UPDATE workbook_runs SET state = 'active' WHERE fingerprint = ?
-      AND source = ? AND state IN ('active','paused')`).run(fingerprint, source(identity, sheets)).changes) throw Error()
+    const row = this.db.prepare(`UPDATE workbook_runs SET state = 'active' WHERE fingerprint = ?
+      AND source = ? AND state IN ('active','paused') RETURNING id`).get(fingerprint, source(identity, sheets))
+    if (!row) throw Error()
+    return Number(row.id)
   }
 
   interrupt(fingerprint: string, action: "paused" | "cancelled") {
@@ -43,14 +47,14 @@ export class RunJournal {
       WHERE fingerprint = ? AND state IN ('active','paused')`).run(action, action, fingerprint).changes === 1
   }
 
-  boundary(fingerprint: string) {
-    const state = this.db.prepare("SELECT state FROM workbook_runs WHERE fingerprint = ?").get(fingerprint)?.state
+  boundary(id: number) {
+    const state = this.db.prepare("SELECT state FROM workbook_runs WHERE id = ?").get(id)?.state
     if (state === "active") return
     if (state === "paused" || state === "cancelled") return state
     throw Error()
   }
 
   complete(fingerprint: string) {
-    this.db.prepare("UPDATE workbook_runs SET state = 'complete', choices = NULL WHERE fingerprint = ?").run(fingerprint)
+    this.db.prepare("UPDATE workbook_runs SET state = 'complete', choices = NULL WHERE fingerprint = ? AND state = 'active'").run(fingerprint)
   }
 }

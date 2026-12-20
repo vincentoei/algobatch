@@ -34,11 +34,11 @@ export function approvedFields({ settings, questions }: Creation) {
   return { questions: settings.Type.trim() === "Essay" ? [] : questions.map(questionFields), jobs }
 }
 
-type Operation =
-  | { kind: "create", existing: Set<string>, weighted: boolean, allocate: () => Promise<boolean>, blockedBeforeClick: () => void }
+export type ModuleOperation =
+  | { kind: "create", existing: Set<string>, weighted: boolean, intent: () => void, blockedBeforeClick: () => void }
   | { kind: "reconcile", url: string, weighted: boolean, restore?: boolean }
 
-export async function runModule(page: Page, creation: Creation, operation: Operation,
+export async function runModule(page: Page, creation: Creation, operation: ModuleOperation, allocate: () => Promise<boolean>,
   verify: (picker?: boolean) => Promise<void>, checkpoint: Checkpoint, progress?: Progress): Promise<CreationResult> {
   const { settings } = creation
   const { questions, jobs } = approvedFields(creation)
@@ -76,7 +76,7 @@ export async function runModule(page: Page, creation: Creation, operation: Opera
       }
       await reopen(page, url)
     } else {
-      if (await alerts.count() || !await operation.allocate()) {
+      if (await alerts.count() || !await allocate()) {
         operation.blockedBeforeClick()
         return { state: "changed" }
       }

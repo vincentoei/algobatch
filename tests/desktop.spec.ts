@@ -18,11 +18,13 @@ async function withDesktop(profile: string, check: (page: Page, desktop: Electro
     executablePath,
     args: [`--user-data-dir=${profile}`, ...args],
   })
+  let closed = false
+  desktop.once("close", () => { closed = true })
   try {
     expect(await desktop.evaluate(({ app }) => app.isPackaged)).toBe(true)
     await check(await desktop.firstWindow(), desktop)
   } finally {
-    await desktop.close()
+    if (!closed) await desktop.close()
   }
 }
 
@@ -2274,7 +2276,7 @@ async function essayModule(info: import("@playwright/test").TestInfo, scenario: 
       await expect(page.locator("fieldset").getByText(id ? /bahasa yang sama.*kredit/ : /same language.*credits/)).toBeVisible()
       if (response[2]) await expect(page.locator("fieldset").getByText(response[2], { exact: true })).toBeVisible()
     }
-    if (blockedEssayCases.has(scenario)) return check(page, desktop)
+    if (scenario === "recover" || blockedEssayCases.has(scenario)) return check(page, desktop)
     await click(id ? "Setujui rencana otomatisasi" : "Approve automation plan")
     await click(id ? "Buat dan verifikasi modul" : "Create and verify module")
     await check(page, desktop)
@@ -3368,6 +3370,13 @@ test("resume stops before further writes if a verified Answer Key changed", asyn
   })
 })
 
+async function crashDesktop(desktop: ElectronApplication) {
+  // Crash this disposable Electron process without running shutdown handlers.
+  const closed = new Promise<void>(resolve => desktop.once("close", () => resolve()))
+  expect(desktop.process().kill("SIGKILL")).toBe(true)
+  await closed
+}
+
 for (const timing of ["before", "after"]) {
   test("restart " + timing + " Module save never repeats creation or save", async ({}, info) => {
     test.setTimeout(60000)
@@ -3384,11 +3393,7 @@ for (const timing of ["before", "after"]) {
         return recruiterPage.evaluate(() => sessionStorage["saved:new-1"])
       })
       expect(!!record).toBe(timing === "after")
-      // Interrupt the worker before it receives a confirmation.
-      await desktop.evaluate(async () => {
-        const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
-        await recruiterPage.close()
-      })
+      await crashDesktop(desktop)
     })
     await singleModule(info, async (page, desktop) => {
       if (record) await changeDashboard(desktop, 'sessionStorage["saved:new-1"] = ' + JSON.stringify(record))
@@ -3422,5 +3427,83 @@ test("a read-back outage waits after two retries and resumes without another sav
     await page.getByRole("button", { name: "Resume Run" }).click()
     await expect(page.getByRole("link", { name: "Verified module" })).toBeVisible({ timeout: 12000 })
     await changeDashboard(desktop, 'if (sessionStorage.creates !== "1" || sessionStorage.saveClicks !== "1") throw Error()')
+  })
+})
+
+test("pause a library Run before opening the Assessment and resume with the same selection", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    const approve = await prepareAssembly(page, desktop)
+    await approve.click()
+    await page.getByRole("button", { name: "Pause Run" }).click({ timeout: 4000 })
+    await expect(page.getByText(/Run paused/)).toBeVisible()
+    await changeDashboard(desktop, 'if (sessionStorage.opened) throw Error("Early creation")')
+    await page.getByRole("button", { name: "Resume Run" }).click()
+    await expect(page.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 12000 })
+    await changeDashboard(desktop, 'if (sessionStorage.opened !== "1" || sessionStorage.published) throw Error()')
+  })
+})
+
+test("after restart a matching Assessment is checked without opening or publishing again", async ({}, info) => {
+  test.setTimeout(60000)
+  const profile = info.outputPath("profile")
+  await withDesktop(profile, async (page, desktop) => {
+    await (await prepareAssembly(page, desktop, "publication")).click()
+    await expect(page.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 12000 })
+    await recruiterClick(desktop, "Simpan")
+    await changeDashboard(desktop, 'if (sessionStorage.saves !== "1") throw Error()')
+  })
+  await withDesktop(profile, async (page, desktop) => {
+    await desktop.evaluate(() => { process.env.ALGOBATCH_OPERATOR = "ada@example.test" })
+    await connectPreview(page, desktop)
+    await changeDashboard(desktop, 'sessionStorage.assembly = "pair"; sessionStorage.capacity = "15"')
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click()
+    await click("Module Library")
+    await page.getByLabel("Assessment title").fill("Hiring / April")
+    await click("Check assessment")
+    await page.getByLabel("Webcam", { exact: true }).selectOption("No")
+    await page.getByLabel("Screen", { exact: true }).selectOption("No")
+    await page.getByLabel("Randomize Questions", { exact: true }).selectOption("Yes")
+    await page.getByLabel("Deadline", { exact: true }).fill("2028-02-29")
+    await click("Check assessment")
+    await click("Approve and assemble")
+    await expect(page.getByText(/Assessment published/)).toBeVisible({ timeout: 12000 })
+    await changeDashboard(desktop, 'if (sessionStorage.opened || sessionStorage.saves || !localStorage.views) throw Error()')
+  })
+})
+
+test("session expiry blocks resume until reauthentication and preserves the saved Module", async ({}, info) => {
+  test.setTimeout(60000)
+  await batch(info, [2, 1], "resume", async (page, desktop) => {
+    await page.getByRole("button", { name: "Pause Run" }).click()
+    await expect(page.getByText(/Run paused/)).toBeVisible({ timeout: 15000 })
+    await changeDashboard(desktop, 'fetch("/session")')
+    const resume = page.getByRole("button", { name: "Resume Run" })
+    await expect(resume).toBeDisabled()
+    await changeDashboard(desktop, `{
+      if (sessionStorage.creates !== "1") throw Error()
+      document.body.innerHTML = '<input type=password><button onclick="dashboard()">Log in</button>'
+    }`)
+    await expect.poll(() => page.evaluate(async () => (await window.recruiter.check()).state)).toBe("paused")
+    await recruiterClick(desktop, "Log in")
+    await resume.click()
+    await expect(page.getByText("Verified modules 2/2 · Questions 3/3")).toBeVisible({ timeout: 15000 })
+    await changeDashboard(desktop, 'if (sessionStorage.creates !== "2" || sessionStorage.saveClicks !== "2") throw Error()')
+  })
+})
+
+test("restart restores only the captured unfinished Essay with untouched defaults", async ({}, info) => {
+  test.setTimeout(60000)
+  await essayModule(info, "unfinished", async (_, desktop) => {
+    await expect.poll(() => desktop.evaluate(async () => {
+      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+      return recruiterPage.evaluate(() => sessionStorage.saves)
+    }).catch(() => undefined), { timeout: 12000 }).toBe("1")
+    await crashDesktop(desktop)
+  })
+  await essayModule(info, "recover", async (page, desktop) => {
+    await page.getByRole("button", { name: "Resume Run" }).click()
+    await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href", /moduleId=essay-1$/, { timeout: 15000 })
+    await changeDashboard(desktop, `if (sessionStorage.creates || sessionStorage.saves !== "1" ||
+      sessionStorage.reloaded !== "?moduleId=essay-1") throw Error("Expected restoration of the same Essay")`)
   })
 })

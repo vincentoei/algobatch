@@ -6,7 +6,7 @@ import type { Review } from "./assessment-settings"
 import { useEffect, useState } from "react"
 import { Button } from "./components/ui/button"
 import { moduleKey } from "./module-key"
-import { assessmentNames, moduleCreations, singleCreation, approvePlan, previewPlan, samePlan, type Decision, type Decisions, type Workspace } from "./preview"
+import { canReadBack, assessmentNames, moduleCreations, singleCreation, approvePlan, previewPlan, samePlan, type Decision, type Decisions, type Workspace } from "./preview"
 import type { BatchProgress, RunInput, CreationResult, Language } from "./preload.cjs"
 import type { WorkbookDraft } from "./workbook"
 import { fixes } from "./workbook-validation"
@@ -95,7 +95,7 @@ const copy = {
 const indonesian = new Map(Object.entries({
   Answer: "Kunci jawaban", confirmation: "Konfirmasi penyimpanan", moduleId: "ID modul",
   picked: "Posisi dipilih", question: "Penyimpanan soal", entered: "Soal tersimpan", saved: "Modul tersimpan",
-  restoring: "Pemulihan esai", intent: "Pembuatan dimulai", created: "Modul dibuat", picker: "Pemilihan posisi", saving: "Penyimpanan", verified: "Terverifikasi",
+  changed: "Isi berubah", restoring: "Pemulihan esai", intent: "Pembuatan dimulai", created: "Modul dibuat", picker: "Pemilihan posisi", saving: "Penyimpanan", verified: "Terverifikasi",
   Minutes: "Menit", Questions: "Soal", Options: "Pilihan", Modules: "Modul", Assessment: "Asesmen",
   ...indonesianControls, Title: "Judul", "Expected Minutes": "Perkiraan menit",
   "Passing Score": "Nilai kelulusan", Category: "Kategori", Positions: "Posisi", Language: "Bahasa",
@@ -211,8 +211,11 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
     try {
       const fresh = await window.recruiter.workspace(assessmentNames(draft, choices))
       if (!fresh) throw Error()
-      setLive(fresh)
       const interrupted = await window.recruiter.recovery(draft.sheets)
+      // Expired decisions must be reconstructed against the pre-creation choices.
+      if (interrupted?.expired) fresh.library = fresh.library.filter(item =>
+        item.source !== "company" || !interrupted.ids?.includes(item.id))
+      setLive(fresh)
       if (interrupted) setRun(interrupted)
       const next = previewPlan(draft, fresh, choices, review)
       // An allocated but unsaved Module can still have its default title.
@@ -220,12 +223,13 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
         (next.modules.length === 1 && next.modules[0].issues.includes("collision") ? next.modules[0].name : undefined)
       const previous = target ? await window.recruiter.attempt(target) : null
       if (target && previous?.state === "pending" && previous.url && fresh.reference &&
-        ["saving", "saved", "verified"].includes(previous.stage)) {
+        canReadBack(previous.stage)) {
         // Rebuild the pre-creation plan without only the captured Company record.
         const id = new URL(previous.url).searchParams.get("moduleId")
         const library = fresh.library.filter(item => item.source !== "company" || item.id !== id)
         const original = previewPlan(draft, { ...fresh, library }, choices, review)
         const recovered = await window.recruiter.reconcile(target, JSON.stringify(original))
+        if (recovered?.state === "verified") setRun(undefined)
         setResult(recovered ?? previous)
         return
       }
@@ -265,18 +269,19 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
       setNotice(undefined)
       setResult(undefined)
       setStopping(false)
-      setRun(input)
+      setApproval(undefined)
+      if (resume) setRun(input)
       onRunning(true)
       setElapsed(0)
       setStarted(performance.now())
       const outcome = await window.recruiter.createModule({
         ...input, sheets: draft.sheets, decisions: input.decisions ?? choices, review: input.review ?? review, resume,
-      }, setProgress)
+      }, progress => {
+        setRun(input)
+        setProgress(progress)
+      })
       if (outcome.state === "batch") {
-        if (outcome.progress.interrupted === "cancelled" ||
-          (!outcome.progress.interrupted && !outcome.progress.stopped &&
-          outcome.progress.modules.every(item => item.outcome?.state === "verified") &&
-          (!outcome.progress.assembly || outcome.progress.assembly === "ready"))) setRun(undefined)
+        if (outcome.progress.complete || outcome.progress.interrupted === "cancelled") setRun(undefined)
         return setProgress(outcome.progress)
       }
       if (outcome.state === "verified" || outcome.state === "operator") setRun(undefined)
@@ -304,7 +309,7 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
 
   return <section className="space-y-3 rounded-xl border border-teal-700 p-4 text-sm wrap-anywhere">
     <h2 className="text-lg font-semibold">{t.title}</h2>
-    {!progress && <p>{verified ? !approval && t.safe : t.offline}</p>}
+    {!progress && !run && <p>{verified ? !approval && t.safe : t.offline}</p>}
     {verified && <Button disabled={busy} onClick={() => check(false)}>{busy ? t.busy : t.check}</Button>}
     {notice && <p role="alert">{t[notice]}</p>}
     {progress?.interrupted && !busy && <p role="status">{t[progress.interrupted]}</p>}
@@ -313,6 +318,7 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
       <Button onClick={() => interrupt("cancelled")}>{t.cancel}</Button>
     </div>)}
     {run && !busy && <div className="space-y-2">
+      {!verified && <p>{t.offline}</p>}
       {!progress?.interrupted && <p>{run.expired ? t.expired : t.recover}</p>}
       <Button disabled={!verified} onClick={() => execute(run, true)}>{t.resume}</Button>
       <Button onClick={() => interrupt("cancelled")}>{t.cancel}</Button>
@@ -391,7 +397,7 @@ export function AutomationPreview({ draft, language, verified, onRunning }: {
       {plan.warnings.map((warning, i) => <p key={i}>{warning.sheet} · {warning.row} · {fixes[warning.fix][language]}</p>)}
       {!!plan.issues.length && status(plan.issues)}
       {!plan.ready && result?.state !== "verified" && <p>{t.help}</p>}
-      <Button disabled={!plan.ready || busy || !!approval || !!result} onClick={() => check(true)}>{t.approve}</Button>
+      <Button disabled={!plan.ready || busy || !!approval || !!result || run?.expired} onClick={() => check(true)}>{t.approve}</Button>
       {approval && <p role="status" className="break-all text-teal-800">{t.approved} · {approval.fingerprint}</p>}
       {approval && creations && !result && <Button disabled={busy} onClick={async () => {
         await execute({ decisions: choices, review, fingerprint: approval.fingerprint }, false)

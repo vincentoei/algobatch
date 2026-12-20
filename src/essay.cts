@@ -207,6 +207,7 @@ export async function runEssay({ settings, questions }: Creation, url: string,
         if (!(error instanceof errors.TimeoutError)) throw error
       }
       await verifyIdentity()
+      evidence = "moduleId"
       await reopen(page, url)
       await frame.waitFor()
       await verifyIdentity()
