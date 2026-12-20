@@ -3373,7 +3373,9 @@ test("resume stops before further writes if a verified Answer Key changed", asyn
 async function crashDesktop(desktop: ElectronApplication) {
   // Crash this disposable Electron process without running shutdown handlers.
   const closed = new Promise<void>(resolve => desktop.once("close", () => resolve()))
-  expect(desktop.process().kill("SIGKILL")).toBe(true)
+  // AppImage launches Electron through a wrapper that must survive to clean up.
+  const mainPid = await desktop.evaluate(() => process.pid)
+  expect(process.kill(mainPid, "SIGKILL")).toBe(true)
   await closed
 }
 
