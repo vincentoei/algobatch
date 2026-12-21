@@ -6,6 +6,17 @@
 
 Run `npm test` with Node 24 for the unpacked application. The [Desktop workflow](../.github/workflows/desktop.yml) runs the suite after native installation and upgrade on Linux, Windows and macOS. Attach the job URL, commit, version, OS and reviewer for each platform before signing off. A configured job alone leaves the result open.
 
+### 2026-12-21 controlled checks
+
+Codex ran the following on Ubuntu 24.04.4 LTS x64 under WSL2 with Node 24.22.2 and Algobatch 0.2.0. The reruns overlap the full suite.
+
+| Check | Observed result |
+| --- | --- |
+| Linux packaged directory, initial #29 suite | `npm test` passed all 186 Playwright tests in 31.1 minutes. The injected wrong Answer Key left 126/127 questions verified and blocked the affected Module. |
+| Review fixes in `d9ee754` | Typecheck, all 101 Vitest tests and 12 affected Playwright cases passed. The rerun covered decimal savings at exactly 60% and Indonesian library selection through human publication. |
+| Linux AppImage, isolated build of `d9ee754` | Both staging checks passed on the 0.1.0 version fixture. The verified replacement matched the 0.2.0 build byte for byte. All 13 selected checks passed after replacement, including retained activation and local records, presets, bilingual Essay recovery, conflicts, pause and resume, mixed order and publication handoff. |
+| Open platform checks | Linux used extract-and-run and controlled credentials. FUSE launch, native prompts, real keyring and independent installation remain open. Windows and macOS have no #29 branch results. The [base workflow](https://github.com/vincentoei/algobatch/actions/runs/50805414016) predates these cases. |
+
 | Area | Controlled evidence in [desktop tests](../tests/desktop.spec.ts) |
 | --- | --- |
 | Modules only | English and Indonesian inline Essay correction and recovery on one identity, batch pause and resume, 127-question wrong-key detection |
