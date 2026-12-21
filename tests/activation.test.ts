@@ -6,13 +6,21 @@ import EmbeddedPostgres from "embedded-postgres"
 import { expect, test } from "vitest"
 
 test("only one of two anonymous clients can redeem a maintainer's code", async () => {
+  let startup = ""
   const db = new EmbeddedPostgres({
     databaseDir: mkdtempSync(join(tmpdir(), "algobatch-")), persistent: false,
-    port: randomInt(20000, 45000), password: randomUUID(), onLog: () => {},
+    port: randomInt(20000, 45000), password: randomUUID(),
+    onLog: message => { startup += message },
     postgresFlags: ["-h", "127.0.0.1"],
   })
   await db.initialise()
-  await db.start()
+  startup = ""
+  try {
+    await db.start()
+  } catch (cause) {
+    // The embedded server rejects without an error when postgres exits early.
+    throw new Error("PostgreSQL failed to start. " + startup.trim(), { cause })
+  }
   const clients = Array.from({ length: 3 }, () => db.getPgClient("postgres", "127.0.0.1"))
   const [admin, first, second] = clients
   try {
