@@ -558,7 +558,8 @@ tetap dapat disiapkan secara luring.
 | Environment | Observed | Still unverified |
 | --- | --- | --- |
 | Ubuntu 24.04.4 LTS x64 under WSL2 | Installed the 0.1.0 fixture, verified a signed 0.2.0 update and replaced the AppImage. Installed SHA-256 matched the build. Eight Playwright checks passed across both builds, covering malformed file rejection, fresh profile, restart, bundled Chromium, retained activation, language, role and legacy draft, blocked automation and offline sample import. | FUSE double-click, interactive OS prompts, real keyring and other distributions. AppImage used extract-and-run. |
-| Ubuntu 22.04, Windows and macOS CI targets | Desktop workflow installs a fixture, verifies the update and replaces the app before checking the same profile. | No native runner results from this workspace for those targets. Record actual OS versions and interactive installation results before rollout. |
+| [Ubuntu 22.04.5 LTS](https://github.com/vincentoei/algobatch/actions/runs/50772638965/job/156678877900) and [macOS 26.7.3 arm64](https://github.com/vincentoei/algobatch/actions/runs/50772638965/job/156678877764) | Both runners passed two fixture checks and 181 desktop tests after replacing the AppImage or installing from the DMG. | Interactive launch, FUSE and macOS trust prompts. |
+| [Windows Server 2025 Datacenter 10.0.26100](https://github.com/vincentoei/algobatch/actions/runs/50772638965/job/156678877434) | The setup EXE built successfully. PowerShell split a fixture build argument in this run. | Check the latest Desktop workflow for the install and upgrade result after quoting the arguments. Interactive setup on a recruiter laptop remains a release check. |
 
 The previous-version fixture uses current code with lower version metadata.
 It uses an isolated profile with a synthetic legacy checkpoint schema and

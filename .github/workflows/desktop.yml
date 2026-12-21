@@ -22,7 +22,8 @@ jobs:
         env:
           ALGOBATCH_FIXTURE_PUBLIC_KEY: release/fixture.pem
       - name: Package an isolated previous version fixture
-        run: npx electron-builder --publish never -c.directories.output=release/previous -c.extraMetadata.version=0.1.0
+        # Keep each dotted override intact when PowerShell invokes npx on Windows.
+        run: npx electron-builder --publish never '-c.directories.output=release/previous' '-c.extraMetadata.version=0.1.0'
         env:
           ALGOBATCH_UPDATE_PUBLIC_KEY: release/fixture.pem
       - name: Install and replace Linux AppImage
