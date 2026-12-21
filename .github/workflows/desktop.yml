@@ -19,50 +19,56 @@ jobs:
       - run: npm audit
       - run: npm run test:workbook
       - run: npm run package
-      - run: node scripts/upgrade-fixture.mjs
-      - name: Verify update in the previous version fixture
-        shell: bash
         env:
-          ALGOBATCH_UPGRADE: stage
-        run: |
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            xvfb-run -a npx playwright test -g 'native upgrade|invalid update'
-          else
-            npx playwright test -g 'native upgrade|invalid update'
-          fi
-      - if: runner.os == 'Linux'
+          ALGOBATCH_FIXTURE_PUBLIC_KEY: release/fixture.pem
+      - name: Package an isolated previous version fixture
+        run: npx electron-builder --publish never -c.directories.output=release/previous -c.extraMetadata.version=0.1.0
         env:
-          ALGOBATCH_UPGRADE: verify
+          ALGOBATCH_UPDATE_PUBLIC_KEY: release/fixture.pem
+      - name: Install and replace Linux AppImage
+        if: runner.os == 'Linux'
         run: |
-          artifact=(release/previous/downloads/*/*.AppImage)
-          export APPIMAGE_EXTRACT_AND_RUN=1 ALGOBATCH_EXECUTABLE="$PWD/${artifact[0]}"
-          xvfb-run -a npx playwright test
-      - name: Install Windows setup EXE and test first launch
+          export APPIMAGE_EXTRACT_AND_RUN=1 ALGOBATCH_EXECUTABLE="$RUNNER_TEMP/Algobatch.AppImage"
+          cp release/previous/*.AppImage "$ALGOBATCH_EXECUTABLE"
+          ALGOBATCH_UPGRADE=stage xvfb-run -a npx playwright test -g 'native upgrade|invalid update'
+          cp release/previous/downloads/*/*.AppImage "$ALGOBATCH_EXECUTABLE"
+          ALGOBATCH_UPGRADE=verify xvfb-run -a npx playwright test
+      - name: Install and upgrade Windows setup EXE
         if: runner.os == 'Windows'
-        env:
-          ALGOBATCH_UPGRADE: verify
         shell: pwsh
         run: |
-          $installer = Get-Item release/previous/downloads/*/*.exe
           $installDir = Join-Path $env:RUNNER_TEMP 'Algobatch'
-          $result = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$installDir" -Wait -PassThru
-          if ($result.ExitCode -ne 0) { throw "Setup failed with exit code $($result.ExitCode)" }
           $env:ALGOBATCH_EXECUTABLE = Join-Path $installDir 'Algobatch.exe'
+          function Install-Algobatch($installer) {
+            $result = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$installDir" -Wait -PassThru
+            if ($result.ExitCode -ne 0) { throw "Setup failed with exit code $($result.ExitCode)" }
+          }
+          Install-Algobatch (Get-Item release/previous/*.exe)
+          $env:ALGOBATCH_UPGRADE = 'stage'
+          npx playwright test -g 'native upgrade|invalid update'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Install-Algobatch (Get-Item release/previous/downloads/*/*.exe)
+          $env:ALGOBATCH_UPGRADE = 'verify'
           npx playwright test
-      - name: Install macOS app from DMG and test first launch
+      - name: Install and replace macOS app from DMG
         if: runner.os == 'macOS'
-        env:
-          ALGOBATCH_UPGRADE: verify
         run: |
           mount="$RUNNER_TEMP/algobatch-dmg"
           app="$HOME/Applications/Algobatch.app"
-          hdiutil attach -readonly -nobrowse -mountpoint "$mount" release/previous/downloads/*/*.dmg
-          trap 'hdiutil detach "$mount"' EXIT
+          export ALGOBATCH_EXECUTABLE="$app/Contents/MacOS/Algobatch"
           mkdir -p "$HOME/Applications"
-          ditto "$mount/Algobatch.app" "$app"
-          hdiutil detach "$mount"
-          trap - EXIT
-          ALGOBATCH_EXECUTABLE="$app/Contents/MacOS/Algobatch" npx playwright test
+          install_algobatch() {
+            hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$1"
+            trap 'hdiutil detach "$mount"' EXIT
+            ditto "$mount/Algobatch.app" "$app"
+            hdiutil detach "$mount"
+            trap - EXIT
+          }
+          install_algobatch release/previous/*.dmg
+          ALGOBATCH_UPGRADE=stage npx playwright test -g 'native upgrade|invalid update'
+          mv "$app" "$RUNNER_TEMP/previous.app"
+          install_algobatch release/previous/downloads/*/*.dmg
+          ALGOBATCH_UPGRADE=verify npx playwright test
       - uses: actions/upload-artifact@v6
         with:
           name: Algobatch-${{ matrix.os }}

@@ -17,6 +17,7 @@
   "build": {
     "appId": "com.algobatch.desktop",
     "afterPack": "scripts/bundle-chromium.cjs",
+    "artifactBuildCompleted": "scripts/sign-update.cjs",
     "productName": "Algobatch",
     "directories": {
       "output": "release"

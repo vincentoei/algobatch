@@ -24,5 +24,14 @@ revoke execute on function public.coordinated_device_allowed(text,text),
   public.coordinated_device_allowed(text,text,text) from public, anon, authenticated;
 grant execute on function public.coordinated_device_allowed(text,text),
   public.coordinated_device_allowed(text,text,text) to anon;
+create function public.build_coordination_ready() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select (public.coordination_ready()
+    and to_regclass('activation.blocked_builds') is not null
+    and has_function_privilege('anon', to_regprocedure('public.coordinated_device_allowed(text,text,text)'), 'execute')
+  ) is true;
+$$;
+revoke execute on function public.build_coordination_ready() from public, anon, authenticated;
+grant execute on function public.build_coordination_ready() to anon;
 notify pgrst, 'reload schema';
 commit;

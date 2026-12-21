@@ -77,7 +77,7 @@ export function Connection({ language, library, onVerified, hidden }: { hidden: 
   }
 
   const active = device?.state === "active"
-  return <section hidden={hidden && !status.publication && device?.state !== "unavailable"} className="mb-5 rounded-2xl border border-slate-200 bg-white p-5">
+  return <section hidden={hidden && !status.publication && device?.state !== "unavailable" && device?.state !== "incompatible"} className="mb-5 rounded-2xl border border-slate-200 bg-white p-5">
     {!device ? null : device.state !== "active" ? <Activation language={language} status={device} update={setDevice} /> :
     status.state === "offline" ? <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
       event.preventDefault()

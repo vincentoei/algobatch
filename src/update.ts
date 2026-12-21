@@ -35,6 +35,15 @@ function versionParts(version: string) {
   return version.split(".").map(Number)
 }
 
+export function installerExtension() {
+  switch (process.platform) {
+    case "win32": return ".exe"
+    case "darwin": return ".dmg"
+    case "linux": return ".AppImage"
+    default: throw Error("Unsupported platform")
+  }
+}
+
 export async function stageUpdate(file: string, destination: string, current: string, key: KeyObject) {
   const prefix = Buffer.alloc(signatureSize + headerSize)
   const input = await open(file)
@@ -56,8 +65,7 @@ export async function stageUpdate(file: string, destination: string, current: st
     stream.on("data", chunk => hash.update(chunk))
     await pipeline(stream, createWriteStream(partial, { flags: "wx", mode: 0o600 }))
     if (!stream.bytesRead || !verify(null, hash.digest(), key, prefix.subarray(0, signatureSize))) throw Error()
-    const extension = process.platform === "win32" ? "exe" : process.platform === "darwin" ? "dmg" : "AppImage"
-    const installer = join(folder, `Algobatch-${release.version}.${extension}`)
+    const installer = join(folder, `Algobatch-${release.version}${installerExtension()}`)
     await chmod(partial, 0o700)
     await rename(partial, installer)
     return installer

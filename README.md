@@ -52,7 +52,7 @@ Expect exit code 0 and `Coordination ready` for the intended project.
 The check verifies the reservation table, RPC signatures, anonymous
 execution grants, private schema and removal of the old endpoints. It
 creates no records. If it fails, keep Runs stopped. Check the migration
-results and run `select public.coordination_ready();` in the SQL editor.
+results and run `select public.build_coordination_ready();` in the SQL editor.
 If SQL returns true, check the project, publishable key and Data API
 schema cache. Repeat the desktop check before resuming. For rollback,
 stop Runs and reconcile outstanding reservations before restoring older
@@ -537,9 +537,10 @@ tetap dapat disiapkan secara luring.
   releases. Deliver the initial trusted installer privately, including to
   users of builds without the verifier. Apply your platform signing and
   notarization policy before signing the finished installer.
-- With Node 24 on the target platform run
-  `node scripts/sign-update.mjs <installer-path> <private-key-path>` against
-  the matching checkout and final native artifact. Distribute the resulting
+- For a signed release, also set `ALGOBATCH_UPDATE_PRIVATE_KEY` to the
+  matching private PEM path in the isolated release environment before
+  packaging. The build signs its completed installer using the artifact's
+  own version and architecture. Use a clean output directory. Distribute the
   `.algobatch` file. Its signature covers the version, platform, architecture
   and installer bytes. The desktop stages only verified newer installers.
   The recruiter completes the native installation. No background installer runs.
@@ -556,11 +557,12 @@ tetap dapat disiapkan secara luring.
 
 | Environment | Observed | Still unverified |
 | --- | --- | --- |
-| Ubuntu 24.04.4 LTS x64 under WSL2 | Packaged 0.1.0 fixture with a disposable verification key staged the 0.2.0 AppImage. SHA-256 matched the original. Six Playwright checks passed across both builds, including malformed file rejection, fresh profile, restart, retained activation, language and role, blocked connection and offline sample import. | FUSE double-click, interactive OS prompts, real keyring and other distributions. AppImage used extract-and-run. |
-| Ubuntu 22.04, Windows and macOS CI targets | Desktop workflow configured to verify a native update before running the installation and profile checks. | No native runner results from this workspace for those targets. Record actual OS versions and interactive installation results before rollout. |
+| Ubuntu 24.04.4 LTS x64 under WSL2 | Installed the 0.1.0 fixture, verified a signed 0.2.0 update and replaced the AppImage. Installed SHA-256 matched the build. Eight Playwright checks passed across both builds, covering malformed file rejection, fresh profile, restart, bundled Chromium, retained activation, language, role and legacy draft, blocked automation and offline sample import. | FUSE double-click, interactive OS prompts, real keyring and other distributions. AppImage used extract-and-run. |
+| Ubuntu 22.04, Windows and macOS CI targets | Desktop workflow installs a fixture, verifies the update and replaces the app before checking the same profile. | No native runner results from this workspace for those targets. Record actual OS versions and interactive installation results before rollout. |
 
 The previous-version fixture uses current code with lower version metadata.
-It exercises the handoff and profile reuse. A historical installation,
+It uses an isolated profile with a synthetic legacy checkpoint schema and
+workbook draft. Default profile discovery, a historical installation,
 real platform trust prompts, production signing and recruiter usability
 remain release checks. Tests use synthetic activation and can substitute
 secure storage when Linux has no keyring. No live tenant is required.
@@ -572,7 +574,7 @@ Use Node.js 24 and npm. Run `npm ci` and
 and launch. The first build needs internet access to download build tools.
 
 - `npm run typecheck` checks the main process, renderer and Playwright tests.
-- `npm run test:workbook` runs workbook, preview, session, activation and coordination tests
+- `npm run test:workbook` runs workbook, preview, session, activation, coordination and update tests
   with Vitest. Activation starts a disposable PostgreSQL cluster on loopback
   as a non-root user. Desktop tests use synthetic RPC responses.
 - `npm test` runs the reader tests, builds the unpacked native package and drives its executable with
