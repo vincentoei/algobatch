@@ -9,6 +9,7 @@ import { Button } from "./components/ui/button"
 
 const copy = {
   en: {
+    reservationLost: "Could not renew the reservation. Keep this form open and reconnect. If the warning persists, ask the maintainer to check the Run.",
     review: "Ready for review in Algobash. Only you can save the assessment.",
     published: "Assessment published", unpublished: "Confirmed unpublished",
     unconfirmed: "Publication unconfirmed. Check Algobash before taking any further action. Do not save again.",
@@ -24,6 +25,7 @@ const copy = {
     failed: "Could not check Algobash. Sign out and reconnect.",
   },
   id: {
+    reservationLost: "Reservasi tidak dapat diperpanjang. Biarkan formulir terbuka dan sambungkan kembali. Jika peringatan tetap muncul, minta pengelola memeriksa proses.",
     review: "Siap ditinjau di Algobash. Hanya Anda yang dapat menyimpan asesmen.",
     published: "Asesmen diterbitkan", unpublished: "Dikonfirmasi belum diterbitkan",
     unconfirmed: "Publikasi belum terkonfirmasi. Periksa Algobash sebelum melanjutkan. Jangan simpan lagi.",
@@ -98,6 +100,7 @@ export function Connection({ language, library, onVerified, hidden }: { hidden: 
           ? [t.verified, status.identity.organization, status.identity.account,
             status.locale === "mixed" ? "Bahasa Indonesia / English" : status.locale === "id" ? "Bahasa Indonesia" : "English"].join(" · ")
           : t[status.state]}</p>}
+        {status.reservationLost && <p role="alert">{t.reservationLost}</p>}
         {status.publication && <p role="status" className="font-medium">
           {status.publication.outcome === "ready" ? t.review : t[status.publication.outcome]} {status.publication.id}
         </p>}

@@ -18,13 +18,44 @@ device activated.
 
 ### Maintainer setup
 
-Apply [the device migration](supabase/migrations/0001_devices.sql) as the
-owner in Supabase PostgreSQL. Keep the `activation` schema private. Expose
+Before upgrading, stop all Runs and resolve any open Assessment Reviews.
+Let in-flight writes finish and close older desktops. As the Supabase
+PostgreSQL owner, apply missing migrations in order.
+
+1. [Device Activation](supabase/migrations/0001_devices.sql)
+2. [Run reservations](supabase/migrations/0002_runs.sql)
+3. [Require coordinated desktops](supabase/migrations/0003_coordinated_devices.sql)
+
+The third migration retires the legacy activation and authorization RPCs
+in one transaction. Existing credentials and pending codes survive the
+upgrade. Older desktops that use Device Activation lose dashboard access
+on their next check. Upgrade those desktops before reconnecting. Retire
+any builds that predate Device Activation separately.
+
+Keep the `activation` schema private. Expose
 `public` through the Supabase Data API. Configure the desktop launch environment
 with `ALGOBATCH_SUPABASE_PROJECT` (the project reference in
 `https://<ref>.supabase.co`) and `ALGOBATCH_PUBLISHABLE_KEY` (a
 `sb_publishable_` key). Never distribute database passwords, secret or service
 role keys. The app has no maintainer commands.
+
+Before resuming Runs, confirm the target project reference and run this
+read-only check from the repository root with the desktop settings in
+`.env` or the environment.
+
+```sh
+node --env-file-if-exists=.env scripts/verify-coordination.mjs
+```
+
+Expect exit code 0 and `Coordination ready` for the intended project.
+The check verifies the reservation table, RPC signatures, anonymous
+execution grants, private schema and removal of the old endpoints. It
+creates no records. If it fails, keep Runs stopped. Check the migration
+results and run `select public.coordination_ready();` in the SQL editor.
+If SQL returns true, check the project, publishable key and Data API
+schema cache. Repeat the desktop check before resuming. For rollback,
+stop Runs and reconcile outstanding reservations before restoring older
+clients or endpoints.
 
 Run each operation separately in the Supabase SQL editor as the owner.
 Issue one code per laptop using the exact organization heading.
@@ -54,8 +85,56 @@ launch, connection, subsequent dashboard operations, before each batch
 Module and assembly, and on the next idle session poll after 30 seconds.
 An operation already in flight may finish. Revocation signs out the local
 Algobash session. A temporary outage pauses automation and leaves a live
-Assessment Review open. Retry after reconnecting. The existing designated operator
-restriction still applies.
+Assessment Review open. Retry after reconnecting.
+
+### Coordinate Runs across laptops
+
+Configure each authorized laptop with its designated operator and the same
+Supabase project. Upgrade all participating laptops before concurrent use.
+Independent dashboard edits remain outside coordination.
+
+Each Run reserves the verified dashboard email within the organization and
+all proposed Module names and Assessment titles together. Different accounts
+can work on unrelated items. The client trims and lowercases each key before
+hashing it with the organization. The database stores the organization, typed
+resource key, device ID, random Run ID and lease deadline. When no stable
+account identifier is available, the service uses the activated device ID.
+That fallback cannot identify one person on two laptops. Dashboard login
+still requires a verified email.
+
+The app rechecks the workspace after reservation. A verified Module releases
+its name. Keep Assessment Review open until the publication check confirms
+the outcome. If another Run holds a reservation, wait for it to finish and
+check the organization again. If coordination fails, inspect the last attempt
+in Algobash before resuming from the original laptop. Offline validation
+remains available.
+
+### Reconcile an expired reservation
+
+The lease lasts two minutes and renews during automation and review. Expiry
+stops further automated writes. It never authorizes another attempt by itself.
+A stopped Run can also leave an uncertain creation for immediate review.
+As the database owner, identify the laptop and Run in the SQL editor.
+
+```sql
+select device_id, run_id, resource, expires_at
+from activation.reservations
+where organization = 'Example Labs' and expires_at <= now();
+```
+
+Confirm the original worker has stopped and any open form has been resolved.
+Match the laptop's local Run History and checkpoints against Algobash,
+including unfinished Modules, drafts and publication status. Check every
+target in the Run. If any effect remains uncertain, leave the reservation
+in place. Once reconciled, substitute the recorded Run ID below. The function
+returns false if the Run is still active or absent.
+
+```sql
+select activation.resolve_run('Example Labs', '00000000-0000-0000-0000-000000000000');
+```
+
+Recheck the live workspace before proceeding. Reuse confirmed records or
+resume the original local Run. Never repeat an uncertain creation.
 
 ## Connect to Algobash
 
@@ -230,10 +309,10 @@ content mismatch clears verification for that Module and blocks assembly.
 
 ## Create Company Modules
 
-For early development, designate one recruiter on one laptop. Set
+Designate the authorized recruiter for each laptop. Set
 `ALGOBATCH_OPERATOR` to that recruiter's exact dashboard email before
-launching Algobatch. Without a match, creation stays disabled. This local
-setting provides no coordination across devices. Use only explicitly
+launching Algobatch. Without a match, creation stays disabled. The shared
+reservation service must also be available. Use only explicitly
 authorized synthetic records for live checks.
 
 If the Dashboard hides editor settings, the designated operator can set
@@ -424,7 +503,7 @@ Use Node.js 24 and npm. Run `npm ci` and
 and launch. The first build needs internet access to download build tools.
 
 - `npm run typecheck` checks the main process, renderer and Playwright tests.
-- `npm run test:workbook` runs workbook, preview, session and activation tests
+- `npm run test:workbook` runs workbook, preview, session, activation and coordination tests
   with Vitest. Activation starts a disposable PostgreSQL cluster on loopback
   as a non-root user. Desktop tests use synthetic RPC responses.
 - `npm test` runs the reader tests, builds the unpacked native package and drives its executable with

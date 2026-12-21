@@ -27,7 +27,7 @@ async function windowsKeyPersisted(sessionData: string) {
 }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
-async function request(project: string, operation: "redeem_device" | "device_allowed", body: object) {
+async function request(project: string, operation: "redeem_coordinated_device" | "coordinated_device_allowed" | "coordinate", body: object) {
   const key = process.env.ALGOBATCH_PUBLISHABLE_KEY
   if (!/^[a-z0-9]+$/.test(project) || !key?.startsWith("sb_publishable_")) throw Error()
   const response = await fetch(`https://${project}.supabase.co/rest/v1/rpc/${operation}`, {
@@ -53,7 +53,7 @@ export class Device {
       this.storage.encryptString("probe")
       if (process.platform === "win32" && !await windowsKeyPersisted(this.sessionData)) return { state: "storage" }
     } catch { return { state: "storage" } }
-    const token = await request(project, "redeem_device", { org, code }).catch(() => undefined)
+    const token = await request(project, "redeem_coordinated_device", { org, code }).catch(() => undefined)
     if (token === null) return { state: "invalid" }
     if (typeof token !== "string" || !uuid.test(token.slice(0, 36)) || !uuid.test(token.slice(36))) {
       return { state: "unavailable" }
@@ -67,6 +67,14 @@ export class Device {
     } catch { return { state: "storage" } }
   }
 
+  async coordinate(org: string, operation: {
+    run: string, actor: string | null, action: import("./coordination.js").Action, targets: string[]
+  }) {
+    const saved = this.credential
+    if (!saved || saved.organization !== org || saved.project !== process.env.ALGOBATCH_SUPABASE_PROJECT) throw Error()
+    return request(saved.project, "coordinate", { org, token: saved.token, ...operation })
+  }
+
   async check(): Promise<DeviceStatus> {
     if (!this.credential) {
       if (!existsSync(this.file)) return { state: "required" }
@@ -78,7 +86,7 @@ export class Device {
     const saved = this.credential
     if (!saved || saved.project !== process.env.ALGOBATCH_SUPABASE_PROJECT) return { state: "unavailable" }
     const { organization, token } = saved
-    const allowed = await request(saved.project, "device_allowed", { org: organization, token }).catch(() => undefined)
+    const allowed = await request(saved.project, "coordinated_device_allowed", { org: organization, token }).catch(() => undefined)
     if (allowed === true) return { state: "active", organization }
     if (allowed !== false) return { state: "unavailable" }
     this.credential = undefined

@@ -1,4 +1,4 @@
-import { detailId, observeDecision, readPublication } from "./publication-reader.cjs"
+import { availableTitle, detailId, observeDecision, readPublication } from "./publication-reader.cjs"
 import { moduleKey } from "./module-key.js"
 import type { Publication, Comparison, PublicationTarget } from "./publication.js"
 import { moduleNameKey } from "./workbook-validation.js"
@@ -18,7 +18,7 @@ const origin = "https://team2.algobash.com"
 export type Identity = { account: string, organization: string }
 export type Status = (
   | { state: "review" | "offline" | "login" | "challenge" | "paused" | "cleanup" | "blocked" | "failed" }
-  | { state: "verified", identity: Identity, locale: "en" | "id" | "mixed" }) & { publication?: Publication }
+  | { state: "verified", identity: Identity, locale: "en" | "id" | "mixed" }) & { publication?: Publication, reservationLost?: boolean }
 
 const dashboard = /^\/(?:dashboard|modules|assessments)?\/?$/
 const authentication = /^\/(?:login|2fa|verify|otp|auth)\/?$/
@@ -211,14 +211,19 @@ export class Recruiter {
     await protocol.send("Fetch.enable", { patterns: [{ resourceType: "Document", requestStage: "Request" }] })
   }
 
-  private async publicationEvidence(page: Page, identity: Identity, target: PublicationTarget) {
+  private publicationEvidence(page: Page, identity: Identity, target: PublicationTarget) {
+    return this.readAssessments(page, identity, (reader, verify) => readPublication(reader, target, verify))
+  }
+
+  private async readAssessments<T>(page: Page, identity: Identity,
+    read: (reader: Page, verify: () => Promise<void>) => Promise<T>) {
     // The recruiter may still be looking at the unsaved form. Never reload it.
     this.reader = page.context().newPage()
     const reader = await this.reader
     try {
       await this.guardNavigation(reader)
       await page.bringToFront()
-      return await readPublication(reader, target, async () => {
+      return await read(reader, async () => {
         if (this.denied || this.needsLogin || (await inspect(reader, identity, { openMenu: true })).state !== "verified")
           throw Error("Unverified assessment")
         await this.requireAvailability(reader)
@@ -409,11 +414,15 @@ export class Recruiter {
     }).catch(() => "unconfirmed" as const)
   }
 
-  async assemble(plan: Assembly, intent: () => number | bigint, checkpoint: (stage: string, id?: string) => void) {
+  async assemble(plan: Assembly, intent: () => number | bigint, checkpoint: (stage: string, id?: string) => void, renew: () => Promise<void>) {
     const page = this.page
     if (!page) throw Error("Offline")
+    if (!this.identity) throw Error("Unverified workspace")
+    if (!await this.readAssessments(page, this.identity,
+      (reader, verify) => availableTitle(reader, plan.settings.Title, verify))) return "duplicate"
     const comparisons: Comparison[] = []
     const result = await assembleAssessment(page, plan, async () => {
+      await renew()
       await this.requireAvailability(page)
       this.openMenu = true
       if ((await this.check()).state !== "verified") throw Error("Unverified workspace")
@@ -494,13 +503,14 @@ export class Recruiter {
     return { identity: this.identity, library, ...controls }
   }
 
-  async run(creation: Creation, operation: ModuleOperation, checkpoint: Checkpoint, progress?: Progress): Promise<CreationResult> {
+  async run(creation: Creation, operation: ModuleOperation, checkpoint: Checkpoint, progress?: Progress, renew?: () => Promise<void>): Promise<CreationResult> {
     const weighted = operation.weighted
     const { page, identity } = this
     if (!page || !identity) throw Error()
     let limit: "quota" | "subscription" | "throttled" | undefined
     let pickerMenu: ElementHandle | null = null
     const verify = async (picker = false) => {
+      await renew?.()
       limit = await this.checkLimits(page)
       if (limit) throw Error("Workspace unavailable")
       const status = await inspect(page, identity, {
@@ -528,7 +538,7 @@ export class Recruiter {
         let control = page.getByRole("button", { name: creation.settings.Type.trim() === "Essay" ? essayType : /^(Multiple Choice|Pilihan Ganda)$/i })
         if (weighted) {
           const { link, cards } = await companyMenu(page, verify, creation.settings.Name)
-          if (cards.some(card => card.name === creation.settings.Name)) throw Error()
+          if (cards.some(card => moduleNameKey(card.name) === moduleNameKey(creation.settings.Name))) throw Error()
           control = link
         }
         const url = page.url()

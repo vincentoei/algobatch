@@ -65,7 +65,7 @@ async function verifyLink(scope: Locator, selection: Selection) {
     (await anchor.innerText()).trim() !== selection.item.name) throw new Mismatch("selection")
 }
 
-export type AssemblyResult = "ready" | "previous" | "form" | "wrongTitle" | "selection" | "settings"
+export type AssemblyResult = "ready" | "duplicate" | "previous" | "form" | "wrongTitle" | "selection" | "settings"
 
 export function pickerLink(page: Page) {
   return page.locator('a[href="/modules?ca=create"]' + usable).filter({ hasText: /^(Asesmen Baru|New Assessment)$/i })

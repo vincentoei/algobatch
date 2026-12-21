@@ -1,5 +1,5 @@
 import { aiWarning } from "./essay-settings"
-import { assessmentCopy } from "./assessment-builder"
+import { assessmentCopy, coordinationCopy } from "./assessment-builder"
 import { label } from "./field-label"
 import { AssessmentSettingsForm, SelectionReview } from "./assessment-settings-form"
 import type { Review } from "./assessment-settings"
@@ -13,6 +13,7 @@ import { fixes } from "./workbook-validation"
 
 const copy = {
   en: {
+    ...coordinationCopy.en,
     pause: "Pause Run", cancel: "Cancel Run", resume: "Resume Run",
     paused: "Run paused. Reconnect if needed, then resume to check saved modules.",
     cancelled: "Run cancelled. Saved modules remain in Algobash.",
@@ -52,6 +53,7 @@ const copy = {
     help: "Resolve missing or unsupported values in the workbook. Unverified controls block approval.",
   },
   id: {
+    ...coordinationCopy.id,
     pause: "Jeda proses", cancel: "Batalkan proses", resume: "Lanjutkan proses",
     paused: "Proses dijeda. Hubungkan kembali bila perlu, lalu lanjutkan untuk memeriksa modul tersimpan.",
     cancelled: "Proses dibatalkan. Modul tersimpan tetap ada di Algobash.",
@@ -138,7 +140,7 @@ function RunProgress({ progress, language, open, elapsed }: {
     {progress.assembly && progress.assembly !== "ready" && <p role="alert">
       {assessmentCopy[language][progress.assembly]} {progress.block && t[progress.block]}
     </p>}
-    {progress.stopped && <p>{t.stopped}</p>}
+    {progress.coordination ? <p role="alert">{t[progress.coordination]}</p> : progress.stopped && <p>{t.stopped}</p>}
   </section>
 }
 

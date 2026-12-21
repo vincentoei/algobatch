@@ -22,14 +22,32 @@ async function activationFixture(desktop: ElectronApplication, revoked = false, 
     globalThis.fetch = async (url, options) => {
       const body = JSON.parse(String(options?.body))
       if (body.org !== "Example Labs") throw Error()
-      if (url === "https://synthetic.supabase.co/rest/v1/rpc/redeem_device" &&
+      if (url === "https://synthetic.supabase.co/rest/v1/rpc/redeem_coordinated_device" &&
           Object.keys(body).sort().join() === "code,org") {
         if (used || body.code !== code) return Response.json(null)
         used = true
         return Response.json(token)
       }
-      if (url === "https://synthetic.supabase.co/rest/v1/rpc/device_allowed" &&
+      if (url === "https://synthetic.supabase.co/rest/v1/rpc/coordinated_device_allowed" &&
           Object.keys(body).sort().join() === "org,token") return Response.json(!revoked && body.token === token)
+      if (url === "https://synthetic.supabase.co/rest/v1/rpc/coordinate" && body.token === token &&
+          Object.keys(body).sort().join() === "action,actor,org,run,targets,token" &&
+          /^[a-f0-9]{64}$/.test(body.actor) && body.targets.every((key: string) => /^(module|assessment):[a-f0-9]{64}$/.test(key))) {
+        if (revoked) return Response.json("revoked")
+        if (process.env.CONFLICT && body.action === "reserve") {
+          const digest = async (value: string) => Buffer.from(await crypto.subtle.digest("SHA-256",
+            new TextEncoder().encode(JSON.stringify(["Example Labs", value])))).toString("hex")
+          if (body.actor !== await digest("ada@example.test") ||
+              body.targets.join() !== "module:" + await digest("logic 12")) throw Error()
+          return Response.json(process.env.CONFLICT)
+        }
+        if (process.env.FAIL_COORDINATION === body.action) throw Error()
+        if (process.env.OUTAGE && body.action === "renew") {
+          const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+          if (await recruiterPage.evaluate(() => sessionStorage.creates)) throw Error()
+        }
+        return Response.json("ok")
+      }
       throw Error()
     }
     if (process.platform === "linux" && (!safeStorage.isEncryptionAvailable() ||
@@ -891,7 +909,8 @@ async function dashboardFixture(desktop: ElectronApplication) {
         const writes: string[] = []
         Object.assign(globalThis, { writes })
         context.on("request", request => {
-          if (request.method() !== "GET" || !["/", "/modules"].includes(new URL(request.url()).pathname)) writes.push(request.url())
+          if (request.method() !== "GET" || (!["/", "/modules"].includes(new URL(request.url()).pathname) &&
+              request.url() !== "https://team2.algobash.com/assessments")) writes.push(request.url())
         })
         void context.route("**/*", route => {
           const url = new URL(route.request().url())
@@ -1814,7 +1833,10 @@ if (location.pathname === "/assessments") {
       '<li><a href="/modules?group=algobash&show=m10">Untitled Module</a></li></ol></main>')
   } else {
     const id = localStorage.wrong ? "draft170" : "draft17"
-    document.body.insertAdjacentHTML("beforeend", '<main><article><a href="/assessments?assessmentId='+id+'">Hiring / April</a>'+summary+'</article></main>')
+    if (localStorage.paged && !location.search) {
+      document.body.insertAdjacentHTML("beforeend", '<main><article><a href="/assessments?assessmentId=other">Other</a></article><nav><a href="?page=2" aria-label="Halaman berikutnya">›</a></nav></main>')
+    } else if (!localStorage.hasAssessment) document.body.insertAdjacentHTML("beforeend", '<main><p>No assessments</p></main>')
+    else document.body.insertAdjacentHTML("beforeend", '<main><article><a href="/assessments?assessmentId='+id+'">Hiring / April</a>'+summary+'</article></main>')
   }
 }
 if (sessionStorage.assembly && location.pathname === "/") {
@@ -1822,6 +1844,7 @@ if (sessionStorage.assembly && location.pathname === "/") {
   Array.from(document.querySelectorAll("button")).find(b => b.innerText === "Asesmen Baru").onclick = () => {
     sessionStorage.opened = Number(sessionStorage.opened || 0) + 1
     const fault = sessionStorage.problem
+    localStorage.hasAssessment = "yes"
     if (fault === "interrupted") return
     history.pushState({}, "", ["no identity", "tutorial"].includes(fault) ? "?ca=create" : "?ca=create&assessmentId=draft17")
     document.querySelector("nav").insertAdjacentHTML("afterend",
@@ -2417,6 +2440,12 @@ async function essayModule(info: import("@playwright/test").TestInfo, scenario: 
   })
 }
 
+async function expectVerifiedEssay(page: Page, name = "Verified module") {
+  const verified = page.getByRole("link", { name })
+  await expect(verified).toBeVisible({ timeout: 12000 })
+  await expect(verified).toHaveAttribute("href", "https://team2.algobash.com/modules/edit?moduleId=essay-1")
+}
+
 const blockedEssayCases = new Map([
   ["ARIA-disabled Whiteboard", "Format"], ["hidden Whiteboard group", "Format"],
   ["read-only guidance", "AI Guidance"], ["aria readonly", "AI Guidance"],
@@ -2435,8 +2464,12 @@ for (const [scenario, issue] of blockedEssayCases) {
 
 test("Extended Essay stops before saving if the editor disables the approved mode", async ({}, info) => {
   await essayModule(info, "disabled editor mode", async (page, desktop) => {
-    await expect(page.getByRole("alert")).toContainText("Could not verify. Check the module in Algobash. · AI Scoring")
-    await changeDashboard(desktop, 'if (sessionStorage.saves || sessionStorage.forbidden) throw Error("Unexpected action")')
+    await expect(page.getByRole("alert")).toContainText(
+      "Could not verify. Check the module in Algobash. · AI Scoring", { timeout: 14000 })
+    await changeDashboard(desktop, `{
+      if (sessionStorage.creates !== "1" || sessionStorage.saves || sessionStorage.forbidden)
+        throw Error("Expected one Essay allocation without saving or grading")
+    }`)
   }, ["Paragraph", "Custom Prompt", "Check logic"])
 })
 
@@ -2462,7 +2495,7 @@ for (const [mode, guidance] of [
 ]) {
   test("Extended Essay verifies AI " + mode, async ({}, info) => {
     await essayModule(info, mode, async (page, desktop) => {
-      await expect(page.getByRole("link", { name: mode === "Hints" ? "Modul terverifikasi" : "Verified module" })).toBeVisible({ timeout: 12000 })
+      await expectVerifiedEssay(page, mode === "Hints" ? "Modul terverifikasi" : "Verified module")
       await changeDashboard(desktop, `{
         const saved = JSON.parse(sessionStorage.essayRecord)
         if (sessionStorage.forbidden || sessionStorage.reloaded !== "?moduleId=essay-1" ||
@@ -2480,7 +2513,7 @@ for (const [format, paragraph, file, board] of [
 ] as const) {
   test("Extended Essay verifies " + format, async ({}, info) => {
     await essayModule(info, "confirmed", async (page, desktop) => {
-      await expect(page.getByRole("link", { name: "Verified module" })).toBeVisible()
+      await expectVerifiedEssay(page)
       await changeDashboard(desktop, `{
         const saved = JSON.parse(sessionStorage.essayRecord)
         if (sessionStorage.reloaded !== "?moduleId=essay-1" || saved.Paragraph !== ${paragraph} ||
@@ -2494,8 +2527,7 @@ for (const [format, paragraph, file, board] of [
 for (const scenario of ["confirmed", "unfinished", "silent"]) {
   test("Paragraph Essay verifies after save with " + scenario + " state", async ({}, info) => {
     await essayModule(info, scenario, async (page, desktop) => {
-      await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href",
-        "https://team2.algobash.com/modules/edit?moduleId=essay-1", { timeout: 12000 })
+      await expectVerifiedEssay(page)
       await changeDashboard(desktop, `{
         const saved = JSON.parse(sessionStorage.essayRecord)
         if (sessionStorage.creates !== "1" || sessionStorage.saves !== "${scenario === "unfinished" ? 2 : 1}" || sessionStorage.reloaded !== "?moduleId=essay-1" ||
@@ -2656,6 +2688,37 @@ for (const [fault, message] of [
     }
   })
 }
+
+test("a conflicting Run blocks creation and explains how to recover", async ({}, info) => {
+  await singleModule(info, async (page, desktop) => {
+    await desktop.evaluate(() => { process.env.CONFLICT = "busy" })
+    await page.getByRole("button", { name: "Create and verify module" }).click()
+    await expect(page.getByRole("alert")).toContainText("Wait for the other Run", { timeout: 12000 })
+    await changeDashboard(desktop, 'if (sessionStorage.creates) throw Error("Unexpected creation")')
+  })
+})
+
+test("coordination loss after allocation prevents saving the Module", async ({}, info) => {
+  await singleModule(info, async (page, desktop) => {
+    await desktop.evaluate(() => { process.env.OUTAGE = "after allocation" })
+    await page.getByRole("button", { name: "Buat dan verifikasi modul" }).click()
+    await expect(page.getByRole("alert")).toContainText("Koordinasi terhenti", { timeout: 12000 })
+    await changeDashboard(desktop, `if (sessionStorage.creates !== "1" || sessionStorage.pickerSaved ||
+      sessionStorage["saved:new-1"]) throw Error("Unexpected write")`)
+  }, true)
+})
+
+test("a failed release keeps verified results in Run History", async ({}, info) => {
+  await singleModule(info, async (page, desktop) => {
+    await desktop.evaluate(() => { process.env.FAIL_COORDINATION = "complete" })
+    await page.getByRole("button", { name: "Create and verify module" }).click()
+    await expect(page.getByRole("alert")).toContainText("Coordination stopped", { timeout: 16000 })
+    await page.getByRole("button", { name: "Back", exact: true }).click()
+    await page.getByRole("button", { name: "Run History" }).click()
+    await page.locator("summary").click()
+    await expect(page.getByRole("article")).toContainText("Verified 1/1")
+  })
+})
 
 test("Single Module denies another operator", async ({}, info) => {
   await singleModule(info, async (page, desktop) => {
@@ -3097,6 +3160,16 @@ for (const fault of ["slots", "tutorial", "extra", "order", "title", "minutes", 
     })
   })
 }
+
+test("an Assessment title found after reservation on page two prevents opening the form", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    const approve = await prepareAssembly(page, desktop)
+    await changeDashboard(desktop, 'localStorage.paged = localStorage.hasAssessment = "yes"')
+    await approve.click()
+    await expect(page.getByRole("alert")).toContainText("existing assessment", { timeout: 12000 })
+    await changeDashboard(desktop, 'if (sessionStorage.opened) throw Error("Duplicate assessment")')
+  })
+})
 
 test("assembly rechecks capacity before opening creation controls", async ({}, info) => {
   await withDesktop(info.outputPath("profile"), async (page, desktop) => {
@@ -3689,7 +3762,8 @@ test("after restart a matching Assessment is checked without opening or publishi
   await withDesktop(profile, async (page, desktop) => {
     await desktop.evaluate(() => { process.env.ALGOBATCH_OPERATOR = "ada@example.test" })
     await connectPreview(page, desktop)
-    await changeDashboard(desktop, 'sessionStorage.assembly = "pair"; sessionStorage.capacity = "15"')
+    // The fresh Chromium context must see the record saved before restart.
+    await changeDashboard(desktop, 'sessionStorage.assembly = "pair"; sessionStorage.capacity = "15"; localStorage.hasAssessment = "yes"')
     const click = (name: string) => page.getByRole("button", { name, exact: true }).click()
     await click("Module Library")
     await page.getByLabel("Assessment title").fill("Hiring / April")
@@ -3973,6 +4047,22 @@ test("revocation during a verified session disables library actions and clears t
   await expect(readFile(join(profile, "recruiter.bin"))).rejects.toMatchObject({ code: "ENOENT" })
 })
 
+test("Assessment Review warns on renewal loss and recovers without reopening the form", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await (await prepareAssembly(page, desktop)).click()
+    await expect(page.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 12000 })
+    await desktop.evaluate(() => { process.env.FAIL_COORDINATION = "renew" })
+    await page.evaluate(() => window.recruiter.checkDevice())
+    await expect(page.getByText(/Could not renew the reservation/)).toBeVisible()
+    await desktop.evaluate(() => { delete process.env.FAIL_COORDINATION })
+    await page.evaluate(() => window.recruiter.checkDevice())
+    await expect(page.getByText(/Could not renew the reservation/)).toHaveCount(0)
+    await recruiterClick(desktop, "Cancel assessment")
+    await expect(page.getByText(/Confirmed unpublished/)).toBeVisible()
+    await changeDashboard(desktop, 'if (sessionStorage.opened !== "1" || sessionStorage.published) throw Error()')
+  })
+})
+
 test("a device service outage pauses access without losing the unsaved Assessment Review", async ({}, info) => {
   await withDesktop(info.outputPath("profile"), async (page, desktop) => {
     await (await prepareAssembly(page, desktop)).click()
@@ -3997,12 +4087,28 @@ test("a single Module stops before allocation when authorization drops after app
     await desktop.evaluate(() => {
       const allowed = globalThis.fetch
       globalThis.fetch = async (...args) => {
-        globalThis.fetch = async () => new Response(null, { status: 503 })
+        if (String(args[0]).endsWith("/coordinate") && JSON.parse(String(args[1]?.body)).action === "reserve") {
+          globalThis.fetch = async () => new Response(null, { status: 503 })
+        }
         return allowed(...args)
       }
     })
     await create.click()
     await expect(page.getByText("Essay 21 · Not started")).toBeVisible({ timeout: 12000 })
     await changeDashboard(desktop, 'if (sessionStorage.creates) throw Error("Unexpected creation")')
+  })
+})
+
+test("offline workbook validation remains available during a coordination outage", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await activationFixture(desktop)
+    await activate(page)
+    await expect(page.getByLabel("Recruiter email")).toBeVisible({ timeout: 20000 })
+    await desktop.evaluate(() => { globalThis.fetch = async () => new Response(null, { status: 503 }) })
+    await page.evaluate(() => window.recruiter.checkDevice())
+    await expect(page.getByText(/Could not check device access/)).toBeVisible()
+    await page.getByRole("button", { name: "New Import" }).click()
+    await chooseWorkbook(page, "Choose workbook", resolve("docs/algobatch-template.xlsx"))
+    await expect(page.getByText("No data. Add modules from row 4 before starting a run.")).toBeVisible()
   })
 })
