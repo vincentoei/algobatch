@@ -43,6 +43,7 @@ const runHistory = {
 contextBridge.exposeInMainWorld("runHistory", runHistory)
 
 const preferences = {
+  verifyUpdate: (): Promise<"invalid" | "ready" | "unavailable" | "storage" | undefined> => ipcRenderer.invoke("verify-update"),
   localData: (clear?: LocalCategory): Promise<LocalCounts> => ipcRenderer.invoke("local-data", clear),
   durationThreshold: (minutes?: number | null): Promise<number | null> => ipcRenderer.invoke("duration:threshold", minutes),
   readLanguage: (): Promise<Language> => ipcRenderer.invoke("language:read"),

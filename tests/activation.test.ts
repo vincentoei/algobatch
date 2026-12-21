@@ -89,6 +89,19 @@ test("only one of two anonymous clients can redeem a maintainer's code", async (
     await expect(first.query("select * from activation.devices")).rejects.toMatchObject({ code: "42501" })
     await expect(first.query("select activation.issue('Example Labs')")).rejects.toMatchObject({ code: "42501" })
     await expect(second.query("select activation.revoke_device($1)", [device_id])).rejects.toMatchObject({ code: "42501" })
+    const buildsReady = async () => (await first.query("select public.build_coordination_ready() as ready")).rows[0].ready
+    await expect(buildsReady()).rejects.toMatchObject({ code: "42883" })
+    await admin.query(readFileSync("supabase/migrations/0004_builds.sql", "utf8"))
+    expect(await buildsReady()).toBe(true)
+    await admin.query("revoke execute on function public.coordinated_device_allowed(text,text,text) from anon")
+    expect(await buildsReady()).toBe(false)
+    await admin.query("grant execute on function public.coordinated_device_allowed(text,text,text) to anon")
+    await admin.query("insert into activation.blocked_builds values ('0.1.0'), ('0.2.0')")
+    const access = async (build: string) => (await second.query(
+      "select public.coordinated_device_allowed($1,$2,$3) as status", ["Example Labs", token, build])).rows[0].status
+    expect(await allowed("Example Labs")).toBeNull()
+    expect(await access("0.2.0")).toBe("incompatible")
+    expect(await access("0.2.1")).toBe(true)
     await admin.query("revoke execute on function public.coordinate(text,text,uuid,text,text,text[]) from anon")
     expect(await ready()).toBe(false)
     await admin.query("select activation.revoke_device($1)", [device_id])

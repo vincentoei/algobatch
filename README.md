@@ -25,6 +25,7 @@ PostgreSQL owner, apply missing migrations in order.
 1. [Device Activation](supabase/migrations/0001_devices.sql)
 2. [Run reservations](supabase/migrations/0002_runs.sql)
 3. [Require coordinated desktops](supabase/migrations/0003_coordinated_devices.sql)
+4. [Build compatibility](supabase/migrations/0004_builds.sql)
 
 The third migration retires the legacy activation and authorization RPCs
 in one transaction. Existing credentials and pending codes survive the
@@ -51,7 +52,7 @@ Expect exit code 0 and `Coordination ready` for the intended project.
 The check verifies the reservation table, RPC signatures, anonymous
 execution grants, private schema and removal of the old endpoints. It
 creates no records. If it fails, keep Runs stopped. Check the migration
-results and run `select public.coordination_ready();` in the SQL editor.
+results and run `select public.build_coordination_ready();` in the SQL editor.
 If SQL returns true, check the project, publishable key and Data API
 schema cache. Repeat the desktop check before resuming. For rollback,
 stop Runs and reconcile outstanding reservations before restoring older
@@ -486,15 +487,86 @@ without extending their seven-day deadline. Until then, older edits remain
 available for recovery or manual deletion. Follow your organization's
 device and retention policies.
 
-## Open a build
+## Install or update Algobatch
 
-Use the artifact for your operating system. These development builds are unsigned.
-Only use builds from a trusted source that your device policy permits.
+Use the private package supplied by your maintainer for your operating system
+and processor. Electron and the matching Chromium browser are included.
+You need a desktop session, an unlocked system keychain for activation, and
+network access for activation and automation. Your maintainer configures the
+coordination service and operator. You can prepare workbooks offline.
+If the computer blocks an installer, stop and contact your maintainer.
+Development builds are unsigned.
 
-- **Windows** — Run the setup EXE, then open Algobatch from Start.
-- **macOS** — Open the DMG, drag Algobatch into Applications and open it there.
-- **Linux** — Allow the AppImage to run as a program in file properties and open it.
-  The host needs AppImage support (FUSE) and support for Chromium sandboxing.
+| System | First install | Update after verification |
+| --- | --- | --- |
+| Windows | Open the setup EXE and launch Algobatch from Start. | Run the highlighted EXE under the same account and reopen from Start. |
+| macOS | Open the DMG, drag Algobatch into Applications, eject the disk and open Algobatch. | Open the highlighted DMG and replace the app in the same Applications folder. Eject and reopen. |
+| Linux | Use a desktop with FUSE, Chromium sandbox support and a working keyring. Save the AppImage in a permanent folder, allow execution in file properties and double-click it. | Move the highlighted AppImage to the app folder. Open the new file and update any shortcut. |
+
+Finish Runs and Assessment Reviews and save changes first. Keep both the
+existing app and its local data until verification succeeds. In **Settings**
+choose **Verify update** and select the maintainer's `.algobatch` file.
+Only after success, quit Algobatch and use the highlighted installer in the
+new Algobatch folder in Downloads. Leave room for both files. Keep your OS
+account, keychain and app profile intact. Check your language, saved roles
+and history after reopening. Existing retention periods still apply.
+If verification fails, discard the download and ask for the correct signed
+update. If installation fails, keep the profile and ask the maintainer for
+help. A blocked build can still validate workbooks offline.
+
+**Bahasa Indonesia** — Gunakan paket dari pengelola untuk sistem dan prosesor
+Anda. Di Windows, buka EXE lalu jalankan Algobatch dari Start. Di macOS, buka
+DMG, seret Algobatch ke Applications lalu keluarkan disk. Di Linux, izinkan
+AppImage dijalankan melalui properti berkas lalu klik dua kali. Jika sistem
+menolak pemasangan, hubungi pengelola.
+
+Selesaikan proses dan tinjauan, lalu simpan perubahan. Di **Pengaturan**,
+pilih **Verifikasi pembaruan** dan pilih berkas `.algobatch` dari pengelola.
+Setelah berhasil, tutup Algobatch. Gunakan berkas yang disorot di Unduhan.
+Jalankan EXE, ganti aplikasi di Applications dari DMG, atau pindahkan AppImage
+baru ke folder aplikasi dan perbarui pintasannya. Gunakan akun komputer yang
+sama dan pertahankan data lokal. Jika gagal, hubungi pengelola. Buku kerja
+tetap dapat disiapkan secara luring.
+
+### Maintainer release procedure
+
+- Use a unique increasing three-part version per release. Build natively on
+  each target OS and architecture. Set `ALGOBATCH_UPDATE_PUBLIC_KEY` to the
+  path of your Ed25519 public PEM before `npm run package`. Keep the private
+  key outside the project and distribution. Use the same trust root across
+  releases. Deliver the initial trusted installer privately, including to
+  users of builds without the verifier. Apply your platform signing and
+  notarization policy before signing the finished installer.
+- For a signed release, also set `ALGOBATCH_UPDATE_PRIVATE_KEY` to the
+  matching private PEM path in the isolated release environment before
+  packaging. The build signs its completed installer using the artifact's
+  own version and architecture. Use a clean output directory. Distribute the
+  `.algobatch` file. Its signature covers the version, platform, architecture
+  and installer bytes. The desktop stages only verified newer installers.
+  The recruiter completes the native installation. No background installer runs.
+  Builds without a pinned key reject updates. Never distribute CI fixtures.
+- To suspend a version, apply migration 0004 and run
+  `insert into activation.blocked_builds values ('0.2.0') on conflict do nothing`
+  as the database owner, substituting the affected version. Device checks
+  block connection and further automation without revoking activation.
+  An operation already in flight may finish. Clients from before the version
+  check identify implicitly as 0.1.0 and show a service error when blocked.
+  To lift the block delete that version's row and reopen Algobatch.
+
+### Platform evidence for issue #28
+
+| Environment | Observed | Still unverified |
+| --- | --- | --- |
+| Ubuntu 24.04.4 LTS x64 under WSL2 | Installed the 0.1.0 fixture, verified a signed 0.2.0 update and replaced the AppImage. Installed SHA-256 matched the build. Eight Playwright checks passed across both builds, covering malformed file rejection, fresh profile, restart, bundled Chromium, retained activation, language, role and legacy draft, blocked automation and offline sample import. | FUSE double-click, interactive OS prompts, real keyring and other distributions. AppImage used extract-and-run. |
+| [Ubuntu 22.04.5 LTS](https://github.com/vincentoei/algobatch/actions/runs/50772638965/job/156678877900) and [macOS 26.7.3 arm64](https://github.com/vincentoei/algobatch/actions/runs/50772638965/job/156678877764) | Both runners passed two fixture checks and 181 desktop tests after replacing the AppImage or installing from the DMG. | Interactive launch, FUSE and macOS trust prompts. |
+| [Windows Server 2025 Datacenter 10.0.26100](https://github.com/vincentoei/algobatch/actions/runs/50772638965/job/156678877434) | The setup EXE built successfully. PowerShell split a fixture build argument in this run. | Check the latest Desktop workflow for the install and upgrade result after quoting the arguments. Interactive setup on a recruiter laptop remains a release check. |
+
+The previous-version fixture uses current code with lower version metadata.
+It uses an isolated profile with a synthetic legacy checkpoint schema and
+workbook draft. Default profile discovery, a historical installation,
+real platform trust prompts, production signing and recruiter usability
+remain release checks. Tests use synthetic activation and can substitute
+secure storage when Linux has no keyring. No live tenant is required.
 
 ## Build and test
 
@@ -503,7 +575,7 @@ Use Node.js 24 and npm. Run `npm ci` and
 and launch. The first build needs internet access to download build tools.
 
 - `npm run typecheck` checks the main process, renderer and Playwright tests.
-- `npm run test:workbook` runs workbook, preview, session, activation and coordination tests
+- `npm run test:workbook` runs workbook, preview, session, activation, coordination and update tests
   with Vitest. Activation starts a disposable PostgreSQL cluster on loopback
   as a non-root user. Desktop tests use synthetic RPC responses.
 - `npm test` runs the reader tests, builds the unpacked native package and drives its executable with

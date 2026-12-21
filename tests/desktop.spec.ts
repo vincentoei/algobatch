@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs"
 import { DatabaseSync } from "node:sqlite"
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test"
-import { chmod, mkdir, readFile, rmdir, stat, utimes, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readdir, readFile, rmdir, stat, utimes, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
 const executable = {
@@ -14,7 +14,7 @@ const executablePath = process.env.ALGOBATCH_EXECUTABLE ?? resolve("release", ex
 const activationCode = "11111111-1111-4111-8111-111111111111"
 
 async function activationFixture(desktop: ElectronApplication, revoked = false, code = activationCode) {
-  await desktop.evaluate(({ safeStorage }, { code, revoked }) => {
+  await desktop.evaluate(({ safeStorage, app }, { code, revoked }) => {
     process.env.ALGOBATCH_SUPABASE_PROJECT = "synthetic"
     process.env.ALGOBATCH_PUBLISHABLE_KEY = "sb_publishable_fixture"
     const token = code.replaceAll("1", "2").repeat(2)
@@ -29,7 +29,9 @@ async function activationFixture(desktop: ElectronApplication, revoked = false, 
         return Response.json(token)
       }
       if (url === "https://synthetic.supabase.co/rest/v1/rpc/coordinated_device_allowed" &&
-          Object.keys(body).sort().join() === "org,token") return Response.json(!revoked && body.token === token)
+          Object.keys(body).sort().join() === "build,org,token" && body.build === app.getVersion()) {
+        return Response.json(process.env.BLOCK_BUILD ? "incompatible" : !revoked && body.token === token)
+      }
       if (url === "https://synthetic.supabase.co/rest/v1/rpc/coordinate" && body.token === token &&
           Object.keys(body).sort().join() === "action,actor,org,run,targets,token" &&
           /^[a-f0-9]{64}$/.test(body.actor) && body.targets.every((key: string) => /^(module|assessment):[a-f0-9]{64}$/.test(key))) {
@@ -4111,4 +4113,102 @@ test("offline workbook validation remains available during a coordination outage
     await chooseWorkbook(page, "Choose workbook", resolve("docs/algobatch-template.xlsx"))
     await expect(page.getByText("No data. Add modules from row 4 before starting a run.")).toBeVisible()
   })
+})
+
+test("an incompatible build keeps activation and offline preparation", async ({}, info) => {
+  await withDesktop(info.outputPath("blocked"), async (page, desktop) => {
+    await activationFixture(desktop)
+    await activate(page)
+    await expect(page.getByLabel("Recruiter email")).toBeVisible({ timeout: 20000 })
+    await desktop.evaluate(() => { process.env.BLOCK_BUILD = "1" })
+    await page.getByLabel("Recruiter email").fill("ada@example.test")
+    await page.getByRole("button", { name: "Connect to Algobash" }).click()
+    await expect(page.getByText(/Update Algobatch in Settings/)).toBeVisible()
+    await expect(page.getByLabel("Recruiter email")).toHaveCount(0)
+    await page.getByRole("button", { name: "New Import" }).click()
+    await chooseWorkbook(page, "Choose workbook", resolve("docs/algobatch-sample.xlsx"))
+    await expect(page.getByRole("heading", { name: "Multiple Choice (2)" })).toBeVisible()
+    await desktop.evaluate(() => { delete process.env.BLOCK_BUILD })
+    await page.reload()
+    await expect(page.getByLabel("Recruiter email")).toBeVisible()
+  })
+})
+
+test("an incompatible build explains the block during a connected import", async ({}, info) => {
+  await withRecoveryDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await connectPreview(page, desktop)
+    await page.getByRole("button", { name: "New Import" }).click()
+    await desktop.evaluate(() => { process.env.BLOCK_BUILD = "1" })
+    await page.evaluate(() => window.recruiter.checkDevice())
+    await expect(page.getByText(/Update Algobatch in Settings/)).toBeVisible()
+    await page.getByRole("button", { name: "Back" }).click()
+    await page.getByRole("button", { name: "Module Library" }).click()
+    await expect(page.getByRole("button", { name: "Search modules" })).toBeDisabled()
+  })
+})
+
+test("Settings rejects an invalid update in both languages", async ({}, info) => {
+  const file = info.outputPath("invalid.algobatch")
+  await writeFile(file, "broken")
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await desktop.evaluate(({ dialog, shell }, path) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+      shell.showItemInFolder = () => { process.env.REVEALED = "1" }
+    }, file)
+    await page.getByRole("button", { name: "Settings" }).click()
+    await page.getByRole("button", { name: "Verify update" }).click({ timeout: 3000 })
+    const keyed = process.env.ALGOBATCH_UPGRADE === "stage" || !!process.env.ALGOBATCH_UPDATE_PUBLIC_KEY
+    await expect(page.getByText(keyed ? /Nothing was installed/ : /Could not verify updates with this build/)).toBeVisible()
+    await page.getByLabel("Display language").selectOption("id")
+    await page.getByRole("button", { name: "Verifikasi pembaruan" }).click()
+    await expect(page.getByText(keyed ? /Tidak ada yang dipasang/ : /Gagal memverifikasi pembaruan dengan versi ini/)).toBeVisible()
+    expect(await desktop.evaluate(() => process.env.REVEALED)).toBeUndefined()
+  })
+})
+
+if (process.env.ALGOBATCH_UPGRADE) test("native upgrade preserves activation and local records", async () => {
+  test.setTimeout(90000)
+  const profile = resolve("release/previous/profile")
+  const downloads = resolve("release/previous/downloads")
+  await withDesktop(profile, async (page, desktop) => {
+    await activationFixture(desktop)
+    const version = await desktop.evaluate(({ app }) => app.getVersion())
+    if (process.env.ALGOBATCH_UPGRADE === "stage") {
+      expect(version).toBe("0.1.0")
+      await activate(page)
+      await expect(page.getByLabel("Recruiter email")).toBeVisible({ timeout: 20000 })
+      await page.evaluate(() => window.roles.save("Project Manager", "PjM"))
+      await mkdir(downloads, { recursive: true })
+      const files = (await readdir("release")).filter(name => name.endsWith(".algobatch"))
+      expect(files).toHaveLength(1)
+      await desktop.evaluate(({ app, dialog, shell }, { file, downloads }) => {
+        app.setPath("downloads", downloads)
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
+        shell.showItemInFolder = path => { process.env.REVEALED = path }
+      }, { file: resolve("release", files[0]), downloads })
+      await page.getByRole("button", { name: "Settings" }).click()
+      await page.getByRole("button", { name: "Verify update" }).click()
+      await expect(page.getByText(/Verified in Downloads/)).toBeVisible({ timeout: 45000 })
+      const path = await desktop.evaluate(() => process.env.REVEALED!)
+      expect(path.startsWith(downloads)).toBe(true)
+      expect((await stat(path)).size).toBeGreaterThan(0)
+      await page.getByLabel("Display language").selectOption("id")
+      await expect(page.getByRole("heading", { name: "Pengaturan" })).toBeVisible()
+    } else {
+      expect(version).toBe(JSON.parse(await readFile("package.json", "utf8")).version)
+      await page.reload()
+      await expect(page.getByLabel("Email perekrut")).toBeVisible()
+      expect(await page.evaluate(() => window.workbook.readChanges("d".repeat(64)))).toBe('["saved correction"]')
+      expect(await page.evaluate(() => window.roles.list())).toMatchObject([{ abbreviation: "PjM", name: "Project Manager" }])
+    }
+  })
+  if (process.env.ALGOBATCH_UPGRADE === "stage") {
+    // Restore the original five-column checkpoint schema and a pre-encryption draft.
+    const db = new DatabaseSync(join(profile, "algobatch.sqlite"))
+    try {
+      db.exec("ALTER TABLE module_creation ADD COLUMN run_id INTEGER")
+      db.prepare("INSERT INTO workbook_changes VALUES (?, ?, ?)").run(
+        "d".repeat(64), '["saved correction"]', Date.now() + 86400000)
+    } finally { db.close() }
+  }
 })

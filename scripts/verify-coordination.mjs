@@ -5,7 +5,7 @@ if (!project || !/^[a-z0-9]+$/.test(project) || !key?.startsWith("sb_publishable
   throw Error("Configure ALGOBATCH_SUPABASE_PROJECT and ALGOBATCH_PUBLISHABLE_KEY for the target project.")
 }
 
-const url = `https://${project}.supabase.co/rest/v1/rpc/coordination_ready`
+const url = `https://${project}.supabase.co/rest/v1/rpc/build_coordination_ready`
 const response = await fetch(url, {
   headers: { apikey: key }, redirect: "error", signal: AbortSignal.timeout(8000),
 })

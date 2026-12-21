@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { secureStorageAvailable, type SecureStorage } from "./session.js"
 
 export type DeviceStatus = { state: "active", organization: string } |
-  { state: "required" | "invalid" | "revoked" | "storage" | "unavailable" }
+  { state: "incompatible" | "required" | "invalid" | "revoked" | "storage" | "unavailable" }
 
 type Credential = { project: string, organization: string, token: string }
 
@@ -41,7 +41,7 @@ async function request(project: string, operation: "redeem_coordinated_device" |
 export class Device {
   private credential?: Credential
 
-  constructor(private file: string, private storage: SecureStorage, private sessionData: string) {}
+  constructor(private file: string, private storage: SecureStorage, private sessionData: string, private build: string) {}
 
   async activate(org: string, code: string): Promise<DeviceStatus> {
     if (this.credential || existsSync(this.file)) return { state: "invalid" }
@@ -86,7 +86,8 @@ export class Device {
     const saved = this.credential
     if (!saved || saved.project !== process.env.ALGOBATCH_SUPABASE_PROJECT) return { state: "unavailable" }
     const { organization, token } = saved
-    const allowed = await request(saved.project, "coordinated_device_allowed", { org: organization, token }).catch(() => undefined)
+    const allowed = await request(saved.project, "coordinated_device_allowed", { org: organization, token, build: this.build }).catch(() => undefined)
+    if (allowed === "incompatible") return { state: "incompatible" }
     if (allowed === true) return { state: "active", organization }
     if (allowed !== false) return { state: "unavailable" }
     this.credential = undefined
