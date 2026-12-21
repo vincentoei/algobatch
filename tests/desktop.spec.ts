@@ -2710,7 +2710,8 @@ for (const [fault, message] of [
   })
 }
 
-for (const id of [false, true]) {
+for (const language of ["en", "id"] as const) {
+  const id = language === "id"
   test("a conflicting Run blocks creation and explains how to recover" + (id ? " (id)" : " (en)"), async ({}, info) => {
     await singleModule(info, async (page, desktop) => {
       await desktop.evaluate(() => { process.env.CONFLICT = "busy" })
@@ -2753,7 +2754,8 @@ test("Single Module denies another operator", async ({}, info) => {
 })
 
 async function batch(info: import("@playwright/test").TestInfo, counts: number[], scenario: string,
-  check: (page: Page, desktop: ElectronApplication) => Promise<void>, useIndonesian = scenario === "drift") {
+  check: (page: Page, desktop: ElectronApplication) => Promise<void>, language: "en" | "id" = "en") {
+  const useIndonesian = language === "id"
   const book = new ExcelJS.Workbook()
   await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
   let row = 4
@@ -2860,7 +2862,7 @@ test("Modules-only stops before allocation on workspace drift and reports in Bah
     await expect(run).toContainText("Modul terverifikasi 1/3 · Soal 1/3")
     await expect(run).toContainText("Batch 3 · Belum dimulai")
     await changeDashboard(desktop, 'if (sessionStorage.creates !== "1") throw Error()')
-  })
+  }, "id")
 })
 
 for (const [scenario, message] of [
@@ -3111,30 +3113,36 @@ test("new selections distinguish retained defaults and explain unavailable contr
   })
 })
 
-async function prepareAssembly(page: Page, desktop: ElectronApplication, fault = "") {
+async function prepareAssembly(page: Page, desktop: ElectronApplication, fault = "", language: "en" | "id" = "en") {
+  const id = language === "id"
   await desktop.evaluate(() => { process.env.ALGOBATCH_OPERATOR = "ada@example.test" })
   await connectPreview(page, desktop)
   await changeDashboard(desktop, `sessionStorage.assembly = "pair"; sessionStorage.capacity = "15"; sessionStorage.problem = ${JSON.stringify(fault)}`)
   const button = (name: string) => page.getByRole("button", { name, exact: true })
-  await button("Module Library").click()
-  await page.getByLabel("Assessment title").fill("Hiring / April")
-  await button("Search modules").click()
-  for (const label of ["Company · m1", "Algobash · m10"]) {
+  if (id) {
+    await button("Settings").click()
+    await page.getByLabel("Display language").selectOption("id")
+    await button("Kembali").click()
+  }
+  await button(id ? "Pustaka Modul" : "Module Library").click()
+  await page.getByLabel(id ? "Judul asesmen" : "Assessment title").fill("Hiring / April")
+  await button(id ? "Cari modul" : "Search modules").click()
+  for (const label of [id ? "Perusahaan · m1" : "Company · m1", "Algobash · m10"]) {
     const card = page.getByRole("article").filter({ hasText: label }).first()
     await card.getByRole("checkbox").check()
     await card.getByRole("button").click()
-    await expect(page.getByText("Selected · " + label, { exact: true })).toBeVisible()
+    await expect(page.getByText((id ? "Dipilih · " : "Selected · ") + label, { exact: true })).toBeVisible()
   }
-  await button("Check assessment").click()
-  await page.getByLabel("Webcam", { exact: true }).selectOption("No")
-  await page.getByLabel("Screen", { exact: true }).selectOption("No")
-  await page.getByLabel("Randomize Questions", { exact: true }).selectOption("Yes")
-  await page.getByLabel("Deadline", { exact: true }).fill("2028-02-29")
-  await button("Check assessment").click()
-  await expect(button("Check assessment")).toBeEnabled()
-  await expect(page.getByText("3 questions · 30 min", { exact: true })).toBeVisible()
+  await button(id ? "Periksa asesmen" : "Check assessment").click()
+  await page.getByLabel(id ? "Kamera" : "Webcam", { exact: true }).selectOption("No")
+  await page.getByLabel(id ? "Layar" : "Screen", { exact: true }).selectOption("No")
+  await page.getByLabel(id ? "Acak soal" : "Randomize Questions", { exact: true }).selectOption("Yes")
+  await page.getByLabel(id ? "Tenggat" : "Deadline", { exact: true }).fill("2028-02-29")
+  await button(id ? "Periksa asesmen" : "Check assessment").click()
+  await expect(button(id ? "Periksa asesmen" : "Check assessment")).toBeEnabled()
+  await expect(page.getByText(id ? "3 soal · 30 menit" : "3 questions · 30 min", { exact: true })).toBeVisible()
   await changeDashboard(desktop, 'if (sessionStorage.opened) throw Error("Early creation")')
-  return button("Approve and assemble")
+  return button(id ? "Setujui dan susun" : "Approve and assemble")
 }
 
 test("assemble the approved library pair and leave the verified form unsaved", async ({}, info) => {
@@ -3218,17 +3226,14 @@ test("assembly stops adding when the organization changes and retains the issued
   })
 })
 
+async function assembleInIndonesian(page: Page, desktop: ElectronApplication, fault: string) {
+  await (await prepareAssembly(page, desktop, fault, "id")).click()
+  await expect(page.getByText(/Siap ditinjau di Algobash/)).toBeVisible({ timeout: 10000 })
+}
+
 test("Bahasa Indonesia confirms publication only after human Save", async ({}, info) => {
   await withDesktop(info.outputPath("profile"), async (page, desktop) => {
-    await prepareAssembly(page, desktop, "publication")
-    await page.getByRole("button", { name: "Back" }).click()
-    await page.getByRole("button", { name: "Settings" }).click()
-    await page.getByLabel("Display language").selectOption("id")
-    await page.getByRole("button", { name: "Kembali" }).click()
-    await page.getByRole("button", { name: "Pustaka Modul" }).click()
-    await page.getByRole("button", { name: "Periksa asesmen" }).click()
-    await page.getByRole("button", { name: "Setujui dan susun" }).click()
-    await expect(page.getByText(/Siap ditinjau di Algobash/)).toBeVisible({ timeout: 10000 })
+    await assembleInIndonesian(page, desktop, "publication")
     await changeDashboard(desktop, 'if (sessionStorage.saves) throw Error("Automated Save")')
     await recruiterClick(desktop, "Simpan")
     await expect(page.getByText(/Asesmen diterbitkan/)).toBeVisible({ timeout: 10000 })
@@ -3238,15 +3243,7 @@ test("Bahasa Indonesia confirms publication only after human Save", async ({}, i
 
 test("Bahasa Indonesia assembly keeps an unsaved form without a remote identity", async ({}, info) => {
   await withDesktop(info.outputPath("profile"), async (page, desktop) => {
-    await prepareAssembly(page, desktop, "no identity")
-    await page.getByRole("button", { name: "Back" }).click()
-    await page.getByRole("button", { name: "Settings" }).click()
-    await page.getByLabel("Display language").selectOption("id")
-    await page.getByRole("button", { name: "Kembali" }).click()
-    await page.getByRole("button", { name: "Pustaka Modul" }).click()
-    await page.getByRole("button", { name: "Periksa asesmen" }).click()
-    await page.getByRole("button", { name: "Setujui dan susun" }).click()
-    await expect(page.getByText(/Siap ditinjau di Algobash/)).toBeVisible({ timeout: 10000 })
+    await assembleInIndonesian(page, desktop, "no identity")
     await changeDashboard(desktop, 'if (sessionStorage.published || location.search !== "?ca=create") throw Error("Unexpected submission")')
     await page.getByText("Bandingkan formulir terverifikasi").click()
     await expect(page.getByRole("row").filter({ hasText: "Kamera" })).toHaveText("KameraTidakTidak")
@@ -3343,7 +3340,8 @@ for (const problem of ["", "filter refresh", "small", "empty", "identity", "wron
 }
 
 async function mixedWorkbook(info: import("@playwright/test").TestInfo, problem: string,
-  check: (page: Page, desktop: ElectronApplication) => Promise<void>, useIndonesian = problem === "replacement") {
+  check: (page: Page, desktop: ElectronApplication) => Promise<void>, language: "en" | "id" = "en") {
+  const useIndonesian = language === "id"
   const book = new ExcelJS.Workbook()
   await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
   book.getWorksheet("Assessment")!.getRow(4).values = ["Mixed", "", "", "No"]
@@ -3383,24 +3381,25 @@ async function mixedWorkbook(info: import("@playwright/test").TestInfo, problem:
   })
 }
 
+async function expectMixedHandoff(desktop: ElectronApplication) {
+  await changeDashboard(desktop, `
+    if (sessionStorage.creates !== "2" || sessionStorage.opened !== "1" || sessionStorage.published ||
+      sessionStorage.added !== "m1,new-1,m10,new-2" || document.querySelector('form [aria-label=Webcam]').checked)
+      throw Error("Wrong mixed assessment")
+  `)
+}
+
 test("Bahasa Indonesia mixed workbook hands off the verified order without publishing", async ({}, info) => {
   await mixedWorkbook(info, "", async (page, desktop) => {
     await expect(page.getByText(/Siap ditinjau di Algobash/)).toBeVisible({ timeout: 18000 })
-    await changeDashboard(desktop, `
-      if (sessionStorage.creates !== "2" || sessionStorage.opened !== "1" || sessionStorage.published ||
-          sessionStorage.added !== "m1,new-1,m10,new-2") throw Error("Wrong mixed assessment")
-    `)
-  }, true)
+    await expectMixedHandoff(desktop)
+  }, "id")
 })
 
 test("mixed workbook hands off the approved interleaved identities once", async ({}, info) => {
   await mixedWorkbook(info, "", async (page, desktop) => {
     await expect(page.getByText(/Ready for review in Algobash/)).toBeVisible({ timeout: 18000 })
-    await changeDashboard(desktop, `
-      if (sessionStorage.creates !== "2" || sessionStorage.opened !== "1" || sessionStorage.published ||
-        sessionStorage.added !== "m1,new-1,m10,new-2" || document.querySelector('form [aria-label=Webcam]').checked)
-        throw Error("Wrong mixed assessment")
-    `)
+    await expectMixedHandoff(desktop)
     await desktop.evaluate(async () => {
       const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
       await recruiterPage.context().browser()!.close()
@@ -3428,7 +3427,7 @@ test("mixed workbook stops before assembly when a verified identity is replaced"
       if (sessionStorage.creates !== "1" || sessionStorage.opened || sessionStorage.published)
         throw Error("Unexpected write after identity drift")
     `)
-  })
+  }, "id")
 })
 
 test("mixed workbook reuses independent work and a verified revision after a second interruption", async ({}, info) => {
@@ -3674,7 +3673,8 @@ test("an ID-less form can identify the Assessment directly opened by human Save"
   })
 })
 
-for (const id of [false, true]) {
+for (const language of ["en", "id"] as const) {
+  const id = language === "id"
   test("pause at a Module boundary and resume after checking saved content" + (id ? " (id)" : " (en)"), async ({}, info) => {
     await batch(info, [2, 1], "resume", async (page, desktop) => {
       await page.getByRole("button", { name: id ? "Jeda proses" : "Pause Run" }).click({ timeout: 5000 })
@@ -3683,7 +3683,7 @@ for (const id of [false, true]) {
       await page.getByRole("button", { name: id ? "Lanjutkan proses" : "Resume Run" }).click()
       await expect(page.getByText(id ? "Modul terverifikasi 2/2 · Soal 3/3" : "Verified modules 2/2 · Questions 3/3")).toBeVisible({ timeout: 15000 })
       await changeDashboard(desktop, 'if (sessionStorage.creates !== "2" || !sessionStorage["saved:new-2"]) throw Error()')
-    }, id)
+    }, language)
   })
 }
 
@@ -3694,7 +3694,7 @@ test("cancel keeps verified work and leaves remaining Modules untouched", async 
     await expect(page.getByRole("link", { name: "Modul terverifikasi" })).toHaveCount(1)
     await expect(page.getByRole("button", { name: "Lanjutkan proses" })).toHaveCount(0)
     await changeDashboard(desktop, 'if (sessionStorage.creates !== "1" || !sessionStorage["saved:new-1"]) throw Error()')
-  })
+  }, "id")
   await withDesktop(info.outputPath("profile"), async (page, desktop) => {
     await page.getByRole("button", { name: "Riwayat Proses" }).click()
     await page.locator("summary").filter({ hasText: "Dibatalkan" }).click()

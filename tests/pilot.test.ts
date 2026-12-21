@@ -70,3 +70,16 @@ test("the private pilot workbook requires two corrections before reviewing four 
   expect(copy.sheets[2].rows[0].values[11]).toBe("B")
   expect(copy.sheets[3].rows[0].values[1]).toBe("Explain 1 + 1.")
 })
+
+test("fractional minutes at exactly 60% savings meet the pilot threshold", () => {
+  const pairs = pilot.pairs.map(pair => ({ ...pair, manual: 0.7, automated: 0.28 }))
+  expect(report({ ...pilot, pairs }).status).toBe("targets met")
+})
+
+test("a miss on any one measure blocks the pilot independently", () => {
+  for (const miss of [
+    { pairs: pilot.pairs.map(pair => ({ ...pair, automated: 16.01 })) },
+    { fields: { expected: 200, compared: 200, matching: 198 } },
+    { runs: { started: 10, unattended: 8 } },
+  ]) expect(report({ ...pilot, ...miss }).status).toBe("below target")
+})

@@ -1,13 +1,16 @@
 import { readFileSync } from "node:fs"
 import { z } from "zod"
 
+// Sum integer milliseconds so fractional minutes cannot move an exact threshold.
+const minutes = z.number().transform(value => Math.round(value * 60_000)).pipe(z.int())
+const active = minutes.pipe(z.int().positive())
 const count = z.int().nonnegative()
 const id = z.string().trim().min(1)
 const identifiers = z.array(id).refine(values => new Set(values).size === values.length).default([])
 const evidence = z.strictObject({
   month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
   pairs: z.array(z.strictObject({
-    job: id, manual: z.number().positive(), automated: z.number().positive(), unattended: z.number().nonnegative(),
+    job: id, manual: active, automated: active, unattended: z.number().nonnegative().pipe(minutes),
   })).refine(rows => new Set(rows.map(row => row.job)).size === rows.length).default([]),
   recruiters: identifiers, confirmed: identifiers, auditedFields: count.default(0),
   fields: z.strictObject({ expected: count, compared: count, matching: count })
@@ -21,7 +24,7 @@ export function report(input: unknown) {
   const { month, pairs, recruiters, confirmed, auditedFields, fields, runs, incidents } = evidence.parse(input)
   const manual = pairs.reduce((total, pair) => total + pair.manual, 0)
   const automated = pairs.reduce((total, pair) => total + pair.automated, 0)
-  const unattendedMinutes = pairs.reduce((total, pair) => total + pair.unattended, 0)
+  const unattendedMinutes = pairs.reduce((total, pair) => total + pair.unattended, 0) / 60_000
   const savings = manual ? (manual - automated) / manual : null
   const accuracy = fields?.compared ? fields.matching / fields.compared : null
   const unattended = runs?.started ? runs.unattended / runs.started : null
@@ -37,7 +40,7 @@ export function report(input: unknown) {
   const status = stopped ? "stop" : !complete ? "open" : met ? "targets met" : "below target"
   return {
     month, targets,
-    status, pairs: pairs.length, manual, automated, unattendedMinutes, savings,
+    status, pairs: pairs.length, manual: manual / 60_000, automated: automated / 60_000, unattendedMinutes, savings,
     recruiters: recruiters.length, confirmed: confirmed.length, auditedFields, incidents,
     fields, accuracy, missing: fields ? fields.expected - fields.compared : null,
     coverage: fields?.expected ? fields.compared / fields.expected : null,
