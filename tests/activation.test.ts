@@ -22,8 +22,15 @@ async function startDatabase() {
     // before launching postgres, unlike the wrapper's direct spawn.
     const require = createRequire(import.meta.resolve("embedded-postgres"))
     const { pg_ctl } = require("@embedded-postgres/windows-x64")
-    const control = (...args: string[]) => execFileSync(pg_ctl, ["-D", databaseDir, "-w", ...args])
-    control("start", "-l", join(databaseDir, "server.log"), "-o", `-h 127.0.0.1 -p ${port}`)
+    // The long-lived server must not inherit pipes that Node waits to close.
+    const control = (...args: string[]) => execFileSync(pg_ctl, ["-D", databaseDir, "-w", "-t", "10", ...args],
+      { stdio: "ignore", timeout: 15000 })
+    const log = join(databaseDir, "server.log")
+    try {
+      control("start", "-l", log, "-o", `-h 127.0.0.1 -p ${port}`)
+    } catch (cause) {
+      throw new Error("PostgreSQL failed to start. " + readFileSync(log, "utf8").trim(), { cause })
+    }
     return { db, stop() {
       control("stop", "-m", "fast")
       rmSync(databaseDir, { recursive: true, maxRetries: 3 })
