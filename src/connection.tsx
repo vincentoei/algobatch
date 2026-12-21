@@ -1,3 +1,5 @@
+import { Activation } from "./activation"
+import type { DeviceStatus } from "./device"
 import { label } from "./assessment-settings-form"
 import { ModuleLibrary } from "./module-library"
 import { Activity, useEffect, useState } from "react"
@@ -41,10 +43,18 @@ const copy = {
 export function Connection({ language, library, onVerified, hidden }: { hidden: boolean, onVerified: (verified: boolean) => void, language: Language, library: boolean }) {
   const t = copy[language]
   const [status, setStatus] = useState<Status>({ state: "offline" })
-  const [busy, setBusy] = useState(false)
-  useEffect(() => onVerified(status.state === "verified" && !busy), [status.state, busy, onVerified])
+  const [device, setDevice] = useState<DeviceStatus>()
   useEffect(() => {
-    if (busy) return
+    void window.recruiter.checkDevice().then(setDevice, () => setDevice({ state: "unavailable" }))
+    return window.recruiter.onDenied(denied => {
+      setStatus({ state: "offline" })
+      setDevice(denied)
+    })
+  }, [])
+  const [busy, setBusy] = useState(false)
+  useEffect(() => onVerified(device?.state === "active" && status.state === "verified" && !busy), [device, status.state, busy, onVerified])
+  useEffect(() => {
+    if (busy || device?.state !== "active") return
     let active = true
     let timer: ReturnType<typeof setTimeout>
     async function check() {
@@ -55,7 +65,7 @@ export function Connection({ language, library, onVerified, hidden }: { hidden: 
     }
     void check()
     return () => { active = false; clearTimeout(timer) }
-  }, [busy])
+  }, [busy, device])
 
   async function update(action: Promise<Status>) {
     setBusy(true)
@@ -64,8 +74,10 @@ export function Connection({ language, library, onVerified, hidden }: { hidden: 
     finally { setBusy(false) }
   }
 
-  return <section hidden={hidden && !status.publication} className="mb-5 rounded-2xl border border-slate-200 bg-white p-5">
-    {status.state === "offline" ? <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
+  const active = device?.state === "active"
+  return <section hidden={hidden && !status.publication && device?.state !== "unavailable"} className="mb-5 rounded-2xl border border-slate-200 bg-white p-5">
+    {!device ? null : device.state !== "active" ? <Activation language={language} status={device} update={setDevice} /> :
+    status.state === "offline" ? <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
       event.preventDefault()
       const data = new FormData(event.currentTarget)
       void update(window.recruiter.connect({
@@ -75,7 +87,7 @@ export function Connection({ language, library, onVerified, hidden }: { hidden: 
       {(["account", "organization"] as const).map(field =>
         <label key={field} className="grid flex-1 gap-1 text-sm font-medium">
           {field === "account" ? t.email : t.organization}
-          <input required name={field} type={field === "account" ? "email" : "text"} maxLength={field === "account" ? 254 : 200}
+          <input required name={field} readOnly={field === "organization"} defaultValue={field === "organization" ? device.organization : undefined} type={field === "account" ? "email" : "text"} maxLength={field === "account" ? 254 : 200}
             pattern={field === "organization" ? ".*\\S.*" : undefined}
             className="min-w-0 rounded-lg border border-slate-400 p-2 focus:outline-teal-700" />
         </label>)}
@@ -92,11 +104,15 @@ export function Connection({ language, library, onVerified, hidden }: { hidden: 
       </div>
       <Button disabled={busy} className="shrink-0" onClick={() => update(window.recruiter.signOut())}>{t.signOut}</Button>
     </div>}
-    {status.publication && ["ready", "unconfirmed"].includes(status.publication.outcome) &&
+    {device && !active && device.state !== "required" && <>
+      <Button className="mt-3" variant="ghost" disabled={busy} onClick={() => update(window.recruiter.signOut())}>{t.signOut}</Button>
+      {status.state === "cleanup" && <p role="alert">{t.cleanup}</p>}
+    </>}
+    {active && status.publication && ["ready", "unconfirmed"].includes(status.publication.outcome) &&
       <Button className="mt-2" disabled={busy} onClick={() => update(window.recruiter.recheckPublication())}>
         {status.publication.outcome === "ready" ? t.check : t.recheck}
       </Button>}
-    {!!status.publication?.comparisons.length && <details className="mt-3">
+    {active && !!status.publication?.comparisons.length && <details className="mt-3">
       <summary className="cursor-pointer font-medium text-teal-800">{t.compare}</summary>
       <table className="mt-2 w-full table-fixed text-left text-sm wrap-anywhere">
         <thead><tr><th>{t.field}</th><th>{t.expected}</th><th>{t.actual}</th></tr></thead>
@@ -112,7 +128,7 @@ export function Connection({ language, library, onVerified, hidden }: { hidden: 
       </table>
     </details>}
     <Activity mode={library && status.state !== "review" ? "visible" : "hidden"}>
-      <ModuleLibrary key={status.state} language={language} verified={status.state === "verified"} />
+      <ModuleLibrary key={status.state} language={language} verified={active && status.state === "verified"} />
     </Activity>
   </section>
 }

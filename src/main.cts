@@ -1,3 +1,4 @@
+import { Device } from "./device.js"
 import { retentionDays, type LocalCategory } from "./retention.js"
 import { startCleanup, diagnostics, encryptLegacyEdits, protectEdits, readEdits } from "./local-data.js"
 import { RunHistory, present, report, reusedModule, workbookSummary } from "./run-history.js"
@@ -349,6 +350,8 @@ function registerRecruiter() {
     ? join(process.resourcesPath, "chromium", readFileSync(join(process.resourcesPath, "chromium-path"), "utf8"))
     : chromium.executablePath()
   const recruiter = new Recruiter(executable, new SessionStore(join(app.getPath("userData"), "recruiter.bin"), safeStorage))
+  const device = new Device(join(app.getPath("userData"), "device.bin"), safeStorage, app.getPath("sessionData"))
+  let nextCheck = 0
   let pending: Promise<unknown> = Promise.resolve()
   let results: ExistingModule[] = []
   // Library-only assembly has one safe stopping point, just before opening the form.
@@ -379,6 +382,31 @@ function registerRecruiter() {
       preparing.set(input.fingerprint, undefined)
     }
     pending = pending.then(async () => {
+      async function checkDevice() {
+        const status = await device.check()
+        if (status.state === "active") {
+          nextCheck = Date.now() + 30000
+        } else {
+          nextCheck = 0
+          results = []
+          // Preserve a live review during a service outage. Explicit revocation
+          // also clears the local session, including cookies saved on disk.
+          if (status.state === "revoked") await recruiter.signOut().catch(() => {})
+          if (!event.sender.isDestroyed()) event.sender.send("device-denied", status)
+        }
+        return status
+      }
+      async function authorized(organization: string) {
+        const status = await checkDevice()
+        return status.state === "active" && status.organization === organization
+      }
+      if (command === "checkDevice") return checkDevice()
+      if (command === "activateDevice") return device.activate(input.organization, input.code)
+      if (command === "connect") {
+        if (!await authorized(input?.organization)) return { state: "offline" }
+      } else if (command !== "signOut" && (command !== "check" || recruiter.organization && Date.now() >= nextCheck)) {
+        if (!recruiter.organization || !await authorized(recruiter.organization)) throw Error()
+      }
       if (command === "recovery") {
         const status = await recruiter.check()
         if (status.state !== "verified" || status.identity.account !== process.env.ALGOBATCH_OPERATOR) return null
@@ -527,6 +555,10 @@ function registerRecruiter() {
           withHistory(history => history.record(historyId, progress))
           publish()
           try {
+            if (!await authorized(live.identity.organization)) {
+              progress.stopped = true
+              break
+            }
             if (index) {
               const fresh = await workbookWorkspace(recruiter, names)
               for (const card of fresh.library) existing.add(card.id)
@@ -593,7 +625,7 @@ function registerRecruiter() {
             try {
               const fresh = await workbookWorkspace(recruiter, names)
               const assembly = recheckPlan(fresh) && workbookAssembly(plan, verified, fresh)
-              if (assembly && !interrupted()) progress.assembly = await assemble(recruiter, assembly, fingerprint, historyId, () => {
+              if (assembly && await authorized(live.identity.organization) && !interrupted()) progress.assembly = await assemble(recruiter, assembly, fingerprint, historyId, () => {
                 interrupted()
                 return progress.interrupted
               })
@@ -609,7 +641,8 @@ function registerRecruiter() {
           if (progress.assembly !== "ready") withRecovery((_, journal) => journal.complete(fingerprint))
         }
         withHistory(history => history.record(historyId, progress))
-        return !progress.interrupted && !plan.assessment && plan.modules.length === 1 ? progress.modules[0].outcome : { state: "batch", progress }
+        const single = !progress.interrupted && !plan.assessment && plan.modules.length === 1 && progress.modules[0].outcome
+        return single || { state: "batch", progress }
       }
       if (command === "assessment" || command === "assemble") {
         const status = await recruiter.check()
@@ -624,6 +657,7 @@ function registerRecruiter() {
         if (account !== process.env.ALGOBATCH_OPERATOR) return "operator"
         const plan = assemblyPlan(input, selected, withCreationStages(await recruiter.assessment(selected)))
         if (!plan || createHash("sha256").update(JSON.stringify(plan)).digest("hex") !== input.fingerprint) return "blocked"
+        if (!await authorized(organization)) return "blocked"
         const historyId = withHistory(history => history.start(`library:${input.fingerprint}`, {
           title: plan.settings.Title, minutes: plan.minutes, modules: plan.modules.map(row => reusedModule(row.item)),
         }))

@@ -6,9 +6,60 @@ Open New Import, Module Library, Run History,
 Presets or Settings and use Back to return. Actions marked unavailable are
 placeholders. Workbook preparation works offline without an Algobash account.
 
+## Activate a device
+
+On the Dashboard, enter the exact organization heading from Algobash and
+the single-use code supplied by the maintainer. Choose **Activate device**.
+On subsequent launches Algobatch checks this device automatically. A locked
+keychain or unavailable service blocks connection. Unlock secure storage or
+restore connectivity and retry. Offline workbook preparation stays available.
+After revocation, request a fresh code. Signing out of Algobash leaves the
+device activated.
+
+### Maintainer setup
+
+Apply [the device migration](supabase/migrations/0001_devices.sql) as the
+owner in Supabase PostgreSQL. Keep the `activation` schema private. Expose
+`public` through the Supabase Data API. Configure the desktop launch environment
+with `ALGOBATCH_SUPABASE_PROJECT` (the project reference in
+`https://<ref>.supabase.co`) and `ALGOBATCH_PUBLISHABLE_KEY` (a
+`sb_publishable_` key). Never distribute database passwords, secret or service
+role keys. The app has no maintainer commands.
+
+Run each operation separately in the Supabase SQL editor as the owner.
+Issue one code per laptop using the exact organization heading.
+
+```sql
+select * from activation.issue('Example Labs');
+```
+
+Record the returned device ID privately so you can identify the laptop later.
+Deliver only the code to the intended recruiter over a private channel.
+To cancel an unused code or revoke an activated laptop, substitute the
+recorded ID below.
+
+```sql
+select activation.revoke_device('00000000-0000-0000-0000-000000000000');
+```
+
+The server retains only the device ID, organization and a hash of either
+the pending code or the active credential. The desktop stores the credential
+in `device.bin` encrypted with Electron safeStorage. Linux requires a working
+keyring. If redemption succeeds but the response or encrypted file is lost,
+revoke that ID and issue a fresh code. For an unrecoverable keychain, close
+the app and remove the unreadable `device.bin` from the profile after revoking.
+
+Revocation takes effect on the server immediately. The app rechecks on
+launch, connection, subsequent dashboard operations, before each batch
+Module and assembly, and on the next idle session poll after 30 seconds.
+An operation already in flight may finish. Revocation signs out the local
+Algobash session. A temporary outage pauses automation and leaves a live
+Assessment Review open. Retry after reconnecting. The existing designated operator
+restriction still applies.
+
 ## Connect to Algobash
 
-Enter your recruiter email and the exact organization name on the Dashboard.
+Check the activated organization and enter your recruiter email on the Dashboard.
 Choose **Connect to Algobash** and complete login and any verification challenge
 in the separate Chromium window at https://team2.algobash.com/. Keep it open.
 Use the exact workspace heading beside the organization logo. Algobatch
@@ -373,7 +424,9 @@ Use Node.js 24 and npm. Run `npm ci` and
 and launch. The first build needs internet access to download build tools.
 
 - `npm run typecheck` checks the main process, renderer and Playwright tests.
-- `npm run test:workbook` runs the workbook, automation preview and session storage tests with Vitest.
+- `npm run test:workbook` runs workbook, preview, session and activation tests
+  with Vitest. Activation starts a disposable PostgreSQL cluster on loopback
+  as a non-root user. Desktop tests use synthetic RPC responses.
 - `npm test` runs the reader tests, builds the unpacked native package and drives its executable with
   Playwright in a fresh profile. On headless Linux use `xvfb-run -a npm test`.
 - `npm run package` bundles the matching Playwright Chromium build (downloaded if missing) and creates the native distribution in `release/`. The Desktop
