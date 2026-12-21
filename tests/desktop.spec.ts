@@ -2440,6 +2440,12 @@ async function essayModule(info: import("@playwright/test").TestInfo, scenario: 
   })
 }
 
+async function expectVerifiedEssay(page: Page, name = "Verified module") {
+  const verified = page.getByRole("link", { name })
+  await expect(verified).toBeVisible({ timeout: 12000 })
+  await expect(verified).toHaveAttribute("href", "https://team2.algobash.com/modules/edit?moduleId=essay-1")
+}
+
 const blockedEssayCases = new Map([
   ["ARIA-disabled Whiteboard", "Format"], ["hidden Whiteboard group", "Format"],
   ["read-only guidance", "AI Guidance"], ["aria readonly", "AI Guidance"],
@@ -2489,7 +2495,7 @@ for (const [mode, guidance] of [
 ]) {
   test("Extended Essay verifies AI " + mode, async ({}, info) => {
     await essayModule(info, mode, async (page, desktop) => {
-      await expect(page.getByRole("link", { name: mode === "Hints" ? "Modul terverifikasi" : "Verified module" })).toBeVisible({ timeout: 12000 })
+      await expectVerifiedEssay(page, mode === "Hints" ? "Modul terverifikasi" : "Verified module")
       await changeDashboard(desktop, `{
         const saved = JSON.parse(sessionStorage.essayRecord)
         if (sessionStorage.forbidden || sessionStorage.reloaded !== "?moduleId=essay-1" ||
@@ -2507,7 +2513,7 @@ for (const [format, paragraph, file, board] of [
 ] as const) {
   test("Extended Essay verifies " + format, async ({}, info) => {
     await essayModule(info, "confirmed", async (page, desktop) => {
-      await expect(page.getByRole("link", { name: "Verified module" })).toBeVisible()
+      await expectVerifiedEssay(page)
       await changeDashboard(desktop, `{
         const saved = JSON.parse(sessionStorage.essayRecord)
         if (sessionStorage.reloaded !== "?moduleId=essay-1" || saved.Paragraph !== ${paragraph} ||
@@ -2521,8 +2527,7 @@ for (const [format, paragraph, file, board] of [
 for (const scenario of ["confirmed", "unfinished", "silent"]) {
   test("Paragraph Essay verifies after save with " + scenario + " state", async ({}, info) => {
     await essayModule(info, scenario, async (page, desktop) => {
-      await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href",
-        "https://team2.algobash.com/modules/edit?moduleId=essay-1", { timeout: 12000 })
+      await expectVerifiedEssay(page)
       await changeDashboard(desktop, `{
         const saved = JSON.parse(sessionStorage.essayRecord)
         if (sessionStorage.creates !== "1" || sessionStorage.saves !== "${scenario === "unfinished" ? 2 : 1}" || sessionStorage.reloaded !== "?moduleId=essay-1" ||
