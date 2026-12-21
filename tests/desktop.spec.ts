@@ -22,13 +22,13 @@ async function activationFixture(desktop: ElectronApplication, revoked = false, 
     globalThis.fetch = async (url, options) => {
       const body = JSON.parse(String(options?.body))
       if (body.org !== "Example Labs") throw Error()
-      if (url === "https://synthetic.supabase.co/rest/v1/rpc/redeem_device" &&
+      if (url === "https://synthetic.supabase.co/rest/v1/rpc/redeem_coordinated_device" &&
           Object.keys(body).sort().join() === "code,org") {
         if (used || body.code !== code) return Response.json(null)
         used = true
         return Response.json(token)
       }
-      if (url === "https://synthetic.supabase.co/rest/v1/rpc/device_allowed" &&
+      if (url === "https://synthetic.supabase.co/rest/v1/rpc/coordinated_device_allowed" &&
           Object.keys(body).sort().join() === "org,token") return Response.json(!revoked && body.token === token)
       if (url === "https://synthetic.supabase.co/rest/v1/rpc/coordinate" && body.token === token &&
           Object.keys(body).sort().join() === "action,actor,org,run,targets,token" &&

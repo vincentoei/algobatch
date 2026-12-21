@@ -18,13 +18,44 @@ device activated.
 
 ### Maintainer setup
 
-As the Supabase PostgreSQL owner, apply [the device migration](supabase/migrations/0001_devices.sql)
-and then [the Run migration](supabase/migrations/0002_runs.sql). Keep the `activation` schema private. Expose
+Before upgrading, stop all Runs and resolve any open Assessment Reviews.
+Let in-flight writes finish and close older desktops. As the Supabase
+PostgreSQL owner, apply missing migrations in order.
+
+1. [Device Activation](supabase/migrations/0001_devices.sql)
+2. [Run reservations](supabase/migrations/0002_runs.sql)
+3. [Require coordinated desktops](supabase/migrations/0003_coordinated_devices.sql)
+
+The third migration retires the legacy activation and authorization RPCs
+in one transaction. Existing credentials and pending codes survive the
+upgrade. Older desktops that use Device Activation lose dashboard access
+on their next check. Upgrade those desktops before reconnecting. Retire
+any builds that predate Device Activation separately.
+
+Keep the `activation` schema private. Expose
 `public` through the Supabase Data API. Configure the desktop launch environment
 with `ALGOBATCH_SUPABASE_PROJECT` (the project reference in
 `https://<ref>.supabase.co`) and `ALGOBATCH_PUBLISHABLE_KEY` (a
 `sb_publishable_` key). Never distribute database passwords, secret or service
 role keys. The app has no maintainer commands.
+
+Before resuming Runs, confirm the target project reference and run this
+read-only check from the repository root with the desktop settings in
+`.env` or the environment.
+
+```sh
+node --env-file-if-exists=.env scripts/verify-coordination.mjs
+```
+
+Expect exit code 0 and `Coordination ready` for the intended project.
+The check verifies the reservation table, RPC signatures, anonymous
+execution grants, private schema and removal of the old endpoints. It
+creates no records. If it fails, keep Runs stopped. Check the migration
+results and run `select public.coordination_ready();` in the SQL editor.
+If SQL returns true, check the project, publishable key and Data API
+schema cache. Repeat the desktop check before resuming. For rollback,
+stop Runs and reconcile outstanding reservations before restoring older
+clients or endpoints.
 
 Run each operation separately in the Supabase SQL editor as the owner.
 Issue one code per laptop using the exact organization heading.
@@ -60,7 +91,7 @@ Assessment Review open. Retry after reconnecting.
 
 Configure each authorized laptop with its designated operator and the same
 Supabase project. Upgrade all participating laptops before concurrent use.
-An older app or an independent dashboard edit can bypass these checks.
+Independent dashboard edits remain outside coordination.
 
 Each Run reserves the verified dashboard email within the organization and
 all proposed Module names and Assessment titles together. Different accounts
