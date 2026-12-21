@@ -1,3 +1,4 @@
+import { RunLease } from "./coordination.js"
 import { Device } from "./device.js"
 import { retentionDays, type LocalCategory } from "./retention.js"
 import { startCleanup, diagnostics, encryptLegacyEdits, protectEdits, readEdits } from "./local-data.js"
@@ -306,7 +307,7 @@ function previousAttempt(key: string): Extract<CreationResult, { state: "pending
 
 type Stop = "paused" | "cancelled"
 
-async function assemble(recruiter: Recruiter, plan: Assembly, fingerprint: string, historyId: number, boundary: () => Stop | undefined) {
+async function assemble(recruiter: Recruiter, lease: RunLease, plan: Assembly, fingerprint: string, historyId: number, boundary: () => Stop | undefined) {
   const { organization } = plan.workspace.identity
   const key = JSON.stringify([organization, moduleNameKey(plan.settings.Title)])
   const prior = withDatabase(db => {
@@ -319,6 +320,7 @@ async function assemble(recruiter: Recruiter, plan: Assembly, fingerprint: strin
   const intent = () => withDatabase(db => {
     stopped = boundary()
     if (stopped) return 0
+    lease.intent("assessment", plan.settings.Title)
     return db.prepare("INSERT OR IGNORE INTO assessment_attempts (key, fingerprint, stage) VALUES (?, ?, 'intent')")
       .run(key, fingerprint).changes
   })
@@ -338,7 +340,7 @@ async function assemble(recruiter: Recruiter, plan: Assembly, fingerprint: strin
     checkpoint(outcome, prior.remote_id)
     return outcome
   }
-  const result = await recruiter.assemble(plan, intent, checkpoint)
+  const result = await recruiter.assemble(plan, intent, checkpoint, lease.renew)
   if (stopped) return stopped
   if (result !== "ready") return result
   checkpoint("verified")
@@ -351,6 +353,7 @@ function registerRecruiter() {
     : chromium.executablePath()
   const recruiter = new Recruiter(executable, new SessionStore(join(app.getPath("userData"), "recruiter.bin"), safeStorage))
   const device = new Device(join(app.getPath("userData"), "device.bin"), safeStorage, app.getPath("sessionData"))
+  let reviewLease: RunLease | undefined
   let nextCheck = 0
   let pending: Promise<unknown> = Promise.resolve()
   let results: ExistingModule[] = []
@@ -381,17 +384,22 @@ function registerRecruiter() {
       if (preparing.has(input.fingerprint)) return "blocked"
       preparing.set(input.fingerprint, undefined)
     }
+    let lease: RunLease | undefined
     pending = pending.then(async () => {
       async function checkDevice() {
         const status = await device.check()
         if (status.state === "active") {
           nextCheck = Date.now() + 30000
+          if (reviewLease) await reviewLease.renew().catch(() => {})
         } else {
           nextCheck = 0
           results = []
           // Preserve a live review during a service outage. Explicit revocation
           // also clears the local session, including cookies saved on disk.
-          if (status.state === "revoked") await recruiter.signOut().catch(() => {})
+          if (status.state === "revoked") {
+            reviewLease = undefined
+            await recruiter.signOut().catch(() => {})
+          }
           if (!event.sender.isDestroyed()) event.sender.send("device-denied", status)
         }
         return status
@@ -505,6 +513,8 @@ function registerRecruiter() {
           return { state: "changed" }
         }
         creations.forEach(approvedFields)
+        const run = lease = new RunLease(device, live.identity.organization, live.identity.account)
+        await run.reserve(creations.map(item => item.settings.Name), plan.assessment?.Title)
         const existing = new Set(live.library.map(item => item.id))
         // Unfinished Essays may never appear in the Company library.
         for (const id of creationStages(live.identity.organization).keys()) if (id) existing.add(id)
@@ -559,14 +569,12 @@ function registerRecruiter() {
               progress.stopped = true
               break
             }
-            if (index) {
-              const fresh = await workbookWorkspace(recruiter, names)
-              for (const card of fresh.library) existing.add(card.id)
-              if (!recheckPlan(fresh)) {
-                item.outcome = { state: "changed" }
-                progress.stopped = true
-                break
-              }
+            const fresh = await workbookWorkspace(recruiter, names)
+            for (const card of fresh.library) existing.add(card.id)
+            if (!recheckPlan(fresh)) {
+              item.outcome = { state: "changed" }
+              progress.stopped = true
+              break
             }
             if (interrupted()) break
             const operation = prior?.url && (canReadBack(prior.stage) || creation.settings.Type.trim() === "Essay")
@@ -576,7 +584,10 @@ function registerRecruiter() {
             let restoring = false
             item.outcome = pendingAttempt ?? await recruiter.run(creation, operation ?? {
               kind: "create", existing, weighted: !!live.reference,
-              intent: () => withRecovery((_, journal) => journal.recordIntent(runId, key, fingerprint)),
+              intent: () => {
+                withRecovery((_, journal) => journal.recordIntent(runId, key, fingerprint))
+                run.intent("module", item.name)
+              },
               blockedBeforeClick: () => withDatabase(db => {
                 // Only a confirmed non-click can release this intent. An
                 // uncertain dispatch must still prevent duplicate creation.
@@ -601,7 +612,8 @@ function registerRecruiter() {
               if (phase === "verified") progress.verified++
               else progress.current = { index, phase, question }
               publish()
-            })
+            }, run.renew)
+            if (item.outcome.state === "verified") await run.verified(item.name)
           } catch (error) {
             item.outcome = { state: error instanceof WorkspaceBlock ? error.state : "error" }
           }
@@ -625,7 +637,7 @@ function registerRecruiter() {
             try {
               const fresh = await workbookWorkspace(recruiter, names)
               const assembly = recheckPlan(fresh) && workbookAssembly(plan, verified, fresh)
-              if (assembly && await authorized(live.identity.organization) && !interrupted()) progress.assembly = await assemble(recruiter, assembly, fingerprint, historyId, () => {
+              if (assembly && await authorized(live.identity.organization) && !interrupted()) progress.assembly = await assemble(recruiter, run, assembly, fingerprint, historyId, () => {
                 interrupted()
                 return progress.interrupted
               })
@@ -634,6 +646,7 @@ function registerRecruiter() {
             }
           }
         }
+        if (progress.assembly === "ready") reviewLease = run
         if (!progress.interrupted && progress.modules.every(item => item.outcome?.state === "verified") &&
           (!plan.assessment || ["ready", "published", "unpublished"].includes(progress.assembly ?? ""))) {
           progress.complete = true
@@ -655,18 +668,21 @@ function registerRecruiter() {
         })
         if (command === "assessment") return withCreationStages(await recruiter.assessment(selected))
         if (account !== process.env.ALGOBATCH_OPERATOR) return "operator"
+        lease = new RunLease(device, organization, account)
+        await lease.reserve([], input.fields.Title)
         const plan = assemblyPlan(input, selected, withCreationStages(await recruiter.assessment(selected)))
         if (!plan || createHash("sha256").update(JSON.stringify(plan)).digest("hex") !== input.fingerprint) return "blocked"
         if (!await authorized(organization)) return "blocked"
         const historyId = withHistory(history => history.start(`library:${input.fingerprint}`, {
           title: plan.settings.Title, minutes: plan.minutes, modules: plan.modules.map(row => reusedModule(row.item)),
         }))
-        const assembly = await assemble(recruiter, plan, input.fingerprint, historyId, () => {
+        const assembly = await assemble(recruiter, lease, plan, input.fingerprint, historyId, () => {
           const stop = preparing.get(input.fingerprint)
           event.sender.send("assessment-opening")
           preparing.delete(input.fingerprint)
           return stop
         })
+        if (assembly === "ready") reviewLease = lease
         withHistory(history => history.record(historyId, { modules: [], verified: 0, assembly }))
         return assembly
       }
@@ -676,10 +692,21 @@ function registerRecruiter() {
         results = await recruiter.search(input)
         return results
       }
-      if (command === "recheckPublication") return recruiter.recheck()
+      if (command === "recheckPublication" || command === "check") {
+        const status = await (command === "check" ? recruiter.check() : recruiter.recheck())
+        if (status.state !== "verified") results = []
+        if (reviewLease && ["published", "unpublished"].includes(status.publication?.outcome ?? "")) {
+          await reviewLease.finish(true)
+          reviewLease = undefined
+        }
+        return status
+      }
       if (command === "connect") await recruiter.connect(input)
-      else if (command === "signOut") await recruiter.signOut()
-      else if (command !== "check" && !selectionCommands.includes(command)) throw Error()
+      else if (command === "signOut") {
+        await recruiter.signOut()
+        await reviewLease?.finish()
+        reviewLease = undefined
+      } else if (!selectionCommands.includes(command)) throw Error()
       const status = await recruiter.check()
       if (status.state !== "verified") results = []
       if (!selectionCommands.includes(command)) return status
@@ -740,6 +767,10 @@ function registerRecruiter() {
       if (command === "recovery" || command === "attempt" || command === "reconcile") return null
       if (command === "createModule") return { state: error instanceof WorkspaceBlock ? error.state : "error" }
       return ["workspace", "assessment", "search", ...selectionCommands].includes(command) ? null : { state: "failed" }
+    }).then(async result => {
+      if (lease && lease !== reviewLease) await lease.finish()
+      if (lease?.failure) return command === "assemble" ? lease.failure : { state: lease.failure }
+      return result
     })
     if (command === "assemble") pending = pending.finally(() => preparing.delete(input.fingerprint))
     return pending

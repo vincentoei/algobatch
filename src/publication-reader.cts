@@ -1,3 +1,4 @@
+import { moduleNameKey } from "./workbook-validation.js"
 import { moduleKey } from "./module-key.js"
 import type { Locator, Page } from "playwright-core"
 import { reconcilePublication, type PublicationTarget } from "./publication.js"
@@ -31,6 +32,34 @@ async function moduleOrder(main: Locator) {
     keys.push(moduleKey({ source, id }))
   }
   return keys
+}
+
+export async function availableTitle(page: Page, title: string, verify: () => Promise<void>) {
+  const response = await page.goto(listUrl, { timeout, waitUntil: "domcontentloaded" })
+  if (!response?.ok() || page.url() !== listUrl) throw Error("Assessment list unavailable")
+  await verify()
+  const main = page.getByRole("main")
+  const rows = main.getByRole("article")
+  const empty = main.getByText(/^(No assessments|Belum ada asesmen|Tidak ada asesmen)$/i)
+  await rows.or(empty).first().waitFor({ timeout })
+  const guard = async () => {
+    await verify()
+    if (page.url() !== listUrl || await page.locator('[aria-busy=true]:visible,[rel=next]:visible').count() ||
+        await main.getByRole("button", { name: /^(Next|Berikutnya|Load more|Selanjutnya)$/i, disabled: false }).count())
+      throw Error("Incomplete assessment list")
+  }
+  await guard()
+  const records = await rows.all()
+  if (!records.length && !await empty.isVisible()) throw Error("Unknown assessment list")
+  for (const row of records) {
+    const link = row.locator('a[href*="assessmentId="]:visible')
+    const id = detailId(await link.evaluate(node => (node as HTMLAnchorElement).href, undefined, { timeout }))
+    const name = moduleNameKey(await link.innerText({ timeout }))
+    if (!id || !name) throw Error("Unknown assessment")
+    if (name === moduleNameKey(title)) return false
+  }
+  await guard()
+  return true
 }
 
 export async function readPublication(page: Page, target: PublicationTarget, verify: () => Promise<void>) {

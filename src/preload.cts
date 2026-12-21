@@ -64,8 +64,9 @@ export type Difference = {
   state: "difference", question?: number, field: string, url?: string, expected: string, observed: string
 }
 
+type CoordinationFailure = import("./coordination.js").CoordinationFailure
 export type CreationResult =
-  | { state: "operator" | "changed" | "error" }
+  | { state: CoordinationFailure | "operator" | "changed" | "error" }
   | { state: "rejected" | "quota" | "subscription" | "throttled", url?: string, discrepancy?: Difference }
   | { state: "contentChanged", url: string }
   | { state: "verified", url: string }
@@ -115,7 +116,7 @@ const recruiter = {
     }
   },
   workspace: (names?: string[]): Promise<Workspace | null> => ipcRenderer.invoke("recruiter", "workspace", names),
-  assemble: async (input: AssemblyInput, fingerprint: string, opening: () => void): Promise<AssemblyOutcome | "operator"> => {
+  assemble: async (input: AssemblyInput, fingerprint: string, opening: () => void): Promise<AssemblyOutcome | "operator" | CoordinationFailure> => {
     const receive = () => opening()
     ipcRenderer.on("assessment-opening", receive)
     try {

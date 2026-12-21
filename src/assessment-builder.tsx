@@ -7,8 +7,22 @@ import { moduleKey } from "./module-key"
 import { Button } from "./components/ui/button"
 import type { Language, Selection } from "./preload.cjs"
 
+export const coordinationCopy = {
+  en: {
+    conflict: "Another Run has this account, module name or assessment title. Wait for the other Run to finish, then check Algobash again.",
+    stale: "An earlier Run may have made changes. Ask the maintainer to check Algobash and clear the reservation before retrying.",
+    disconnected: "Coordination stopped. Reconnect and check the last attempt in Algobash before resuming.",
+  },
+  id: {
+    conflict: "Proses lain menggunakan akun, nama modul, atau judul asesmen ini. Tunggu hingga proses selesai, lalu periksa kembali Algobash.",
+    stale: "Proses sebelumnya mungkin sudah membuat perubahan. Minta pengelola memeriksa Algobash dan melepas reservasi sebelum mencoba lagi.",
+    disconnected: "Koordinasi terhenti. Sambungkan kembali dan periksa percobaan terakhir di Algobash sebelum melanjutkan.",
+  },
+}
+
 export const assessmentCopy = {
   en: {
+    ...coordinationCopy.en,
     pause: "Pause Run", cancel: "Cancel Run", resume: "Resume Run",
     paused: "Run paused before opening the assessment.", cancelled: "Run cancelled. Your selection is unchanged.",
     published: "Assessment published. Identity and module order verified.",
@@ -23,6 +37,7 @@ export const assessmentCopy = {
     selection: "Assembly stopped. Check the selected modules, order, question counts and minutes.",
     settings: "Assembly stopped. The settings differ from your approval.",
     recorded: "This attempt was recorded. Inspect Algobash and leave any inconsistent form unsaved. Automatic retry is blocked.",
+    duplicate: "Check the existing assessment in Algobash or choose a different title.",
     operator: "Only the designated operator can assemble assessments.", previous: "Already attempted. Check Algobash for the existing assessment before continuing.",
     incomplete: "Confirm question counts and minutes for every module before assembly.",
     title: "Assessment title", threshold: "Warn above (minutes)", check: "Check assessment",
@@ -35,6 +50,7 @@ export const assessmentCopy = {
     drag: "Drag to reorder", local: "Local preview only. No changes made in Algobash.",
   },
   id: {
+    ...coordinationCopy.id,
     pause: "Jeda proses", cancel: "Batalkan proses", resume: "Lanjutkan proses",
     paused: "Proses dijeda sebelum membuka asesmen.", cancelled: "Proses dibatalkan. Pilihan Anda tidak berubah.",
     published: "Asesmen diterbitkan. Identitas dan urutan modul terverifikasi.",
@@ -49,6 +65,7 @@ export const assessmentCopy = {
     selection: "Penyusunan dihentikan. Periksa pilihan modul, urutan, jumlah soal, dan durasi.",
     settings: "Penyusunan dihentikan. Pengaturan berbeda dari yang Anda setujui.",
     recorded: "Percobaan tercatat. Periksa Algobash dan jangan simpan formulir yang tidak sesuai. Percobaan ulang otomatis diblokir.",
+    duplicate: "Periksa asesmen yang sudah ada di Algobash atau pilih judul lain.",
     operator: "Hanya operator yang ditunjuk dapat menyusun asesmen.", previous: "Sudah pernah dicoba. Periksa asesmen di Algobash sebelum melanjutkan.",
     incomplete: "Pastikan jumlah soal dan durasi setiap modul sebelum penyusunan.",
     title: "Judul asesmen", threshold: "Peringatkan jika melebihi (menit)", check: "Periksa asesmen",

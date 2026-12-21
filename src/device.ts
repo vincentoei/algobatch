@@ -27,7 +27,7 @@ async function windowsKeyPersisted(sessionData: string) {
 }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
-async function request(project: string, operation: "redeem_device" | "device_allowed", body: object) {
+async function request(project: string, operation: "redeem_device" | "device_allowed" | "coordinate", body: object) {
   const key = process.env.ALGOBATCH_PUBLISHABLE_KEY
   if (!/^[a-z0-9]+$/.test(project) || !key?.startsWith("sb_publishable_")) throw Error()
   const response = await fetch(`https://${project}.supabase.co/rest/v1/rpc/${operation}`, {
@@ -65,6 +65,14 @@ export class Device {
       this.credential = credential
       return { state: "active", organization: org }
     } catch { return { state: "storage" } }
+  }
+
+  async coordinate(org: string, operation: {
+    run: string, actor: string | null, action: import("./coordination.js").Action, targets: string[]
+  }) {
+    const saved = this.credential
+    if (!saved || saved.organization !== org || saved.project !== process.env.ALGOBATCH_SUPABASE_PROJECT) throw Error()
+    return request(saved.project, "coordinate", { org, token: saved.token, ...operation })
   }
 
   async check(): Promise<DeviceStatus> {
