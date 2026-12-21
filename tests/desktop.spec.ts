@@ -67,7 +67,7 @@ test("unavailable secure storage leaves the code usable and explains recovery in
     await page.getByLabel("Organisasi").fill("Example Labs")
     await page.getByLabel("Kode aktivasi").fill(activationCode)
     await page.getByRole("button", { name: "Aktifkan perangkat" }).click()
-    await expect(page.getByLabel("Email perekrut")).toBeVisible()
+    await expect(page.getByLabel("Email perekrut")).toBeVisible({ timeout: 20000 })
   })
 })
 
@@ -76,10 +76,11 @@ test("device activation persists across restart and revocation requires a fresh 
   await withDesktop(profile, async (page, desktop) => {
     await activationFixture(desktop)
     await activate(page)
-    await expect(page.getByLabel("Recruiter email")).toBeVisible()
+    await expect(page.getByLabel("Recruiter email")).toBeVisible({ timeout: 20000 })
     expect(await page.evaluate(code => window.recruiter.activateDevice("Example Labs", code), activationCode))
       .toEqual({ state: "invalid" })
     expect((await readFile(join(profile, "device.bin"))).includes(activationCode.replaceAll("1", "2"))).toBe(false)
+    await crashDesktop(desktop)
   })
   await withDesktop(profile, async (page, desktop) => {
     await activationFixture(desktop)
@@ -997,7 +998,11 @@ async function connectFixture(page: Page, desktop: ElectronApplication, restored
   const email = page.getByLabel("Recruiter email")
   await expect(code.or(retry).or(email)).toBeVisible()
   if (await retry.isVisible()) await retry.click()
-  else if (await code.isVisible()) await activate(page)
+  else if (await code.isVisible()) {
+    // A fresh Windows profile must persist its secure storage key before redemption.
+    if (process.platform === "win32") test.setTimeout(test.info().timeout + 15000)
+    await activate(page)
+  }
   await email.fill("ada@example.test")
   await desktop.evaluate(() => (globalThis as { restoreStorage?: () => void }).restoreStorage?.())
   await page.getByRole("button", { name: "Connect to Algobash" }).click()

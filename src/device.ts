@@ -1,10 +1,30 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import { secureStorageAvailable, type SecureStorage } from "./session.js"
 
 export type DeviceStatus = { state: "active", organization: string } |
   { state: "required" | "invalid" | "revoked" | "storage" | "unavailable" }
 
 type Credential = { project: string, organization: string, token: string }
+
+// On a fresh Windows profile, safeStorage can already encrypt while Chromium
+// still has its DPAPI-wrapped key queued for a delayed Local State write.
+// Don't spend a single-use code until the key can survive a forced restart.
+async function windowsKeyPersisted(sessionData: string) {
+  const file = join(sessionData, "Local State")
+  for (let attempt = 0; attempt < 60; attempt++) {
+    try {
+      const state = JSON.parse(await readFile(file, "utf8"))
+      if (state.os_crypt?.encrypted_key) return true
+    } catch {
+      // The initial write may not have happened yet.
+    }
+    await delay(250)
+  }
+  return false
+}
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 async function request(project: string, operation: "redeem_device" | "device_allowed", body: object) {
@@ -21,7 +41,7 @@ async function request(project: string, operation: "redeem_device" | "device_all
 export class Device {
   private credential?: Credential
 
-  constructor(private file: string, private storage: SecureStorage) {}
+  constructor(private file: string, private storage: SecureStorage, private sessionData: string) {}
 
   async activate(org: string, code: string): Promise<DeviceStatus> {
     if (this.credential || existsSync(this.file)) return { state: "invalid" }
@@ -31,6 +51,7 @@ export class Device {
     try {
       if (!secureStorageAvailable(this.storage)) return { state: "storage" }
       this.storage.encryptString("probe")
+      if (process.platform === "win32" && !await windowsKeyPersisted(this.sessionData)) return { state: "storage" }
     } catch { return { state: "storage" } }
     const token = await request(project, "redeem_device", { org, code }).catch(() => undefined)
     if (token === null) return { state: "invalid" }

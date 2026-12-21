@@ -350,7 +350,7 @@ function registerRecruiter() {
     ? join(process.resourcesPath, "chromium", readFileSync(join(process.resourcesPath, "chromium-path"), "utf8"))
     : chromium.executablePath()
   const recruiter = new Recruiter(executable, new SessionStore(join(app.getPath("userData"), "recruiter.bin"), safeStorage))
-  const device = new Device(join(app.getPath("userData"), "device.bin"), safeStorage)
+  const device = new Device(join(app.getPath("userData"), "device.bin"), safeStorage, app.getPath("sessionData"))
   let nextCheck = 0
   let pending: Promise<unknown> = Promise.resolve()
   let results: ExistingModule[] = []
