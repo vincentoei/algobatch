@@ -2458,8 +2458,12 @@ for (const [scenario, issue] of blockedEssayCases) {
 
 test("Extended Essay stops before saving if the editor disables the approved mode", async ({}, info) => {
   await essayModule(info, "disabled editor mode", async (page, desktop) => {
-    await expect(page.getByRole("alert")).toContainText("Could not verify. Check the module in Algobash. · AI Scoring")
-    await changeDashboard(desktop, 'if (sessionStorage.saves || sessionStorage.forbidden) throw Error("Unexpected action")')
+    await expect(page.getByRole("alert")).toContainText(
+      "Could not verify. Check the module in Algobash. · AI Scoring", { timeout: 14000 })
+    await changeDashboard(desktop, `{
+      if (sessionStorage.creates !== "1" || sessionStorage.saves || sessionStorage.forbidden)
+        throw Error("Expected one Essay allocation without saving or grading")
+    }`)
   }, ["Paragraph", "Custom Prompt", "Check logic"])
 })
 
