@@ -390,7 +390,7 @@ function registerRecruiter() {
         const status = await device.check()
         if (status.state === "active") {
           nextCheck = Date.now() + 30000
-          if (reviewLease) await reviewLease.renew().catch(() => {})
+          await reviewLease?.maintainReview()
         } else {
           nextCheck = 0
           results = []
@@ -561,9 +561,7 @@ function registerRecruiter() {
           const item = progress.modules[index]
           const key = creationKey(live.identity.organization, item.name)
           const prior = attempts.get(key)
-          progress.current = { index, phase: "writing", question: 1 }
-          withHistory(history => history.record(historyId, progress))
-          publish()
+          progress.current = undefined
           try {
             if (!await authorized(live.identity.organization)) {
               progress.stopped = true
@@ -577,6 +575,11 @@ function registerRecruiter() {
               break
             }
             if (interrupted()) break
+            // Publish the writing phase only after preflight. Once it starts,
+            // pause and cancel take effect at the next Module boundary.
+            progress.current = { index, phase: "writing", question: 1 }
+            withHistory(history => history.record(historyId, progress))
+            publish()
             const operation = prior?.url && (canReadBack(prior.stage) || creation.settings.Type.trim() === "Essay")
               ? { kind: "reconcile" as const, url: prior.url, weighted: !!live.reference, restore: ["created", "picker", "picked", "saving"].includes(prior.stage) }
               : undefined
@@ -589,6 +592,7 @@ function registerRecruiter() {
                 run.intent("module", item.name)
               },
               blockedBeforeClick: () => withDatabase(db => {
+                run.notDispatched(item.name)
                 // Only a confirmed non-click can release this intent. An
                 // uncertain dispatch must still prevent duplicate creation.
                 db.prepare(`DELETE FROM module_creation WHERE target = ? AND fingerprint = ? AND stage = 'intent'
@@ -596,7 +600,10 @@ function registerRecruiter() {
                   .run(key, fingerprint, runId)
               }),
             }, (stage, url) => {
-              if (stage === "restoring") restoring = true
+              if (stage === "restoring") {
+                run.intent("module", item.name)
+                restoring = true
+              }
               if (stage === "verified") verified.set(creation.number, editorId(url)!)
               if (stage === "created") {
                 const id = editorId(url)!
@@ -613,11 +620,17 @@ function registerRecruiter() {
               else progress.current = { index, phase, question }
               publish()
             }, run.renew)
-            if (item.outcome.state === "verified") await run.verified(item.name)
           } catch (error) {
             item.outcome = { state: error instanceof WorkspaceBlock ? error.state : "error" }
           }
           withHistory(history => history.record(historyId, progress))
+          if (item.outcome?.state === "verified") {
+            await run.verified(item.name).catch(() => {})
+            if (run.failure) {
+              progress.stopped = true
+              break
+            }
+          }
           if (prior?.stage === "verified" && item.outcome?.state === "difference") {
             withDatabase(db => db.prepare(`UPDATE module_creation SET stage = 'changed' WHERE target = ?
               AND target IN (SELECT target FROM run_modules WHERE run_id = ?)`)
@@ -630,7 +643,7 @@ function registerRecruiter() {
           }
         }
         progress.current = undefined
-        if (!interrupted() && plan.assessment) {
+        if (!interrupted() && !run.failure && plan.assessment) {
           publish()
           progress.assembly = "blocked"
           if (progress.modules.every(item => item.outcome?.state === "verified")) {
@@ -697,8 +710,9 @@ function registerRecruiter() {
         if (status.state !== "verified") results = []
         if (reviewLease && ["published", "unpublished"].includes(status.publication?.outcome ?? "")) {
           await reviewLease.finish(true)
-          reviewLease = undefined
+          if (!reviewLease.failure) reviewLease = undefined
         }
+        if (reviewLease?.failure) status.reservationLost = true
         return status
       }
       if (command === "connect") await recruiter.connect(input)
@@ -769,7 +783,13 @@ function registerRecruiter() {
       return ["workspace", "assessment", "search", ...selectionCommands].includes(command) ? null : { state: "failed" }
     }).then(async result => {
       if (lease && lease !== reviewLease) await lease.finish()
-      if (lease?.failure) return command === "assemble" ? lease.failure : { state: lease.failure }
+      if (lease?.failure) {
+        if (command === "assemble") return lease.failure
+        if (result && typeof result === "object" && "progress" in result) {
+          return { state: "batch", progress: { ...result.progress, coordination: lease.failure } }
+        }
+        return { state: lease.failure }
+      }
       return result
     })
     if (command === "assemble") pending = pending.finally(() => preparing.delete(input.fingerprint))

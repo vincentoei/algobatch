@@ -79,6 +79,7 @@ export type AssemblyOutcome = import("./assembly.cjs").AssemblyResult | "blocked
   | import("./publication.js").Publication["outcome"]
 
 export type BatchProgress = {
+  coordination?: CoordinationFailure
   complete?: boolean
   interrupted?: "paused" | "cancelled"
   modules: { name: string, total: number, outcome?: CreationResult }[]

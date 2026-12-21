@@ -109,6 +109,14 @@ test("two activated laptops atomically reserve a recruiter and all intended crea
     const won = race[0] === "ok"
     expect(await (won ? a : b).call(won ? left : right, "finish", ada, [])).toBe("ok")
 
+    // A title and a Module with the same normalized text are independent.
+    expect(await Promise.all([
+      a.call(left, "reserve", ada, [assessment]), b.call(right, "reserve", bob, [module]),
+    ])).toEqual(["ok", "ok"])
+    expect(await b.call(right, "finish", bob, [])).toBe("ok")
+    expect(await b.call(right, "reserve", bob, [assessment])).toBe("busy")
+    expect(await a.call(left, "finish", ada, [])).toBe("ok")
+
     const collision = await Promise.all([
       a.call(left, "reserve", ada, [module, assessment]), b.call(right, "reserve", bob, [module]),
     ])
@@ -142,6 +150,7 @@ test("two activated laptops atomically reserve a recruiter and all intended crea
     const tenant = await activate(first, "Other")
     expect(await tenant.call(randomUUID(), "reserve", ada, [module])).toBe("ok")
     await admin.query("select activation.revoke_device($1)", [winner.device_id])
+    expect(await winner.call(randomUUID(), "reserve", bob, ["module:" + bob])).toBe("revoked")
     expect(await winner.call(run, "renew", null, [])).toBe("revoked")
     expect(await winner.call(run, "finish", null, [])).toBe("revoked")
     expect(await loser.call(randomUUID(), "reserve", ada, [assessment])).toBe("busy")

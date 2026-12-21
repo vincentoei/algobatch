@@ -140,7 +140,7 @@ function RunProgress({ progress, language, open, elapsed }: {
     {progress.assembly && progress.assembly !== "ready" && <p role="alert">
       {assessmentCopy[language][progress.assembly]} {progress.block && t[progress.block]}
     </p>}
-    {progress.stopped && <p>{t.stopped}</p>}
+    {progress.coordination ? <p role="alert">{t[progress.coordination]}</p> : progress.stopped && <p>{t.stopped}</p>}
   </section>
 }
 

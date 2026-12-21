@@ -18,7 +18,7 @@ const origin = "https://team2.algobash.com"
 export type Identity = { account: string, organization: string }
 export type Status = (
   | { state: "review" | "offline" | "login" | "challenge" | "paused" | "cleanup" | "blocked" | "failed" }
-  | { state: "verified", identity: Identity, locale: "en" | "id" | "mixed" }) & { publication?: Publication }
+  | { state: "verified", identity: Identity, locale: "en" | "id" | "mixed" }) & { publication?: Publication, reservationLost?: boolean }
 
 const dashboard = /^\/(?:dashboard|modules|assessments)?\/?$/
 const authentication = /^\/(?:login|2fa|verify|otp|auth)\/?$/

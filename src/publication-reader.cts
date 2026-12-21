@@ -35,31 +35,49 @@ async function moduleOrder(main: Locator) {
 }
 
 export async function availableTitle(page: Page, title: string, verify: () => Promise<void>) {
-  const response = await page.goto(listUrl, { timeout, waitUntil: "domcontentloaded" })
-  if (!response?.ok() || page.url() !== listUrl) throw Error("Assessment list unavailable")
-  await verify()
   const main = page.getByRole("main")
   const rows = main.getByRole("article")
-  const empty = main.getByText(/^(No assessments|Belum ada asesmen|Tidak ada asesmen)$/i)
-  await rows.or(empty).first().waitFor({ timeout })
-  const guard = async () => {
-    await verify()
-    if (page.url() !== listUrl || await page.locator('[aria-busy=true]:visible,[rel=next]:visible').count() ||
-        await main.getByRole("button", { name: /^(Next|Berikutnya|Load more|Selanjutnya)$/i, disabled: false }).count())
-      throw Error("Incomplete assessment list")
+  const empty = main.getByText(/^(No assessments|Belum ada asesmen|Tidak ada asesmen)[.!]?$/i)
+  const seen = new Set<string>()
+  let url = listUrl
+  for (let number = 1; ; number++) {
+    const response = await page.goto(url, { timeout, waitUntil: "domcontentloaded" })
+    if (!response?.ok()) throw Error("Assessment list unavailable")
+    await rows.or(empty).first().waitFor({ timeout })
+    const guard = async () => {
+      await verify()
+      if (page.url() !== url || await page.locator(
+        '[aria-busy=true]:visible,[data-demo]:visible,[data-tutorial]:visible,[data-onboarding]:visible').count())
+        throw Error("Incomplete assessment list")
+    }
+    await guard()
+    const records = await rows.all()
+    if (!records.length && !await empty.isVisible()) throw Error("Unknown assessment list")
+    const before = seen.size
+    for (const row of records) {
+      const link = row.locator('a[href*="assessmentId="]:visible')
+      const id = detailId(await link.evaluate(node => (node as HTMLAnchorElement).href, undefined, { timeout }))
+      const name = moduleNameKey(await link.innerText({ timeout }))
+      if (!id || !name) throw Error("Unknown assessment")
+      if (name === moduleNameKey(title)) return false
+      seen.add(id)
+    }
+    await guard()
+    if (records.length && seen.size === before) throw Error("Repeated assessment page")
+    const name = new RegExp(`^(${number + 1}|Next( page)?|(Halaman )?Berikutnya|Load more|Selanjutnya)$`, "i")
+    const next = { name, disabled: false }
+    const links = page.getByRole("link", next).or(page.locator('a[rel=next]:visible:not([aria-disabled=true])'))
+    const destinations = await links.evaluateAll(nodes => nodes.map(node => (node as HTMLAnchorElement).href))
+    if (!destinations.length) {
+      if (await page.getByRole("button", next).count()) throw Error("Unknown assessment pagination")
+      return true
+    }
+    // Follow only consecutive, read-only list URLs, never arbitrary dashboard links.
+    url = destinations[0]
+    if (destinations.some(value => value !== url) ||
+        ![listUrl + "?page=" + (number + 1), listUrl + "?pageIndex=" + (number + 1)].includes(url))
+      throw Error("Unknown assessment pagination")
   }
-  await guard()
-  const records = await rows.all()
-  if (!records.length && !await empty.isVisible()) throw Error("Unknown assessment list")
-  for (const row of records) {
-    const link = row.locator('a[href*="assessmentId="]:visible')
-    const id = detailId(await link.evaluate(node => (node as HTMLAnchorElement).href, undefined, { timeout }))
-    const name = moduleNameKey(await link.innerText({ timeout }))
-    if (!id || !name) throw Error("Unknown assessment")
-    if (name === moduleNameKey(title)) return false
-  }
-  await guard()
-  return true
 }
 
 export async function readPublication(page: Page, target: PublicationTarget, verify: () => Promise<void>) {
