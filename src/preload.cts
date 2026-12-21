@@ -1,3 +1,4 @@
+import type { DeviceStatus } from "./device.js"
 import type { LocalCategory, LocalCounts } from "./retention.js"
 import type { HistoryItem } from "./run-history.js"
 import type { AssemblyInput, AssessmentEvidence } from "./assessment.js"
@@ -88,6 +89,12 @@ export type BatchProgress = {
 }
 
 const recruiter = {
+  device: (org?: string, code?: string): Promise<DeviceStatus> => ipcRenderer.invoke("recruiter", "device", { org, code }),
+  onDenied: (listener: (status: DeviceStatus) => void) => {
+    const receive = (_event: Electron.IpcRendererEvent, status: DeviceStatus) => listener(status)
+    ipcRenderer.on("device-denied", receive)
+    return () => { ipcRenderer.off("device-denied", receive) }
+  },
   interrupt: (fingerprint: string, action: "paused" | "cancelled"): Promise<boolean> =>
     ipcRenderer.invoke("recruiter", "interrupt", { fingerprint, action }),
   recovery: (sheets: Sheet[]): Promise<RunInput | null> => ipcRenderer.invoke("recruiter", "recovery", sheets),

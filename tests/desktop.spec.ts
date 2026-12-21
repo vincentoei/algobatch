@@ -2,7 +2,7 @@ import ExcelJS from "exceljs"
 import { DatabaseSync } from "node:sqlite"
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test"
 import { chmod, mkdir, readFile, rmdir, stat, utimes, writeFile } from "node:fs/promises"
-import { resolve } from "node:path"
+import { join, resolve } from "node:path"
 
 const executable = {
   win32: "win-unpacked/Algobatch.exe",
@@ -11,10 +11,105 @@ const executable = {
 }
 
 const executablePath = process.env.ALGOBATCH_EXECUTABLE ?? resolve("release", executable[process.platform as keyof typeof executable])
+const activationCode = "11111111-1111-4111-8111-111111111111"
+
+async function activationFixture(desktop: ElectronApplication, revoked = false, code = activationCode) {
+  await desktop.evaluate(({ safeStorage }, { code, revoked }) => {
+    process.env.ALGOBATCH_SUPABASE_PROJECT = "synthetic"
+    process.env.ALGOBATCH_PUBLISHABLE_KEY = "sb_publishable_fixture"
+    const token = code.replaceAll("1", "2").repeat(2)
+    let used = revoked
+    globalThis.fetch = async (url, options) => {
+      const body = JSON.parse(String(options?.body))
+      if (body.org !== "Example Labs") throw Error()
+      if (url === "https://synthetic.supabase.co/rest/v1/rpc/redeem_device" &&
+          Object.keys(body).sort().join() === "code,org") {
+        if (used || body.code !== code) return Response.json(null)
+        used = true
+        return Response.json(token)
+      }
+      if (url === "https://synthetic.supabase.co/rest/v1/rpc/device_allowed" &&
+          Object.keys(body).sort().join() === "org,token") return Response.json(!revoked && body.token === token)
+      throw Error()
+    }
+    if (process.platform === "linux" && (!safeStorage.isEncryptionAvailable() ||
+        ["unknown", "basic_text"].includes(safeStorage.getSelectedStorageBackend()))) {
+      const original = { isEncryptionAvailable: safeStorage.isEncryptionAvailable,
+        getSelectedStorageBackend: safeStorage.getSelectedStorageBackend,
+        encryptString: safeStorage.encryptString, decryptString: safeStorage.decryptString }
+      Object.assign(globalThis, { restoreStorage: () => Object.assign(safeStorage, original) })
+      safeStorage.isEncryptionAvailable = () => true
+      safeStorage.getSelectedStorageBackend = () => "gnome_libsecret"
+      safeStorage.encryptString = text => Buffer.from(text).reverse()
+      safeStorage.decryptString = bytes => bytes.reverse().toString()
+    }
+  }, { code, revoked })
+}
+
+async function activate(page: Page, code = activationCode) {
+  await page.getByLabel("Organization").fill("Example Labs")
+  await page.getByLabel("Activation code").fill(code)
+  await page.getByRole("button", { name: "Activate device" }).click()
+}
+
+test("unavailable secure storage leaves the code usable and explains recovery in Bahasa Indonesia", async ({}, info) => {
+  await withDesktop(info.outputPath("locked"), async (page, desktop) => {
+    await activationFixture(desktop)
+    await desktop.evaluate(({ safeStorage }) => { safeStorage.isEncryptionAvailable = () => false })
+    await activate(page)
+    await expect(page.getByText(/Unlock your operating system/)).toBeVisible()
+    await page.getByRole("button", { name: "Settings" }).click()
+    await page.getByLabel("Display language").selectOption("id")
+    await page.getByRole("button", { name: "Kembali" }).click()
+    await expect(page.getByText(/Buka kunci penyimpanan/)).toBeVisible()
+    await desktop.evaluate(({ safeStorage }) => { safeStorage.isEncryptionAvailable = () => true })
+    await page.getByRole("button", { name: "Coba lagi" }).click()
+    await page.getByLabel("Organisasi").fill("Example Labs")
+    await page.getByLabel("Kode aktivasi").fill(activationCode)
+    await page.getByRole("button", { name: "Aktifkan perangkat" }).click()
+    await expect(page.getByLabel("Email perekrut")).toBeVisible()
+  })
+})
+
+test("device activation persists across restart and revocation requires a fresh code", async ({}, info) => {
+  const profile = info.outputPath("device")
+  await withDesktop(profile, async (page, desktop) => {
+    await activationFixture(desktop)
+    await activate(page)
+    await expect(page.getByLabel("Recruiter email")).toBeVisible()
+    expect((await readFile(join(profile, "device.bin"))).includes(activationCode.replaceAll("1", "2"))).toBe(false)
+  })
+  await withDesktop(profile, async (page, desktop) => {
+    await activationFixture(desktop)
+    await page.reload()
+    await expect(page.getByLabel("Recruiter email")).toBeVisible()
+    expect(await page.evaluate(() => window.recruiter.connect({ account: "ada@example.test", organization: "Other" }))).toMatchObject({ state: "offline" })
+    await desktop.evaluate(() => { globalThis.fetch = async () => new Response(null, { status: 503 }) })
+    await page.getByLabel("Recruiter email").fill("ada@example.test")
+    await page.getByRole("button", { name: "Connect to Algobash" }).click()
+    await expect(page.getByText(/Could not check device access/)).toBeVisible()
+    await activationFixture(desktop)
+    await page.getByRole("button", { name: "Retry" }).click()
+    await expect(page.getByLabel("Recruiter email")).toBeVisible()
+    await activationFixture(desktop, true)
+    await page.getByLabel("Recruiter email").fill("ada@example.test")
+    await page.getByRole("button", { name: "Connect to Algobash" }).click()
+    await expect(page.getByText(/revoked/)).toBeVisible()
+    await activate(page)
+    await expect(page.getByText(/invalid or already used/)).toBeVisible()
+    await expect(page.getByLabel("Recruiter email")).toHaveCount(0)
+    const fresh = activationCode.replaceAll("1", "3")
+    await activationFixture(desktop, false, fresh)
+    await activate(page, fresh)
+    await expect(page.getByLabel("Recruiter email")).toBeVisible()
+  })
+})
+
 
 async function withDesktop(profile: string, check: (page: Page, desktop: ElectronApplication) => Promise<void>, ...args: string[]) {
   const desktop = await _electron.launch({
     chromiumSandbox: true,
+    env: { ...process.env, ALGOBATCH_SUPABASE_PROJECT: "", ALGOBATCH_PUBLISHABLE_KEY: "" },
     executablePath,
     args: [`--user-data-dir=${profile}`, ...args],
   })
@@ -894,8 +989,15 @@ async function recruiterClick(desktop: ElectronApplication, text: string) {
 
 async function connectFixture(page: Page, desktop: ElectronApplication, restored = false) {
   await dashboardFixture(desktop)
-  await page.getByLabel("Recruiter email").fill("ada@example.test")
-  await page.getByLabel("Organization").fill("Example Labs")
+  await activationFixture(desktop)
+  const code = page.getByLabel("Activation code")
+  const retry = page.getByRole("button", { name: "Retry", exact: true })
+  const email = page.getByLabel("Recruiter email")
+  await expect(code.or(retry).or(email)).toBeVisible()
+  if (await retry.isVisible()) await retry.click()
+  else if (await code.isVisible()) await activate(page)
+  await email.fill("ada@example.test")
+  await desktop.evaluate(() => (globalThis as { restoreStorage?: () => void }).restoreStorage?.())
   await page.getByRole("button", { name: "Connect to Algobash" }).click()
   // The first connection also launches bundled Chromium from the installed app.
   if (!restored) await expect(page.getByText(/Sign in directly/)).toBeVisible({

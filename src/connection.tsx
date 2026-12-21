@@ -1,3 +1,5 @@
+import { Activation } from "./activation"
+import type { DeviceStatus } from "./device"
 import { label } from "./assessment-settings-form"
 import { ModuleLibrary } from "./module-library"
 import { Activity, useEffect, useState } from "react"
@@ -41,10 +43,15 @@ const copy = {
 export function Connection({ language, library, onVerified, hidden }: { hidden: boolean, onVerified: (verified: boolean) => void, language: Language, library: boolean }) {
   const t = copy[language]
   const [status, setStatus] = useState<Status>({ state: "offline" })
-  const [busy, setBusy] = useState(false)
-  useEffect(() => onVerified(status.state === "verified" && !busy), [status.state, busy, onVerified])
+  const [device, setDevice] = useState<DeviceStatus>()
   useEffect(() => {
-    if (busy) return
+    void window.recruiter.device().then(setDevice, () => setDevice({ state: "unavailable" }))
+    return window.recruiter.onDenied(setDevice)
+  }, [])
+  const [busy, setBusy] = useState(false)
+  useEffect(() => onVerified(device?.state === "active" && status.state === "verified" && !busy), [device, status.state, busy, onVerified])
+  useEffect(() => {
+    if (busy || device?.state !== "active") return
     let active = true
     let timer: ReturnType<typeof setTimeout>
     async function check() {
@@ -55,7 +62,7 @@ export function Connection({ language, library, onVerified, hidden }: { hidden: 
     }
     void check()
     return () => { active = false; clearTimeout(timer) }
-  }, [busy])
+  }, [busy, device])
 
   async function update(action: Promise<Status>) {
     setBusy(true)
@@ -65,7 +72,8 @@ export function Connection({ language, library, onVerified, hidden }: { hidden: 
   }
 
   return <section hidden={hidden && !status.publication} className="mb-5 rounded-2xl border border-slate-200 bg-white p-5">
-    {status.state === "offline" ? <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
+    {!device ? null : device.state !== "active" ? <Activation language={language} status={device} update={setDevice} /> :
+    status.state === "offline" ? <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
       event.preventDefault()
       const data = new FormData(event.currentTarget)
       void update(window.recruiter.connect({
@@ -75,7 +83,7 @@ export function Connection({ language, library, onVerified, hidden }: { hidden: 
       {(["account", "organization"] as const).map(field =>
         <label key={field} className="grid flex-1 gap-1 text-sm font-medium">
           {field === "account" ? t.email : t.organization}
-          <input required name={field} type={field === "account" ? "email" : "text"} maxLength={field === "account" ? 254 : 200}
+          <input required name={field} readOnly={field === "organization"} defaultValue={field === "organization" ? device.organization : undefined} type={field === "account" ? "email" : "text"} maxLength={field === "account" ? 254 : 200}
             pattern={field === "organization" ? ".*\\S.*" : undefined}
             className="min-w-0 rounded-lg border border-slate-400 p-2 focus:outline-teal-700" />
         </label>)}

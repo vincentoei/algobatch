@@ -107,6 +107,7 @@ export class Recruiter {
   private browser?: Browser
   private page?: Page
   private identity?: Identity
+  get organization() { return this.identity?.organization }
   private verified = false
   private paused = false
   private needsLogin = false
