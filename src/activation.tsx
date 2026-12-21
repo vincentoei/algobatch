@@ -35,8 +35,8 @@ export function Activation({ language, status, update }: {
     form.reset()
     setBusy(true)
     try {
-      update(await (retry ? window.recruiter.device() :
-        window.recruiter.device(String(data.get("org")).trim(), String(data.get("code")).trim())))
+      update(await (retry ? window.recruiter.checkDevice() :
+        window.recruiter.activateDevice(String(data.get("org")).trim(), String(data.get("code")).trim())))
     } catch { update({ state: "unavailable" }) }
     finally { setBusy(false) }
   }}>

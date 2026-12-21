@@ -77,6 +77,8 @@ test("device activation persists across restart and revocation requires a fresh 
     await activationFixture(desktop)
     await activate(page)
     await expect(page.getByLabel("Recruiter email")).toBeVisible()
+    expect(await page.evaluate(code => window.recruiter.activateDevice("Example Labs", code), activationCode))
+      .toEqual({ state: "invalid" })
     expect((await readFile(join(profile, "device.bin"))).includes(activationCode.replaceAll("1", "2"))).toBe(false)
   })
   await withDesktop(profile, async (page, desktop) => {
@@ -1171,7 +1173,9 @@ test("changing desktop language preserves dashboard controls through expiry and 
     await expect(status).toHaveText("Terverifikasi · Example Labs · ada@example.test · English")
     await page.getByRole("button", { name: "Keluar" }).click()
   })
-  await withDesktop(profile, async page => {
+  await withDesktop(profile, async (page, desktop) => {
+    await activationFixture(desktop)
+    await page.reload()
     await expect(page.getByLabel("Email perekrut")).toBeVisible()
   })
 })
@@ -2401,7 +2405,7 @@ async function essayModule(info: import("@playwright/test").TestInfo, scenario: 
       await expect(page.locator("fieldset").getByText(id ? /bahasa yang sama.*kredit/ : /same language.*credits/)).toBeVisible()
       if (response[2]) await expect(page.locator("fieldset").getByText(response[2], { exact: true })).toBeVisible()
     }
-    if (scenario === "recover" || blockedEssayCases.has(scenario)) return check(page, desktop)
+    if (scenario === "access" || scenario === "recover" || blockedEssayCases.has(scenario)) return check(page, desktop)
     await click(id ? "Setujui rencana otomatisasi" : "Approve automation plan")
     await click(id ? "Buat dan verifikasi modul" : "Create and verify module")
     await check(page, desktop)
@@ -3945,4 +3949,55 @@ test("without secure storage corrections stay in memory and can still be exporte
     await exported.xlsx.readFile(copy)
     expect(exported.getWorksheet("Modules")!.getCell("P4").text).toBe("sensitive correction")
   }, "--password-store=basic")
+})
+
+test("revocation during a verified session disables library actions and clears the local session", async ({}, info) => {
+  const profile = info.outputPath("profile")
+  await withRecoveryDesktop(profile, async (page, desktop) => {
+    await connectPreview(page, desktop)
+    await page.getByRole("button", { name: "Module Library" }).click()
+    await expect(page.getByLabel("Assessment title")).toBeVisible()
+    await activationFixture(desktop, true)
+    await page.getByRole("button", { name: "Search modules" }).click()
+    await expect(page.getByText(/revoked/)).toBeVisible()
+    await expect(page.getByRole("button", { name: "Search modules" })).toBeDisabled()
+    await expect(page.getByLabel("Assessment title")).toHaveCount(0)
+    await expect.poll(() => desktop.evaluate(() =>
+      (globalThis as unknown as { recruiterPage: Page }).recruiterPage.isClosed())).toBe(true)
+  })
+  await expect(readFile(join(profile, "recruiter.bin"))).rejects.toMatchObject({ code: "ENOENT" })
+})
+
+test("a device service outage pauses access without losing the unsaved Assessment Review", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await (await prepareAssembly(page, desktop)).click()
+    const ready = page.getByText(/Ready for review in Algobash/)
+    await expect(ready).toBeVisible({ timeout: 12000 })
+    await desktop.evaluate(() => { globalThis.fetch = async () => new Response(null, { status: 503 }) })
+    await page.getByRole("button", { name: "Check publication" }).click()
+    await expect(page.getByText(/Could not check device access/)).toBeVisible()
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible()
+    await activationFixture(desktop)
+    await page.getByRole("button", { name: "Retry" }).click()
+    await expect(ready).toBeVisible()
+    await changeDashboard(desktop, 'if (sessionStorage.opened !== "1" || sessionStorage.published) throw Error()')
+  })
+})
+
+test("a single Module stops before allocation when authorization drops after approval", async ({}, info) => {
+  await essayModule(info, "access", async (page, desktop) => {
+    await page.getByRole("button", { name: "Approve automation plan" }).click()
+    const create = page.getByRole("button", { name: "Create and verify module" })
+    await expect(create).toBeEnabled()
+    await desktop.evaluate(() => {
+      const allowed = globalThis.fetch
+      globalThis.fetch = async (...args) => {
+        globalThis.fetch = async () => new Response(null, { status: 503 })
+        return allowed(...args)
+      }
+    })
+    await create.click()
+    await expect(page.getByText("Essay 21 · Not started")).toBeVisible({ timeout: 12000 })
+    await changeDashboard(desktop, 'if (sessionStorage.creates) throw Error("Unexpected creation")')
+  })
 })

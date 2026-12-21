@@ -24,7 +24,7 @@ export class Device {
   constructor(private file: string, private storage: SecureStorage) {}
 
   async activate(org: string, code: string): Promise<DeviceStatus> {
-    if (this.credential || existsSync(this.file)) return this.check()
+    if (this.credential || existsSync(this.file)) return { state: "invalid" }
     if (typeof org !== "string" || !org.trim() || org.length > 200 ||
         typeof code !== "string" || !uuid.test(code)) return { state: "invalid" }
     const project = process.env.ALGOBATCH_SUPABASE_PROJECT ?? ""

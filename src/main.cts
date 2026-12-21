@@ -382,20 +382,26 @@ function registerRecruiter() {
       preparing.set(input.fingerprint, undefined)
     }
     pending = pending.then(async () => {
-      async function authorized(organization: string) {
+      async function checkDevice() {
         const status = await device.check()
         if (status.state === "active") {
           nextCheck = Date.now() + 30000
-          return status.organization === organization
+        } else {
+          nextCheck = 0
+          results = []
+          // Preserve a live review during a service outage. Explicit revocation
+          // also clears the local session, including cookies saved on disk.
+          if (status.state === "revoked") await recruiter.signOut().catch(() => {})
+          if (!event.sender.isDestroyed()) event.sender.send("device-denied", status)
         }
-        results = []
-        event.sender.send("device-denied", status)
-        await recruiter.close()
-        return false
+        return status
       }
-      if (command === "device") {
-        return input.code === undefined ? device.check() : device.activate(input.org, input.code)
+      async function authorized(organization: string) {
+        const status = await checkDevice()
+        return status.state === "active" && status.organization === organization
       }
+      if (command === "checkDevice") return checkDevice()
+      if (command === "activateDevice") return device.activate(input.organization, input.code)
       if (command === "connect") {
         if (!await authorized(input?.organization)) return { state: "offline" }
       } else if (command !== "signOut" && (command !== "check" || recruiter.organization && Date.now() >= nextCheck)) {
@@ -635,7 +641,8 @@ function registerRecruiter() {
           if (progress.assembly !== "ready") withRecovery((_, journal) => journal.complete(fingerprint))
         }
         withHistory(history => history.record(historyId, progress))
-        return !progress.interrupted && !plan.assessment && plan.modules.length === 1 ? progress.modules[0].outcome : { state: "batch", progress }
+        const single = !progress.interrupted && !plan.assessment && plan.modules.length === 1 && progress.modules[0].outcome
+        return single || { state: "batch", progress }
       }
       if (command === "assessment" || command === "assemble") {
         const status = await recruiter.check()

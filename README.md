@@ -52,7 +52,9 @@ the app and remove the unreadable `device.bin` from the profile after revoking.
 Revocation takes effect on the server immediately. The app rechecks on
 launch, connection, subsequent dashboard operations, before each batch
 Module and assembly, and on the next idle session poll after 30 seconds.
-An operation already in flight may finish. The existing designated operator
+An operation already in flight may finish. Revocation signs out the local
+Algobash session. A temporary outage pauses automation and leaves a live
+Assessment Review open. Retry after reconnecting. The existing designated operator
 restriction still applies.
 
 ## Connect to Algobash

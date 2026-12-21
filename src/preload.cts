@@ -89,7 +89,9 @@ export type BatchProgress = {
 }
 
 const recruiter = {
-  device: (org?: string, code?: string): Promise<DeviceStatus> => ipcRenderer.invoke("recruiter", "device", { org, code }),
+  checkDevice: (): Promise<DeviceStatus> => ipcRenderer.invoke("recruiter", "checkDevice"),
+  activateDevice: (organization: string, code: string): Promise<DeviceStatus> =>
+    ipcRenderer.invoke("recruiter", "activateDevice", { organization, code }),
   onDenied: (listener: (status: DeviceStatus) => void) => {
     const receive = (_event: Electron.IpcRendererEvent, status: DeviceStatus) => listener(status)
     ipcRenderer.on("device-denied", receive)
