@@ -2,6 +2,8 @@
 
 Status — planned tests. Record build, OS, input, expected and observed results, reviewer and evidence for each case. Use approved synthetic data for destructive or failure scenarios.
 
+Track release evidence and outstanding checks in the [private pilot record](pilot.md).
+
 ## Pilot protocol
 
 Time five manual assessments before automation. Match automated trials by question count, type and reuse mix, ideally using the same prepared content in an approved test workspace. Count formatting, input, correction, sign-in, review and publication time. Track unattended time separately. Report raw times and counts. Never infer a capacity limit from the example.
