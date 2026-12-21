@@ -1,19 +1,34 @@
+import { execFileSync } from "node:child_process"
 import { randomInt, randomUUID } from "node:crypto"
-import { mkdtempSync, readFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import EmbeddedPostgres from "embedded-postgres"
 import { expect, test } from "vitest"
 
-test("only one of two anonymous clients can redeem a maintainer's code", async () => {
+async function startDatabase() {
+  const databaseDir = mkdtempSync(join(tmpdir(), "algobatch-"))
+  const port = randomInt(20000, 45000)
   let startup = ""
   const db = new EmbeddedPostgres({
-    databaseDir: mkdtempSync(join(tmpdir(), "algobatch-")), persistent: false,
-    port: randomInt(20000, 45000), password: randomUUID(),
+    databaseDir, port, persistent: false, password: randomUUID(),
     onLog: message => { startup += message },
     postgresFlags: ["-h", "127.0.0.1"],
   })
   await db.initialise()
+  if (process.platform === "win32") {
+    // Windows runners are administrators. pg_ctl drops those privileges
+    // before launching postgres, unlike the wrapper's direct spawn.
+    const require = createRequire(import.meta.resolve("embedded-postgres"))
+    const { pg_ctl } = require("@embedded-postgres/windows-x64")
+    const control = (...args: string[]) => execFileSync(pg_ctl, ["-D", databaseDir, "-w", ...args])
+    control("start", "-l", join(databaseDir, "server.log"), "-o", `-h 127.0.0.1 -p ${port}`)
+    return { db, stop() {
+      control("stop", "-m", "fast")
+      rmSync(databaseDir, { recursive: true, maxRetries: 3 })
+    } }
+  }
   startup = ""
   try {
     await db.start()
@@ -21,6 +36,11 @@ test("only one of two anonymous clients can redeem a maintainer's code", async (
     // The embedded server rejects without an error when postgres exits early.
     throw new Error("PostgreSQL failed to start. " + startup.trim(), { cause })
   }
+  return { db, stop: () => db.stop() }
+}
+
+test("only one of two anonymous clients can redeem a maintainer's code", async () => {
+  const { db, stop } = await startDatabase()
   const clients = Array.from({ length: 3 }, () => db.getPgClient("postgres", "127.0.0.1"))
   const [admin, first, second] = clients
   try {
@@ -50,6 +70,6 @@ test("only one of two anonymous clients can redeem a maintainer's code", async (
     expect(await redeem(first)).toBeNull()
   } finally {
     await Promise.all(clients.map(client => client.end()))
-    await db.stop()
+    await stop()
   }
 }, 30000)
