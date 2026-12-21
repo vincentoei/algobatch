@@ -5,6 +5,7 @@ import type { Language } from "./preload.cjs"
 
 const copy = {
   en: {
+    incompatible: "Automation is paused for this version. Update Algobatch in Settings. You can still prepare workbooks offline.",
     required: "To connect to Algobash, enter the one-time code from your maintainer. You can prepare workbooks offline.",
     invalid: "The code is invalid or already used. Check the organization and code.",
     revoked: "Device access was revoked. Ask your maintainer for a new code.",
@@ -13,6 +14,7 @@ const copy = {
     organization: "Organization", code: "Activation code", activate: "Activate device", retry: "Retry",
   },
   id: {
+    incompatible: "Otomatisasi dijeda untuk versi ini. Perbarui Algobatch di Pengaturan. Anda tetap dapat menyiapkan buku kerja secara luring.",
     required: "Untuk terhubung ke Algobash, masukkan kode sekali pakai dari pengelola. Anda dapat menyiapkan buku kerja secara luring.",
     invalid: "Kode tidak valid atau sudah digunakan. Periksa organisasi dan kode.",
     revoked: "Akses perangkat dicabut. Minta kode baru dari pengelola.",
@@ -27,6 +29,7 @@ export function Activation({ language, status, update }: {
 }) {
   const [busy, setBusy] = useState(false)
   const t = copy[language]
+  if (status.state === "incompatible") return <p role="alert">{t.incompatible}</p>
   const retry = status.state === "storage" || status.state === "unavailable"
   return <form className="flex flex-wrap items-end gap-3" onSubmit={async event => {
     event.preventDefault()

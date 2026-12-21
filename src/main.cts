@@ -1,3 +1,4 @@
+import { stageUpdate } from "./update.js"
 import { RunLease } from "./coordination.js"
 import { Device } from "./device.js"
 import { retentionDays, type LocalCategory } from "./retention.js"
@@ -7,7 +8,7 @@ import { RunJournal, retention, ensureCreationTable } from "./run-journal.js"
 import { assessmentControls } from "./assessment-controls.js"
 import { assemblyPlan, type Assembly, type AssessmentEvidence } from "./assessment.js"
 import { approvedFields, editorId } from "./editor.cjs"
-import { createHash } from "node:crypto"
+import { createHash, createPublicKey } from "node:crypto"
 import { canReadBack, assessmentNames, creationContentChanged, verifiedRevision, workbookAssembly, moduleCreations, singleCreation, previewPlan, samePlan } from "./preview.js"
 import { moduleNameKey, validateWorkbook } from "./workbook-validation.js"
 import { moduleKey } from "./module-key.js"
@@ -232,6 +233,25 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(process.platform === "darwin"
     ? Menu.buildFromTemplate([{ role: "appMenu" }])
     : null)
+  ipcMain.handle("verify-update", async event => {
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    if (!owner || event.senderFrame !== event.sender.mainFrame) throw Error()
+    const selection = await dialog.showOpenDialog(owner, {
+      properties: ["openFile"], filters: [{ name: "Algobatch", extensions: ["algobatch"] }],
+    })
+    if (selection.canceled) return
+    let key
+    try { key = createPublicKey(readFileSync(join(process.resourcesPath, "update.pem"))) }
+    catch { return "unavailable" }
+    try {
+      const installer = await stageUpdate(selection.filePaths[0], app.getPath("downloads"), app.getVersion(), key)
+      shell.showItemInFolder(installer)
+      return "ready"
+    } catch (error) {
+      return ["ENOSPC", "EPERM", "EACCES", "EROFS"].includes((error as NodeJS.ErrnoException)?.code ?? "")
+        ? "storage" : "invalid"
+    }
+  })
   ipcMain.handle("workbook:save-copy", async (event, bytes: unknown) => {
     const owner = BrowserWindow.fromWebContents(event.sender)
     if (!owner || event.senderFrame !== event.sender.mainFrame || !(bytes instanceof ArrayBuffer)) {
@@ -352,7 +372,7 @@ function registerRecruiter() {
     ? join(process.resourcesPath, "chromium", readFileSync(join(process.resourcesPath, "chromium-path"), "utf8"))
     : chromium.executablePath()
   const recruiter = new Recruiter(executable, new SessionStore(join(app.getPath("userData"), "recruiter.bin"), safeStorage))
-  const device = new Device(join(app.getPath("userData"), "device.bin"), safeStorage, app.getPath("sessionData"))
+  const device = new Device(join(app.getPath("userData"), "device.bin"), safeStorage, app.getPath("sessionData"), app.getVersion())
   let reviewLease: RunLease | undefined
   let nextCheck = 0
   let pending: Promise<unknown> = Promise.resolve()

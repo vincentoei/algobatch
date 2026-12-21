@@ -20,6 +20,11 @@ module.exports = ({ appOutDir, packager, electronPlatformName }) => {
   const resources = process.platform === "darwin"
     ? join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources")
     : join(appOutDir, "resources")
+  if (process.env.ALGOBATCH_UPDATE_PUBLIC_KEY) {
+    const key = require("node:crypto").createPublicKey(require("node:fs").readFileSync(process.env.ALGOBATCH_UPDATE_PUBLIC_KEY))
+    if (key.asymmetricKeyType !== "ed25519") throw Error("Expected an Ed25519 update key")
+    writeFileSync(join(resources, "update.pem"), key.export({ format: "pem", type: "spki" }))
+  }
   cpSync(folder, join(resources, "chromium"), { recursive: true, verbatimSymlinks: true })
   writeFileSync(join(resources, "chromium-path"), relative(folder, executable))
 }

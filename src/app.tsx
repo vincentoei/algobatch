@@ -1,3 +1,4 @@
+import { Updates } from "./updates"
 import { LocalData } from "./local-data-view"
 import { HistoryView } from "./history-view"
 import { DurationThreshold } from "./assessment-builder"
@@ -104,6 +105,7 @@ function App({ initialLanguage }: { initialLanguage: Language }) {
                   </select>
                 </label>
                 <DurationThreshold language={language} />
+                <Updates language={language} running={running} />
                 <LocalData running={running} language={language} cleared={() => resetRecovery(n => n + 1)} />
               </div>
             ) : current === "presets" ? (

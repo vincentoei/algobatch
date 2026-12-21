@@ -25,6 +25,7 @@ PostgreSQL owner, apply missing migrations in order.
 1. [Device Activation](supabase/migrations/0001_devices.sql)
 2. [Run reservations](supabase/migrations/0002_runs.sql)
 3. [Require coordinated desktops](supabase/migrations/0003_coordinated_devices.sql)
+4. [Build compatibility](supabase/migrations/0004_builds.sql)
 
 The third migration retires the legacy activation and authorization RPCs
 in one transaction. Existing credentials and pending codes survive the
@@ -486,15 +487,83 @@ without extending their seven-day deadline. Until then, older edits remain
 available for recovery or manual deletion. Follow your organization's
 device and retention policies.
 
-## Open a build
+## Install or update Algobatch
 
-Use the artifact for your operating system. These development builds are unsigned.
-Only use builds from a trusted source that your device policy permits.
+Use the private package supplied by your maintainer for your operating system
+and processor. Electron and the matching Chromium browser are included.
+You need a desktop session, an unlocked system keychain for activation, and
+network access for activation and automation. Your maintainer configures the
+coordination service and operator. You can prepare workbooks offline.
+If the computer blocks an installer, stop and contact your maintainer.
+Development builds are unsigned.
 
-- **Windows** — Run the setup EXE, then open Algobatch from Start.
-- **macOS** — Open the DMG, drag Algobatch into Applications and open it there.
-- **Linux** — Allow the AppImage to run as a program in file properties and open it.
-  The host needs AppImage support (FUSE) and support for Chromium sandboxing.
+| System | First install | Update after verification |
+| --- | --- | --- |
+| Windows | Open the setup EXE and launch Algobatch from Start. | Run the highlighted EXE under the same account and reopen from Start. |
+| macOS | Open the DMG, drag Algobatch into Applications, eject the disk and open Algobatch. | Open the highlighted DMG and replace the app in the same Applications folder. Eject and reopen. |
+| Linux | Use a desktop with FUSE, Chromium sandbox support and a working keyring. Save the AppImage in a permanent folder, allow execution in file properties and double-click it. | Move the highlighted AppImage to the app folder. Open the new file and update any shortcut. |
+
+Finish Runs and Assessment Reviews and save changes first. Keep both the
+existing app and its local data until verification succeeds. In **Settings**
+choose **Verify update** and select the maintainer's `.algobatch` file.
+Only after success, quit Algobatch and use the highlighted installer in the
+new Algobatch folder in Downloads. Leave room for both files. Keep your OS
+account, keychain and app profile intact. Check your language, saved roles
+and history after reopening. Existing retention periods still apply.
+If verification fails, discard the download and ask for the correct signed
+update. If installation fails, keep the profile and ask the maintainer for
+help. A blocked build can still validate workbooks offline.
+
+**Bahasa Indonesia** — Gunakan paket dari pengelola untuk sistem dan prosesor
+Anda. Di Windows, buka EXE lalu jalankan Algobatch dari Start. Di macOS, buka
+DMG, seret Algobatch ke Applications lalu keluarkan disk. Di Linux, izinkan
+AppImage dijalankan melalui properti berkas lalu klik dua kali. Jika sistem
+menolak pemasangan, hubungi pengelola.
+
+Selesaikan proses dan tinjauan, lalu simpan perubahan. Di **Pengaturan**,
+pilih **Verifikasi pembaruan** dan pilih berkas `.algobatch` dari pengelola.
+Setelah berhasil, tutup Algobatch. Gunakan berkas yang disorot di Unduhan.
+Jalankan EXE, ganti aplikasi di Applications dari DMG, atau pindahkan AppImage
+baru ke folder aplikasi dan perbarui pintasannya. Gunakan akun komputer yang
+sama dan pertahankan data lokal. Jika gagal, hubungi pengelola. Buku kerja
+tetap dapat disiapkan secara luring.
+
+### Maintainer release procedure
+
+- Use a unique increasing three-part version per release. Build natively on
+  each target OS and architecture. Set `ALGOBATCH_UPDATE_PUBLIC_KEY` to the
+  path of your Ed25519 public PEM before `npm run package`. Keep the private
+  key outside the project and distribution. Use the same trust root across
+  releases. Deliver the initial trusted installer privately, including to
+  users of builds without the verifier. Apply your platform signing and
+  notarization policy before signing the finished installer.
+- With Node 24 on the target platform run
+  `node scripts/sign-update.mjs <installer-path> <private-key-path>` against
+  the matching checkout and final native artifact. Distribute the resulting
+  `.algobatch` file. Its signature covers the version, platform, architecture
+  and installer bytes. The desktop stages only verified newer installers.
+  The recruiter completes the native installation. No background installer runs.
+  Builds without a pinned key reject updates. Never distribute CI fixtures.
+- To suspend a version, apply migration 0004 and run
+  `insert into activation.blocked_builds values ('0.2.0') on conflict do nothing`
+  as the database owner, substituting the affected version. Device checks
+  block connection and further automation without revoking activation.
+  An operation already in flight may finish. Clients from before the version
+  check identify implicitly as 0.1.0 and show a service error when blocked.
+  To lift the block delete that version's row and reopen Algobatch.
+
+### Platform evidence for issue #28
+
+| Environment | Observed | Still unverified |
+| --- | --- | --- |
+| Ubuntu 24.04.4 LTS x64 under WSL2 | Packaged 0.1.0 fixture with a disposable verification key staged the 0.2.0 AppImage. SHA-256 matched the original. Six Playwright checks passed across both builds, including malformed file rejection, fresh profile, restart, retained activation, language and role, blocked connection and offline sample import. | FUSE double-click, interactive OS prompts, real keyring and other distributions. AppImage used extract-and-run. |
+| Ubuntu 22.04, Windows and macOS CI targets | Desktop workflow configured to verify a native update before running the installation and profile checks. | No native runner results from this workspace for those targets. Record actual OS versions and interactive installation results before rollout. |
+
+The previous-version fixture uses current code with lower version metadata.
+It exercises the handoff and profile reuse. A historical installation,
+real platform trust prompts, production signing and recruiter usability
+remain release checks. Tests use synthetic activation and can substitute
+secure storage when Linux has no keyring. No live tenant is required.
 
 ## Build and test
 

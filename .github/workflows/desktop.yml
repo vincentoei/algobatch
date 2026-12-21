@@ -19,16 +19,31 @@ jobs:
       - run: npm audit
       - run: npm run test:workbook
       - run: npm run package
-      - if: runner.os == 'Linux'
+      - run: node scripts/upgrade-fixture.mjs
+      - name: Verify update in the previous version fixture
+        shell: bash
+        env:
+          ALGOBATCH_UPGRADE: stage
         run: |
-          artifact=(release/*.AppImage)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a npx playwright test -g 'native upgrade|invalid update'
+          else
+            npx playwright test -g 'native upgrade|invalid update'
+          fi
+      - if: runner.os == 'Linux'
+        env:
+          ALGOBATCH_UPGRADE: verify
+        run: |
+          artifact=(release/previous/downloads/*/*.AppImage)
           export APPIMAGE_EXTRACT_AND_RUN=1 ALGOBATCH_EXECUTABLE="$PWD/${artifact[0]}"
           xvfb-run -a npx playwright test
       - name: Install Windows setup EXE and test first launch
         if: runner.os == 'Windows'
+        env:
+          ALGOBATCH_UPGRADE: verify
         shell: pwsh
         run: |
-          $installer = Get-Item release/*.exe
+          $installer = Get-Item release/previous/downloads/*/*.exe
           $installDir = Join-Path $env:RUNNER_TEMP 'Algobatch'
           $result = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$installDir" -Wait -PassThru
           if ($result.ExitCode -ne 0) { throw "Setup failed with exit code $($result.ExitCode)" }
@@ -36,10 +51,12 @@ jobs:
           npx playwright test
       - name: Install macOS app from DMG and test first launch
         if: runner.os == 'macOS'
+        env:
+          ALGOBATCH_UPGRADE: verify
         run: |
           mount="$RUNNER_TEMP/algobatch-dmg"
           app="$HOME/Applications/Algobatch.app"
-          hdiutil attach -readonly -nobrowse -mountpoint "$mount" release/*.dmg
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" release/previous/downloads/*/*.dmg
           trap 'hdiutil detach "$mount"' EXIT
           mkdir -p "$HOME/Applications"
           ditto "$mount/Algobatch.app" "$app"
