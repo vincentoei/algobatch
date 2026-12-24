@@ -8,11 +8,12 @@
   "main": "dist/main.cjs",
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "pilot": "node scripts/pilot.ts",
     "build": "npm run typecheck && vite build && tsc src/main.cts src/preload.cts --ignoreConfig --target es2023 --module nodenext --outDir dist --skipLibCheck",
     "start": "npm run build && electron .",
     "package": "npm run build && electron-builder --publish never",
     "test": "npm run test:workbook && npm run package -- --dir && playwright test",
-    "test:workbook": "vitest run tests/workbook.test.ts tests/session.test.ts tests/preview.test.ts tests/activation.test.ts tests/update.test.ts"
+    "test:workbook": "vitest run tests/workbook.test.ts tests/session.test.ts tests/preview.test.ts tests/activation.test.ts tests/update.test.ts tests/pilot.test.ts"
   },
   "build": {
     "appId": "com.algobatch.desktop",
