@@ -1,5 +1,5 @@
 import { lifetime } from "./retention.js"
-import { label as fieldLabel } from "./field-label.js"
+import { label as fieldLabel, recoveryAdvice } from "./field-label.js"
 import type { DatabaseSync } from "node:sqlite"
 import type { AssemblyOutcome, BatchProgress, CreationResult, Language } from "./preload.cjs"
 import { planDuration, type previewPlan } from "./preview.js"
@@ -7,7 +7,7 @@ import type { ExistingModule } from "./library.cjs"
 
 type Entry = {
   name: string, reused: boolean, url?: string, gap?: "unavailable" | "mismatch",
-  state?: CreationResult["state"] | "started", locations?: { question?: number, field: string }[]
+  recovery?: CreationResult["recovery"], state?: CreationResult["state"] | "started", locations?: { question?: number, field: string }[]
 }
 type Summary = { title?: string, minutes?: number, modules: Entry[], assessmentUrl?: string }
 type Run = Summary & {
@@ -41,6 +41,7 @@ export function workbookSummary(plan: ReturnType<typeof previewPlan>): Summary {
 // Project evidence before it reaches SQLite, IPC or the report.
 function capture(entry: Entry, outcome: CreationResult) {
   entry.state = outcome.state
+  entry.recovery = outcome.recovery
   if ("url" in outcome && outcome.url) {
     const id = new URL(outcome.url).searchParams.get("moduleId")
     if (id) entry.url = moduleUrl(id, "company")
@@ -62,6 +63,10 @@ function ensureHistory(db: DatabaseSync, now: number) {
 
 type RunKey = `workbook:${number}` | `library:${string}`
 
+function createdModules(run: Run) {
+  return run.modules.filter(item => !item.reused)
+}
+
 export class RunHistory {
   constructor(private db: DatabaseSync, private now = Date.now(), private changed?: () => void) {
     ensureHistory(db, now)
@@ -81,6 +86,10 @@ export class RunHistory {
     return rows.map(row => ({ ...JSON.parse(String(row.summary)), id: row.id, started: row.started, updated: row.updated }))
   }
 
+  creations(id: number) {
+    return createdModules(this.list(id)[0])
+  }
+
   find(key: RunKey) {
     const row = this.db.prepare("SELECT id FROM run_history WHERE run_key = ?").get(key)
     return row && Number(row.id)
@@ -89,7 +98,7 @@ export class RunHistory {
   record(id: number, progress: BatchProgress, { assessmentId, moduleId }: { assessmentId?: string, moduleId?: string } = {}) {
     const [run] = this.list(id)
     if (!run) return
-    const created = run.modules.filter(item => !item.reused)
+    const created = createdModules(run)
     if (progress.current) {
       const item = created[progress.current.index]
       item.state ??= "started"
@@ -152,7 +161,8 @@ export function present(run: Run, language: Language) {
       started: t("Started · Result unknown", "Dimulai · Hasil belum diketahui"),
       unknown: run.status === "cancelled" ? t("Cancelled before start", "Dibatalkan sebelum dimulai") : t("Not started", "Belum dimulai"),
     }[item.state ?? "unknown"]
-    const action = item.gap === "mismatch" ? t("Workbook differs. Review in Algobash.", "Buku kerja berbeda. Tinjau di Algobash.")
+    const action = item.recovery ? recoveryAdvice(language, item.recovery)
+      : item.gap === "mismatch" ? t("Workbook differs. Review in Algobash.", "Buku kerja berbeda. Tinjau di Algobash.")
       : item.gap ? t("Content unavailable. Review in Algobash.", "Konten tidak tersedia. Tinjau di Algobash.")
       : item.state === "difference" || item.state === "contentChanged"
         ? t("Create a revision and verify it.", "Buat revisi dan verifikasi.")
@@ -163,7 +173,7 @@ export function present(run: Run, language: Language) {
       ]) ?? [], label, action,
     ].filter(Boolean).join(" · ") }
   })
-  const created = run.modules.filter(item => !item.reused)
+  const created = createdModules(run)
   const verified = created.filter(item => item.state === "verified").length
   const duration = run.minutes === undefined ? "?" : run.minutes + t(" min", " menit")
   const counts = [

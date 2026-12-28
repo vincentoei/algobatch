@@ -7,7 +7,7 @@ import { RunHistory, present, report, reusedModule, workbookSummary } from "./ru
 import { RunJournal, retention, ensureCreationTable } from "./run-journal.js"
 import { assessmentControls } from "./assessment-controls.js"
 import { assemblyPlan, type Assembly, type AssessmentEvidence } from "./assessment.js"
-import { approvedFields, editorId } from "./editor.cjs"
+import { approvedFields, editorId, moduleStage, type ModuleStage, type OpenQuestion } from "./editor.cjs"
 import { createHash, createPublicKey } from "node:crypto"
 import { canReadBack, assessmentNames, creationContentChanged, verifiedRevision, workbookAssembly, moduleCreations, singleCreation, previewPlan, samePlan } from "./preview.js"
 import { moduleNameKey, validateWorkbook } from "./workbook-validation.js"
@@ -513,23 +513,44 @@ function registerRecruiter() {
         const live = await workbookWorkspace(recruiter, names)
         if (live.identity.account !== process.env.ALGOBATCH_OPERATOR) return { state: "operator" }
         const allocated = new Map<string, string>()
-        const attempts = new Map<string, { stage: string, url?: string }>()
-        if (input.resume) {
-          withRecovery((_, journal) => {
-            const run = journal.find(live.identity, sheets)
-            if (run?.fingerprint !== fingerprint) throw Error()
-            for (const row of journal.attempts(run.id)) {
-              const url = typeof row.url === "string" ? row.url : undefined
-              attempts.set(String(row.target), { url, stage: String(row.stage) })
-              if (url) allocated.set(editorId(url)!, JSON.parse(String(row.target))[2])
+        const attempts = new Map<string, { stage: ModuleStage, url?: string, opened?: OpenQuestion }>()
+        const resumedId = input.resume ? withRecovery((_, journal) => {
+          const run = journal.find(live.identity, sheets)
+          if (run?.fingerprint !== fingerprint) throw Error()
+          for (const row of journal.attempts(run.id)) {
+            const url = typeof row.url === "string" ? row.url : undefined
+            attempts.set(String(row.target), { url, stage: moduleStage(row.stage), opened: row.opened })
+            if (url) {
+              const id = editorId(url)
+              if (!id || allocated.has(id)) throw Error()
+              allocated.set(id, JSON.parse(String(row.target))[2])
             }
-          })
-        }
+          }
+          return run.id
+        }) : undefined
         const withoutAllocations = (fresh: typeof live) => fresh.library.filter(card =>
           card.source !== "company" || allocated.get(card.id) !== moduleNameKey(card.name))
         const plan = previewPlan(draft, { ...live, library: withoutAllocations(live) }, decisions, review)
         const creations = moduleCreations(plan)
         if (!creations || createHash("sha256").update(JSON.stringify(plan)).digest("hex") !== fingerprint) {
+          if (resumedId && attempts.size) {
+            // Use the original history order, never a changed plan's indices.
+            const blocked = withHistory(history => {
+              const id = history.find(`workbook:${resumedId}`)
+              if (!id) return
+              const modules = history.creations(id).map(({ name }) => {
+                const prior = attempts.get(creationKey(live.identity.organization, name))
+                const conflict = prior?.url && live.library.some(card => card.source === "company" &&
+                  moduleNameKey(card.name) === moduleNameKey(name) && card.id !== editorId(prior.url!))
+                return { name, total: 0, outcome: conflict ? { state: "changed" as const, recovery: "identity" as const } : undefined }
+              })
+              if (!modules.some(item => item.outcome)) return
+              const progress = { modules, verified: 0, stopped: true }
+              history.record(id, progress)
+              return progress
+            })
+            if (blocked) return { state: "batch", progress: blocked }
+          }
           return { state: "changed" }
         }
         creations.forEach(approvedFields)
@@ -597,11 +618,12 @@ function registerRecruiter() {
             if (interrupted()) break
             // Publish the writing phase only after preflight. Once it starts,
             // pause and cancel take effect at the next Module boundary.
-            progress.current = { index, phase: "writing", question: 1 }
+            progress.current = { index, phase: prior ? "checking" : "writing", question: 1 }
             withHistory(history => history.record(historyId, progress))
             publish()
-            const operation = prior?.url && (canReadBack(prior.stage) || creation.settings.Type.trim() === "Essay")
-              ? { kind: "reconcile" as const, url: prior.url, weighted: !!live.reference, restore: ["created", "picker", "picked", "saving"].includes(prior.stage) }
+            const operation = prior?.url
+              ? { kind: "reconcile" as const, ...prior, url: prior.url, weighted: !!live.reference,
+                restore: ["created", "picker", "picked", "saving"].includes(prior.stage) }
               : undefined
             const pendingAttempt = operation ? undefined : previousAttempt(key)
             let restoring = false
@@ -619,7 +641,7 @@ function registerRecruiter() {
                   AND url IS NULL AND target IN (SELECT target FROM run_modules WHERE run_id = ?)`)
                   .run(key, fingerprint, runId)
               }),
-            }, (stage, url) => {
+            }, (stage, url, opened) => {
               if (stage === "restoring") {
                 run.intent("module", item.name)
                 restoring = true
@@ -630,9 +652,9 @@ function registerRecruiter() {
                 allocated.set(id, moduleNameKey(item.name))
                 existing.add(id)
               }
-              withDatabase(db => {
-                if (db.prepare("UPDATE module_creation SET stage = ?, url = ? WHERE target = ? AND fingerprint = ?")
-                  .run(restoring && !["saved", "verified"].includes(stage) ? "restoring" : stage, url, key, fingerprint).changes !== 1) throw Error()
+              withRecovery((db, journal) => {
+                const recorded = restoring && stage !== "saved" && stage !== "verified" ? "restoring" : stage
+                journal.checkpoint(runId, key, fingerprint, recorded, url, opened)
                 if (stage === "created") localHistory(db).record(historyId, progress, { moduleId: editorId(url) })
               })
             }, (phase, question) => {
@@ -642,6 +664,9 @@ function registerRecruiter() {
             }, run.renew)
           } catch (error) {
             item.outcome = { state: error instanceof WorkspaceBlock ? error.state : "error" }
+          }
+          if (item.outcome && prior?.url && creation.settings.Type.trim() === "Multiple Choice" && item.outcome.state !== "verified") {
+            item.outcome.recovery = "content"
           }
           withHistory(history => history.record(historyId, progress))
           if (item.outcome?.state === "verified") {
@@ -687,7 +712,7 @@ function registerRecruiter() {
           if (progress.assembly !== "ready") withRecovery((_, journal) => journal.complete(fingerprint))
         }
         withHistory(history => history.record(historyId, progress))
-        const single = !progress.interrupted && !plan.assessment && plan.modules.length === 1 && progress.modules[0].outcome
+        const single = !progress.modules[0]?.outcome?.recovery && !progress.interrupted && !plan.assessment && plan.modules.length === 1 && progress.modules[0].outcome
         return single || { state: "batch", progress }
       }
       if (command === "assessment" || command === "assemble") {

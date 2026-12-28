@@ -2,6 +2,7 @@ import { lifetime } from "./retention.js"
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import type { RunInput } from "./preload.cjs"
+import type { Checkpoint } from "./editor.cjs"
 import type { Identity } from "./recruiter.cjs"
 import type { Sheet } from "./workbook.js"
 
@@ -37,6 +38,10 @@ export class RunJournal {
     db.exec(`CREATE TABLE IF NOT EXISTS run_modules (
       target TEXT PRIMARY KEY REFERENCES module_creation(target) ON DELETE CASCADE, run_id INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS open_questions (
+      target TEXT PRIMARY KEY REFERENCES run_modules(target) ON DELETE CASCADE,
+      number INTEGER NOT NULL, question_id TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS workbook_runs (
       id INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL, source TEXT NOT NULL, state TEXT NOT NULL, choices TEXT, expires INTEGER
     );
@@ -52,15 +57,37 @@ export class RunJournal {
   }
 
   attempts(id: number) {
-    return this.db.prepare(`SELECT target, stage, url FROM module_creation
-      JOIN run_modules USING (target) WHERE run_id = ?`).all(id)
+    if (this.db.prepare(`SELECT 1 FROM module_creation m JOIN run_modules r USING (target)
+      JOIN workbook_runs w ON w.id = r.run_id WHERE w.id = ? AND m.fingerprint <> w.fingerprint`).get(id)) throw Error()
+    return this.db.prepare(`SELECT target, stage, url, number, question_id FROM module_creation
+      JOIN run_modules USING (target) LEFT JOIN open_questions USING (target) WHERE run_id = ?`).all(id)
+      .map(({ target, stage, url, number, question_id }) => ({
+        target, stage, url, opened: typeof question_id === "string" ? { number: Number(number), id: question_id } : undefined,
+      }))
   }
 
   recordIntent(id: number, target: string, fingerprint: string) {
     transaction(this.db, () => {
+      if (!this.db.prepare("SELECT 1 FROM workbook_runs WHERE id = ? AND fingerprint = ?").get(id, fingerprint)) throw Error()
       this.db.prepare("INSERT INTO module_creation (target, fingerprint, stage) VALUES (?, ?, 'intent')")
         .run(target, fingerprint)
       this.db.prepare("INSERT INTO run_modules (target, run_id) VALUES (?, ?)").run(target, id)
+    })
+  }
+
+  checkpoint(id: number, target: string, fingerprint: string, ...[stage, url, opened]: Parameters<Checkpoint>) {
+    transaction(this.db, () => {
+      const updated = this.db.prepare(`UPDATE module_creation SET stage = ?, url = ?
+        WHERE target = ? AND fingerprint = ? AND target IN (SELECT target FROM run_modules WHERE run_id = ?)
+          AND (url = ? OR (url IS NULL AND stage = 'intent' AND ? = 'created'))`)
+        .run(stage, url, target, fingerprint, id, url, stage)
+      if (updated.changes !== 1) throw Error()
+      if (stage === "entered" && opened) {
+        this.db.prepare("INSERT OR REPLACE INTO open_questions VALUES (?, ?, ?)")
+          .run(target, opened.number, opened.id)
+      } else {
+        this.db.prepare("DELETE FROM open_questions WHERE target = ?").run(target)
+      }
     })
   }
 

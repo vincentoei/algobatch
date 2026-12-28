@@ -628,6 +628,39 @@ test("Run recovery needs the same operator, organization and fresh workbook afte
   db.close()
 })
 
+test("a Module intent must belong to the approved Run and plan", async () => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const { RunJournal } = await import("../src/run-journal")
+  const db = new DatabaseSync(":memory:")
+  try {
+    const journal = new RunJournal(db)
+    const id = journal.begin(workspace().identity, [], { fingerprint: "approved" })
+    expect(() => journal.recordIntent(id, "Logic", "other plan")).toThrow()
+    expect(() => journal.recordIntent(id + 1, "Logic", "approved")).toThrow()
+    expect(journal.owner("Logic")).toBeUndefined()
+    journal.recordIntent(id, "Logic", "approved")
+    expect(new RunJournal(db).owner("Logic")).toBe(id)
+  } finally { db.close() }
+})
+
+test("a question checkpoint stays bound to the original Run and Module after restart", async () => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const { RunJournal } = await import("../src/run-journal")
+  const db = new DatabaseSync(":memory:")
+  try {
+    const journal = new RunJournal(db)
+    const id = journal.begin(workspace().identity, [], { fingerprint: "approved" })
+    const url = "https://team2.algobash.com/modules/edit/weighted?moduleId=original"
+    const opened = { number: 2, id: "q2" }
+    journal.recordIntent(id, "Logic", "approved")
+    journal.checkpoint(id, "Logic", "approved", "created", url)
+    journal.checkpoint(id, "Logic", "approved", "entered", url, opened)
+    expect(() => journal.checkpoint(id, "Logic", "approved", "restoring", url + "2")).toThrow()
+    expect(() => journal.checkpoint(id + 1, "Logic", "approved", "restoring", url)).toThrow()
+    expect(new RunJournal(db).attempts(id)).toEqual([{ target: "Logic", stage: "entered", url, opened }])
+  } finally { db.close() }
+})
+
 test("the previous desktop can write after a Run upgrade without losing checkpoint ownership", async () => {
   const { DatabaseSync } = await import("node:sqlite")
   const { RunJournal } = await import("../src/run-journal")

@@ -10,7 +10,16 @@ import type { singleCreation } from "./preview.js"
 
 export type Creation = NonNullable<ReturnType<typeof singleCreation>>
 export type Progress = (phase: "writing" | "checking" | "verified", question: number) => void
-export type Checkpoint = (stage: "created" | "picker" | "picked" | "question" | "entered" | "saving" | "saved" | "verified" | "restoring", url: string) => void
+export type OpenQuestion = { number: number, id: string }
+const checkpoints = ["created", "picker", "picked", "question", "entered", "saving", "saved", "verified", "restoring"] as const
+export type ModuleStage = typeof checkpoints[number] | "changed" | "intent"
+export function moduleStage(value: unknown): ModuleStage {
+  if (value === "changed" || value === "intent") return value
+  const stage = checkpoints.find(stage => stage === value)
+  if (!stage) throw Error()
+  return stage
+}
+export type Checkpoint = (stage: typeof checkpoints[number], url: string, opened?: OpenQuestion) => void
 
 export function editorId(href: string) {
   const url = new URL(href)
@@ -36,7 +45,7 @@ export function approvedFields({ settings, questions }: Creation) {
 
 export type ModuleOperation =
   | { kind: "create", existing: Set<string>, weighted: boolean, intent: () => void, blockedBeforeClick: () => void }
-  | { kind: "reconcile", url: string, weighted: boolean, restore?: boolean }
+  | { kind: "reconcile", url: string, weighted: boolean, stage?: ModuleStage, opened?: OpenQuestion, restore?: boolean }
 
 export async function runModule(page: Page, creation: Creation, operation: ModuleOperation, allocate: () => Promise<boolean>,
   verify: (picker?: boolean) => Promise<void>, checkpoint: Checkpoint, progress?: Progress): Promise<CreationResult> {
@@ -66,15 +75,31 @@ export async function runModule(page: Page, creation: Creation, operation: Modul
     }
     const editor = questionEditor(page, form, weighted, field => { evidence = field }, guard, verify)
     const ready = weighted?.title ?? form
+    let start = 0
+    let stockMarkup: string | undefined
     if (operation.kind === "reconcile") {
       url = operation.url
       const captured = editorId(url)
       if (!captured) throw Error()
-      if (!essay) {
-        if (weighted) await confirmCompany(captured)
-        return await reloadAndCompare(url)
+      if (essay) await reopen(page, url)
+      else {
+        await openCaptured(url)
+        // A blank form alone cannot prove ownership or rule out a pending save.
+        const beforeQuestions = operation.stage === "created" || operation.stage === "picked"
+        if (!weighted || !beforeQuestions || await weighted.read("Name") !== "Untitled Module" ||
+          !await weighted.positions.isVisible()) {
+          const result = await compareSaved(url, operation.stage === "entered" && weighted ? operation.opened : undefined)
+          if (result.state !== "resume") return result
+          start = result.questionIndex
+        } else {
+          evidence = "Positions"
+          if (await weighted.button(jobs[0]).count()) throw Error()
+          for (const [key, value] of Object.entries({ Minutes: "15", Difficulty: "None", Category: "", Language: "English" })) {
+            evidence = key
+            if (await weighted.read(key) !== value) throw Error()
+          }
+        }
       }
-      await reopen(page, url)
     } else {
       if (await alerts.count() || !await allocate()) {
         operation.blockedBeforeClick()
@@ -133,42 +158,52 @@ export async function runModule(page: Page, creation: Creation, operation: Modul
         save: (target) => dispatch(target.getByRole("button", { name: save }), "saving"),
       })
     }
-    await ready.waitFor()
-    await weighted?.waitForStarter(field => { evidence = field })
-    currentQuestionUrl = await checkIdentity()
-    evidence = "Questions"
-    if (await editor.numbers.count() !== 1) throw Error()
-    if (!weighted) {
-      for (const key of textFields) {
-        evidence = key
-        if (await field(key).inputValue()) throw Error()
+    if (!start) {
+      await ready.waitFor()
+      await weighted?.waitForStarter(field => { evidence = field })
+      currentQuestionUrl = await checkIdentity()
+      evidence = "Questions"
+      if (await editor.numbers.count() !== 1) throw Error()
+      if (!weighted) {
+        for (const key of textFields) {
+          evidence = key
+          if (await field(key).inputValue()) throw Error()
+        }
       }
-    }
-    if (questions.length > 1) await editor.active(0)
-    if (questions.length > 1) question = 1
-    await editor.starter(true)
-    question = undefined
-    if (weighted) {
-      await weighted.fill(expected, field => { evidence = field })
+      if (questions.length > 1 || operation.kind === "reconcile") await editor.active(0)
+      if (questions.length > 1) question = 1
+      const initial = await editor.starter(true)
+      if (operation.kind === "reconcile") {
+        stockMarkup = await editor.stockMarkup()
+        if (!initial.defaultAnswer || await confirmation.count()) throw Error()
+        await checkIdentity()
+        await guard()
+        checkpoint("restoring", url)
+      }
+      question = undefined
+      if (weighted) {
+        await weighted.fill(expected, field => { evidence = field })
+        await checkIdentity()
+      } else {
+        for (const key of textFields) {
+          evidence = key
+          await field(key).fill(expected[key])
+        }
+        for (const key of selects) {
+          evidence = key
+          await field(key).selectOption({ label: expected[key].trim() })
+        }
+      }
+      evidence = "Positions"
+      await pickPositions()
       await checkIdentity()
-    } else {
-      for (const key of textFields) {
-        evidence = key
-        await field(key).fill(expected[key])
-      }
-      for (const key of selects) {
-        evidence = key
-        await field(key).selectOption({ label: expected[key].trim() })
-      }
     }
-    evidence = "Positions"
-    await pickPositions()
-    await checkIdentity()
-    for (const [index, q] of questions.entries()) {
+    for (let index = start; index < questions.length; index++) {
+      const q = questions[index]
       question = questions.length > 1 ? index + 1 : undefined
       progress?.("writing", index + 1)
-      if (index) await advance(index, true)
-      await editor.enter(q, index === 0)
+      if (index > start) await advance(index, true)
+      await editor.enter(q, index === 0, index === start ? stockMarkup : undefined)
       const mismatch = await editor.compare(q)
       if (mismatch) return difference(mismatch.expected, mismatch.observed)
       await guard()
@@ -200,7 +235,9 @@ export async function runModule(page: Page, creation: Creation, operation: Modul
       if (writing) {
         if (await editor.numbers.count() !== index + 1) throw Error()
         await editor.starter(false)
-        checkpoint("entered", url!)
+        const questionId = new URL(currentQuestionUrl).searchParams.get("questionId")
+        if (!questionId) throw Error()
+        checkpoint("entered", url!, { number: index + 1, id: questionId })
       }
     }
 
@@ -262,7 +299,7 @@ export async function runModule(page: Page, creation: Creation, operation: Modul
       if (matches.length !== 1 || matches[0].id !== captured) throw Error()
     }
 
-    async function reloadAndCompare(captured: string): Promise<CreationResult> {
+    async function openCaptured(captured: string) {
       evidence = "moduleId"
       await reopen(page, captured)
       await ready.waitFor()
@@ -271,9 +308,30 @@ export async function runModule(page: Page, creation: Creation, operation: Modul
         await weighted.waitForQuestion()
       }
       currentQuestionUrl = await checkIdentity()
+    }
+
+    async function reloadAndCompare(captured: string): Promise<CreationResult> {
+      await openCaptured(captured)
+      const result = await compareSaved(captured)
+      if (result.state === "resume") throw Error()
+      return result
+    }
+
+    async function compareSaved(captured: string, opened?: OpenQuestion): Promise<CreationResult | { state: "resume", questionIndex: number }> {
       const persisted = await compare()
-      if (persisted) return persisted
-      for (const [index, q] of questions.entries()) {
+      const count = await editor.numbers.count()
+      if (!persisted && count !== questions.length) throw Error()
+      const partial = opened?.number === count && count > 1 && count <= questions.length
+      // A crash while restoring can also have happened during the final Save.
+      const unconfirmed = weighted && operation.kind === "reconcile" &&
+        (!operation.stage || operation.stage === "saving" || operation.stage === "restoring")
+      if (persisted && !(partial && persisted.field === "Questions")) {
+        if (operation.kind === "reconcile" && operation.stage && persisted.field === "Name" && !persisted.observed) {
+          return { state: "pending", stage: operation.stage, url: captured }
+        }
+        return persisted
+      }
+      for (const [index, q] of questions.slice(0, count).entries()) {
         question = questions.length > 1 ? index + 1 : undefined
         progress?.("checking", index + 1)
         if (index) await advance(index, false)
@@ -282,10 +340,25 @@ export async function runModule(page: Page, creation: Creation, operation: Modul
         const issue = mismatch && difference(mismatch.expected, mismatch.observed)
         await checkIdentity()
         await guard()
+        // Only the last, already-opened stock question can be unfinished.
+        // Never click Add or confirm a previous question save on restart.
+        if (issue && partial && !discrepancy && index === count - 1 && await editor.untouchedNext()) {
+          if (new URL(currentQuestionUrl!).searchParams.get("questionId") !== opened.id) throw Error()
+          stockMarkup = await editor.stockMarkup()
+          if (await confirmation.count() || await editor.numbers.count() !== count) throw Error()
+          await checkIdentity()
+          await guard()
+          checkpoint("restoring", captured)
+          return { state: "resume", questionIndex: index }
+        }
         if (issue) discrepancy ??= issue
-        else progress?.("verified", index + 1)
+        else if (!partial && !unconfirmed) progress?.("verified", index + 1)
       }
       if (discrepancy) return discrepancy
+      if (persisted) return persisted
+      if (await editor.numbers.count() !== questions.length) throw Error()
+      if (unconfirmed) await confirmCompany(editorId(captured)!)
+      if (partial || unconfirmed) questions.forEach((_, index) => progress?.("verified", index + 1))
       checkpoint("verified", captured)
       return { state: "verified", url: captured }
     }

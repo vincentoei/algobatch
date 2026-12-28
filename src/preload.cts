@@ -66,7 +66,7 @@ export type Difference = {
 }
 
 type CoordinationFailure = import("./coordination.js").CoordinationFailure
-export type CreationResult =
+export type CreationResult = { recovery?: "identity" | "content" } & (
   | { state: CoordinationFailure | "operator" | "changed" | "error" }
   | { state: "rejected" | "quota" | "subscription" | "throttled", url?: string, discrepancy?: Difference }
   | { state: "contentChanged", url: string }
@@ -74,6 +74,7 @@ export type CreationResult =
   | { state: "pending", stage: string, url?: string }
   | { state: "missing", question?: number, field: string, url?: string, discrepancy?: Difference }
   | Difference
+)
 
 export type RunInput = { ids?: string[], expired?: boolean, decisions?: Decisions, review?: import("./assessment-settings.js").Review, fingerprint: string }
 export type AssemblyOutcome = import("./assembly.cjs").AssemblyResult | "blocked" | "paused" | "cancelled"
