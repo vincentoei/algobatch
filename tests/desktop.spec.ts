@@ -1755,11 +1755,13 @@ for (const [scenario, message] of [
   ["dismisses Lever ATS", ""],
   ["dismisses recurring Lever ATS", ""],
   ["uses C added during Lever ATS dismissal", ""],
-  ["blocks persistent Lever ATS", "Soal 1 · Penambahan opsi C terhalang. Periksa penghalang di Algobash sebelum melanjutkan."],
-  ["blocks workspace drift after Lever ATS", "Question 1 · Add option C"],
+  ["blocks replacement Lever ATS", "Question 1 · Add option C is blocked"],
+  ["blocks persistent Lever ATS", "Soal 1 · Penambahan opsi C terhalang. Periksa dialog atau promosi di Algobash. Tutup hanya jika aman."],
+  ["blocks workspace drift after Lever ATS", "Question 1 · Before adding option C, check your account and organization in Algobash."],
   ["blocks Module drift after Lever ATS", "Question 1 · moduleId"],
   ["blocks a prefilled C after Lever ATS", "Question 1 · C"],
-  ["blocks an unrelated dialog", "Question 1 · Add option C is blocked. Review the obstruction in Algobash before continuing."],
+  ["blocks an unrelated alertdialog", "Question 1 · Add option C is blocked"],
+  ["blocks an unrelated dialog", "Question 1 · Add option C is blocked. Check the dialog or promotion in Algobash. Close it only if safe."],
   ["confirms pending edits and verifies every reopened question", ""],
   ["reports a missing score control", "Could not verify. Check the module in Algobash. · Question 2 · Score B"],
   ["blocks ambiguous scoring", "Question 1 · Scoring"],
@@ -1813,9 +1815,9 @@ for (const [scenario, message] of [
         await expect(page.getByRole("button", { name: create })).toHaveCount(0)
         if (scenario.startsWith("blocks")) {
           await changeDashboard(desktop, 'if (sessionStorage.saves || sessionStorage.overwrite) throw Error("Unexpected write")')
-          if (scenario.includes("Lever ATS") || scenario === "blocks an unrelated dialog") {
+          if (scenario.includes("Lever ATS") || scenario.endsWith("dialog")) {
             await expect(page.getByRole("alert").getByRole("link")).toHaveAttribute("href", /moduleId=fresh$/)
-            const dismissals = scenario.includes("Lever ATS") ? 1 : 0
+            const dismissals = scenario.includes("Lever ATS") && !scenario.includes("replacement") ? 1 : 0
             await changeDashboard(desktop, `if (Number(sessionStorage.dismissals || 0) !== ${dismissals} || sessionStorage.unsafe || sessionStorage.creates !== "1") throw Error("Unexpected dialog action")`)
           }
           if (scenario.startsWith("blocks a late")) {
@@ -2030,17 +2032,27 @@ if (sessionStorage.mode === "reference") {
     }
     if (sessionStorage.mixed) {
       const obstruction = sessionStorage.mixed
-      if (!saved && (obstruction.includes("Lever ATS") || obstruction === "blocks an unrelated dialog")) {
+      if (!saved && (obstruction.includes("Lever ATS") || obstruction.endsWith("dialog"))) {
         const button = find("#add")
         let banner = document.createElement("aside")
         banner.innerHTML = '<a href="/integrations/lever">Connect Lever ATS</a><button type="button" aria-label="Tutup">×</button>'
         banner.style.cssText = "position:fixed;background:white;z-index:1000"
-        if (obstruction === "blocks an unrelated dialog") banner.setAttribute("role", "dialog")
+        if (obstruction.endsWith("dialog")) banner.setAttribute("role", obstruction.endsWith("alertdialog") ? "alertdialog" : "dialog")
         find("tbody").rows[1].querySelector("input").oninput = () => {
           button.before(banner)
           const rect = button.getBoundingClientRect()
           banner.style.left = rect.left + "px"
           banner.style.top = rect.top + "px"
+          if (obstruction.includes("replacement")) {
+            banner.querySelector("button").disabled = true
+            setTimeout(() => {
+              const other = banner.cloneNode(true)
+              other.style.top = "0px"
+              other.querySelector("button").disabled = false
+              other.querySelector("button").onclick = () => sessionStorage.unsafe = "yes"
+              banner.replaceWith(other)
+            }, 1200)
+          }
         }
         banner.querySelector("a").onclick = event => {
           event.preventDefault()

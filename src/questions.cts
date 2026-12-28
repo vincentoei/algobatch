@@ -36,7 +36,13 @@ async function dismissLeverPromotion(page: Page, button: Locator) {
     if (!covered) throw Error()
     const close = promotion.getByRole("button", { name: /^(Close|Tutup|Dismiss)$/i })
       .and(page.locator('button:not(a *, dialog *, [role=dialog] *, [role=alertdialog] *, [aria-modal=true] *, [type=submit], [form], form *)'))
-    await close.click({ timeout: 1000 })
+    const control = await close.elementHandle({ timeout: 1000 })
+    try {
+      if (!await banner.evaluate((node, control) => node.contains(control), control)) throw Error()
+      await control.click({ timeout: 1000 })
+    } finally {
+      await control.dispose()
+    }
     // A new promotion can appear, but never click the same persistent banner twice.
     await banner.waitForElementState("hidden", { timeout: 1000 })
   } finally {
@@ -158,7 +164,9 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
   }
 
   async function addOption(index: number) {
-    evidence("Add option " + letters[index])
+    const action = "Add option " + letters[index]
+    evidence(action)
+    await guard()
     const button = form.getByRole("button", { name: /^(Add option|Tambah pilihan|Tambahkan Opsi)$/i })
     // Retry only the actionability check, never a click that could have added a row.
     for (let dismissed = 0; ; dismissed++) {
@@ -169,18 +177,34 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
         if (dismissed >= 2) throw error
         await guard()
         await dismissLeverPromotion(page, button)
+        evidence("Workspace for option " + letters[index])
         await verify()
+        evidence(action)
         await guard()
         const count = await inputs.count()
         if (count === index + 1) return
         if (count !== index) throw Error()
       }
     }
-    await guard()
-    const count = await inputs.count()
-    if (count === index + 1) return
-    if (count !== index) throw Error()
-    await button.click({ timeout: 1000 })
+    // Playwright may otherwise wait and resolve a replacement after the trial.
+    // Check identity, row count and the hit target in the same task as dispatch.
+    const target = await button.elementHandle()
+    try {
+      const url = page.url()
+      await guard()
+      await inputs.evaluateAll((rows, { target, index, url }) => {
+        if (location.href !== url) throw Error()
+        if (rows.length === index + 1) return
+        if (rows.length !== index || !(target instanceof HTMLElement) || !target.isConnected ||
+          !target.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ||
+          target.closest(":disabled,[aria-disabled=true],[inert],[hidden],[aria-hidden=true]")) throw Error()
+        const rect = target.getBoundingClientRect()
+        if (!target.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) throw Error()
+        target.click()
+      }, { target, index, url })
+    } finally {
+      await target.dispose()
+    }
   }
 
   async function enter(q: Question, first: boolean) {
@@ -199,7 +223,6 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
     const initialScores: string[] = []
     for (const [index, value] of q.options.entries()) {
       evidence(letters[index])
-      await guard()
       if (await inputs.count() === index) {
         await addOption(index)
         evidence(letters[index])
@@ -210,7 +233,7 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
           initialScores[index] = initial
           evidence(letters[index])
         }
-      }
+      } else await guard()
       const input = inputs.nth(index)
       const initial = await input.inputValue()
       if (initial && !(weighted && first && starterOption(initial, index))) throw Error()

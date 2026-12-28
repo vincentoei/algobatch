@@ -290,7 +290,7 @@ export async function runModule(page: Page, creation: Creation, operation: Modul
       return { state: "verified", url: captured }
     }
   } catch {
-    if (evidence.startsWith("Add option ")) question ??= 1
+    if (/^(Add|Workspace for) option [A-H]$/.test(evidence)) question ??= 1
     return { state: "missing", field: evidence, question, url, discrepancy }
   }
 }

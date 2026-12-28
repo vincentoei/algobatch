@@ -15,9 +15,12 @@ const indonesian = new Map(Object.entries({
 }))
 
 export function label(key: string, language: Language) {
+  if (/^Workspace for option [A-H]$/.test(key)) return language === "id"
+    ? `Sebelum menambahkan opsi ${key.slice(-1)}, periksa akun dan organisasi Anda di Algobash.`
+    : `Before adding option ${key.slice(-1)}, check your account and organization in Algobash.`
   if (/^Add option [A-H]$/.test(key)) return language === "id"
-    ? `Penambahan opsi ${key.slice(-1)} terhalang. Periksa penghalang di Algobash sebelum melanjutkan.`
-    : `${key} is blocked. Review the obstruction in Algobash before continuing.`
+    ? `Penambahan opsi ${key.slice(-1)} terhalang. Periksa dialog atau promosi di Algobash. Tutup hanya jika aman.`
+    : `${key} is blocked. Check the dialog or promotion in Algobash. Close it only if safe.`
   if (language === "id" && /^Score [A-H]$/.test(key)) return "Skor " + key.slice(-1)
   return language === "id" ? indonesian.get(key) ?? key : key === "confirmation" ? "Save confirmation" : key
 }
