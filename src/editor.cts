@@ -47,7 +47,7 @@ export async function runModule(page: Page, creation: Creation, operation: Modul
   const essay = settings.Type.trim() === "Essay"
   const form = weighted ? page.locator("body") : page.getByRole("form", { name: essay ? essayType : type })
   const field = (key: string) => form.getByLabel(key, { exact: true }).filter({ visible: true })
-  const saved = /^(Module saved|Module saved successfully|Modul berhasil disimpan|Berhasil menyimpan modul)[.!]?$/i
+  const saved = /^(Module saved|Module saved successfully|Modul berhasil disimpan|Berhasil menyimpan modul|Modul Anda sudah tersimpan, klik di sini untuk melihat pratinjau)[.!]?$/i
   const confirmation = weighted ? page.getByText(saved).filter({ visible: true }) : page.getByRole("status").filter({ hasText: saved })
   const alerts = page.locator('[role=alert]:visible,[role=alertdialog]:visible')
   let discrepancy: Difference | undefined
