@@ -1755,6 +1755,7 @@ for (const [scenario, message] of [
   ["dismisses Lever ATS", ""],
   ["dismisses Lever ATS in Bahasa Indonesia", ""],
   ["blocks Lever ATS without a close control", "Question 1 · Add option C is blocked"],
+  ["blocks Lever ATS with an unknown icon", "Question 1 · Add option C is blocked"],
   ["dismisses recurring Lever ATS", ""],
   ["uses C added during Lever ATS dismissal", ""],
   ["blocks replacement Lever ATS", "Question 1 · Add option C is blocked"],
@@ -1819,7 +1820,7 @@ for (const [scenario, message] of [
           await changeDashboard(desktop, 'if (sessionStorage.saves || sessionStorage.overwrite) throw Error("Unexpected write")')
           if (scenario.includes("Lever ATS") || scenario.endsWith("dialog")) {
             await expect(page.getByRole("alert").getByRole("link")).toHaveAttribute("href", /moduleId=fresh$/)
-            const dismissals = scenario.includes("Lever ATS") && !/replacement|without a close/.test(scenario) ? 1 : 0
+            const dismissals = scenario.includes("Lever ATS") && !/replacement|without a close|unknown icon/.test(scenario) ? 1 : 0
             await changeDashboard(desktop, `if (Number(sessionStorage.dismissals || 0) !== ${dismissals} || sessionStorage.unsafe || sessionStorage.creates !== "1") throw Error("Unexpected dialog action")`)
           }
           if (scenario.startsWith("blocks a late")) {
@@ -2036,15 +2037,24 @@ if (sessionStorage.mode === "reference") {
       const obstruction = sessionStorage.mixed
       if (!saved && (obstruction.includes("Lever ATS") || obstruction.endsWith("dialog"))) {
         const button = find("#add")
-        // Model the visible Indonesian card. The screenshot doesn't establish its tags or URL.
+        // Captured Indonesian promotion from #58. Its close button has no accessible name.
         const linked = obstruction === "dismisses Lever ATS"
         let banner = document.createElement(linked ? "aside" : "div")
+        if (!linked) banner.className = "fixed bottom-[80px] right-10 z-30 max-w-[330px] shadow-lg border rounded-lg p-5 bg-white dark:bg-slate-800 dark:text-white dark:border-slate-600"
         banner.innerHTML = linked
           ? '<a href="/integrations/lever">Connect Lever ATS</a><button type="button" aria-label="Close">×</button>'
-          : '<button type="button" style="float:right">×</button>' +
-          '<div><strong>Algobash Sekarang Terintegrasi dengan Lever ATS! 🎉</strong>' +
-          '<p>Mengubah proses perekrutan Anda menjadi kisah cinta - kini dilengkapi dengan algoritme dan integrasi tanpa batas!</p>' +
-          '<a href="/fixture/integration">Kunjungi Menu Integrasi</a></div>'
+          : '<button class="hover:bg-gray-200 hover:dark:bg-slate-700 rounded p-0.5 absolute right-5 top-5">' +
+            '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-6 h-6">' +
+            '<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"></path></svg></button>' +
+            '<img src="/images/lever-algo-logo.png" class="mb-1">' +
+            '<h1 class="text-lg font-semibold leading-tight mb-2">Algobash Sekarang Terintegrasi dengan Lever ATS! 🚀</h1>' +
+            '<p class="mb-4 leading-tight">Mengubah proses perekrutan Anda menjadi kisah cinta - kini dilengkapi dengan algoritme dan integrasi tanpa batas!</p>' +
+            '<a class="px-5 py-3 rounded bg-blue-500 text-white inline-block hover:bg-blue-600 text-sm" href="/configurations/integrations">Kunjungi Menu Integrasi</a>'
+        if (!linked) {
+          banner.querySelector("button").style.cssText = "position:absolute;right:20px;top:20px"
+          banner.querySelector("svg").style.cssText = "width:24px;height:24px"
+          if (obstruction.includes("unknown icon")) banner.querySelector("path").setAttribute("d", "M6 12h12M12 6v12")
+        }
         banner.style.cssText = "position:fixed;background:white;z-index:1000;width:330px"
         if (obstruction.endsWith("dialog")) banner.setAttribute("role", obstruction.endsWith("alertdialog") ? "alertdialog" : "dialog")
         find("tbody").rows[1].querySelector("input").oninput = () => {

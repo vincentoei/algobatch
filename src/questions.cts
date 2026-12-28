@@ -21,17 +21,22 @@ export function promptFrame(form: Locator) {
 }
 
 async function dismissLeverPromotion(page: Page, button: Locator) {
-  const dismiss = page.getByRole("button", { name: /^(Close|Tutup|Dismiss|×|✕|✖)$/i })
-    .and(page.locator('button:not(a *, dialog *, [role=dialog] *, [role=alertdialog] *, [aria-modal=true] *, [type=submit], [form], form *)'))
-  // The Indonesian promotion names Lever in its headline, separately from the integration action.
-  const cards = page.locator("div:visible, aside:visible, section:visible")
-    .filter({ has: page.getByText(/^Algobash Sekarang Terintegrasi dengan Lever ATS![^\p{L}\p{N}]*$/iu).filter({ visible: true }) })
-    .filter({ has: page.getByText("Kunjungi Menu Integrasi", { exact: true }).filter({ visible: true }) })
-    .filter({ has: dismiss })
+  // The captured Indonesian card has an unnamed SVG close button. Scope its
+  // exact icon to the Lever card so other icon-only actions never qualify.
+  const card = page.locator('div:visible:has(> img[src="/images/lever-algo-logo.png"])')
+    .filter({ has: page.getByRole("heading", { name: /^Algobash Sekarang Terintegrasi dengan Lever ATS!/i }) })
+    .filter({ has: page.getByRole("link", { name: "Kunjungi Menu Integrasi", exact: true })
+      .and(page.locator('a[href="/configurations/integrations"]')) })
+  const icon = card.locator("> button")
+    .and(page.locator('button:has(> svg > path[d="M6 18L18 6M6 6l12 12"])'))
+    .and(page.getByRole("button", { name: "", exact: true }))
   const linked = page.locator("aside:visible").filter({
     has: page.locator('a[href="/integrations/lever"]:visible').filter({ hasText: /\bLever ATS\b/i }),
   })
-  const promotion = cards.filter({ hasNot: cards }).or(linked)
+  const named = linked.getByRole("button", { name: /^(Close|Tutup|Dismiss|×|✕|✖)$/i })
+  const dismiss = icon.or(named)
+    .and(page.locator('button:not(a *, dialog *, [role=dialog] *, [role=alertdialog] *, [aria-modal=true] *, [type=submit], [form], form *)'))
+  const promotion = card.or(linked)
   if (await promotion.count() !== 1) throw Error()
   const banner = await promotion.elementHandle()
   try {
@@ -47,7 +52,8 @@ async function dismissLeverPromotion(page: Page, button: Locator) {
       return false
     }, banner)
     if (!covered) throw Error()
-    const control = await promotion.locator(dismiss).elementHandle({ timeout: 1000 })
+    if (await dismiss.count() !== 1) throw Error()
+    const control = await dismiss.elementHandle({ timeout: 1000 })
     try {
       if (!await banner.evaluate((node, control) => node.contains(control), control)) throw Error()
       await control.click({ timeout: 1000 })
