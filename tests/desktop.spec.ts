@@ -1618,8 +1618,18 @@ async function expectModuleSaves(desktop: ElectronApplication, count: number) {
 }
 
 const saveNotices = ["Module saved", "Module saved successfully!", "Modul berhasil disimpan", "Berhasil menyimpan modul."]
-for (const outcome of ["wrong link", "menu alert", ...saveNotices, "preview banner", "stale banner", "banner with wrong key",
-  "saved without toast", "unrecognized notice", "late confirmation", "wrong key", "extra question", "unexpected A", "unexpected B"]) {
+// A mismatched listing makes the timeout fallback fail if a valid notice is missed.
+const saveScenarios: Record<string, Record<string, string>> = {
+  ...Object.fromEntries(saveNotices.map(notice => [notice, { notice, staleCard: "yes" }])),
+  "preview banner": { previewBanner: "yes", staleCard: "yes" },
+  "stale banner": { staleBanner: "yes" },
+  "banner with wrong key": { previewBanner: "yes", wrongKey: "yes", staleCard: "yes" },
+  "saved without toast": { noToast: "yes" },
+  "unrecognized notice": { notice: "Operation completed", staleCard: "yes" },
+  "late confirmation": { noToast: "yes", staleCard: "yes" },
+  "wrong key": { noToast: "yes", wrongKey: "yes" },
+}
+for (const outcome of ["wrong link", "menu alert", ...Object.keys(saveScenarios), "extra question", "unexpected A", "unexpected B"]) {
   test("Single Module uses a read-only Company reference and checks " + outcome, async ({}, info) => {
     test.setTimeout(65000)
     const book = new ExcelJS.Workbook()
@@ -1653,18 +1663,9 @@ for (const outcome of ["wrong link", "menu alert", ...saveNotices, "preview bann
         if (outcome.startsWith("unexpected")) await changeDashboard(desktop, `sessionStorage.unexpected = "${outcome.at(-1)}"`)
         if (outcome === "menu alert") await changeDashboard(desktop, 'sessionStorage.menuAlert = "yes"')
         if (outcome === "extra question") await changeDashboard(desktop, 'sessionStorage.extra = "yes"')
-        // A mismatched listing makes the timeout fallback fail if a valid notice is missed.
-        const confirmed = saveNotices.includes(outcome) || outcome === "preview banner"
-        if (confirmed || outcome === "banner with wrong key" || outcome === "unrecognized notice") {
-          await changeDashboard(desktop, 'sessionStorage.staleCard = "yes"')
+        if (saveScenarios[outcome]) {
+          await changeDashboard(desktop, `Object.assign(sessionStorage, ${JSON.stringify(saveScenarios[outcome])})`)
         }
-        if (saveNotices.includes(outcome)) await changeDashboard(desktop, `sessionStorage.notice = "${outcome}"`)
-        if (outcome === "preview banner" || outcome === "banner with wrong key") await changeDashboard(desktop, 'sessionStorage.previewBanner = "yes"')
-        if (outcome === "stale banner") await changeDashboard(desktop, 'sessionStorage.staleBanner = "yes"')
-        if (outcome === "unrecognized notice") await changeDashboard(desktop, 'sessionStorage.notice = "Operation completed"')
-        if (outcome === "late confirmation") await changeDashboard(desktop, 'sessionStorage.staleCard = sessionStorage.noToast = "yes"')
-        if (outcome === "saved without toast" || outcome === "wrong key") await changeDashboard(desktop, 'sessionStorage.noToast = "yes"')
-        if (outcome === "wrong key" || outcome === "banner with wrong key") await changeDashboard(desktop, 'sessionStorage.wrongKey = "yes"')
         await click("Approve automation plan")
         await click("Create and verify module")
         if (outcome === "menu alert") {
@@ -1675,15 +1676,11 @@ for (const outcome of ["wrong link", "menu alert", ...saveNotices, "preview bann
           await expect(page.getByRole("button", { name: "Approve automation plan" })).toBeEnabled({ timeout: 12000 })
           return
         }
-        if (outcome === "stale banner" || outcome === "unrecognized notice") {
+        if (["stale banner", "unrecognized notice", "late confirmation"].includes(outcome)) {
           await expect(page.getByRole("alert")).toContainText("Save confirmation", { timeout: 26000 })
           await expect(page.getByRole("link", { name: "Verified module" })).toHaveCount(0)
           await expectModuleSaves(desktop, outcome === "stale banner" ? 0 : 1)
-          return
-        }
-        if (outcome === "late confirmation") {
-          await expect(page.getByRole("alert")).toContainText("Save confirmation", { timeout: 26000 })
-          await expect(page.getByRole("link", { name: "Verified module" })).toHaveCount(0)
+          if (outcome !== "late confirmation") return
           await changeDashboard(desktop, 'delete sessionStorage.staleCard; sessionStorage.changedMinutes = "yes"')
           await click("Check organization")
           await expect(page.getByRole("link", { name: /Creation already attempted/ })).toBeVisible({ timeout: 12000 })
@@ -1691,7 +1688,7 @@ for (const outcome of ["wrong link", "menu alert", ...saveNotices, "preview bann
           expect(await page.evaluate(() => window.preferences.localData("history"))).toMatchObject({ history: 0, recovery: 1 })
           await click("Check organization")
         }
-        if (confirmed || outcome === "saved without toast" || outcome === "late confirmation") {
+        if (saveNotices.includes(outcome) || ["preview banner", "saved without toast", "late confirmation"].includes(outcome)) {
           await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href", /moduleId=fresh$/, { timeout: 26000 })
           if (outcome === "late confirmation") {
             expect(await page.evaluate(() => window.preferences.localData())).toMatchObject({ history: 0, recovery: 0 })
