@@ -1872,7 +1872,7 @@ for (const replaced of [false, true]) {
   })
 }
 
-for (const problem of ["manual edit", "different same-name record", "lost access"]) {
+for (const problem of ["manual edit", "diagram in a completed prompt", "different same-name record", "lost access"]) {
   test("Multiple Choice restart stops for " + problem, async ({}, info) => {
     await restartMixed(info, "picked", async (page, desktop) => {
       if (problem === "lost access") {
@@ -1882,7 +1882,8 @@ for (const problem of ["manual edit", "different same-name record", "lost access
         })
       } else {
         const record = { name: "Logic 12", level: "Mudah", category: "Logic",
-          question: "Pilih\n    α + β", options: ["One", "Two", "Three"], key: 0,
+          question: "Pilih\n    α + β", options: ["One", "Two", "Three"], key: problem === "manual edit" ? 0 : 1,
+          diagram: problem === "diagram in a completed prompt",
           second: { prompt: "Nilai ≤ Rp5.000?\n\n    x ≥ 2", rows: [[" Ya", "0"], ["Tidak", "2.5"], ["±", "1"]] } }
         await changeDashboard(desktop, 'sessionStorage.weighted = ' + JSON.stringify(JSON.stringify(record)))
         if (problem === "different same-name record") await changeDashboard(desktop, 'sessionStorage.staleCard = "yes"')
@@ -1890,6 +1891,7 @@ for (const problem of ["manual edit", "different same-name record", "lost access
       await page.getByRole("button", { name: "Resume Run" }).click()
       const alert = page.getByRole("alert")
       await expect(alert).toContainText(problem === "manual edit" ? "Answer · Expected B · Observed A" :
+        problem === "diagram in a completed prompt" ? "Question 1 · Question · Could not verify" :
         problem === "lost access" ? "moduleId" : "Workspace changed", { timeout: 20000 })
       await expect(alert).toContainText("Open the original module")
       await expect(page.getByRole("link", { name: "Verified module" })).toHaveCount(0)
@@ -2157,7 +2159,12 @@ if (sessionStorage.mode === "reference") {
       find("#title").value=saved.name
       find("#job").innerText="BA"
       frame.onload = () => {
-        const load = () => frame.contentDocument.body.innerText = saved.question
+        const load = () => {
+          const body = frame.contentDocument.body
+          body.style.whiteSpace = "pre-wrap"
+          body.innerText = saved.question
+          if (saved.diagram) body.insertAdjacentHTML("beforeend", "<span><img alt='manual diagram'></span>")
+        }
         if (scoringLabel === "Penilaian Skor") setTimeout(load, 1200)
         else load()
       }

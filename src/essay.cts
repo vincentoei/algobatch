@@ -92,7 +92,6 @@ export async function runEssay({ settings, questions }: Creation, url: string,
     for (const key of formats) if (await checked(key)) enabled.push(key)
     if (enabled.join(", ") !== responses.join(", ")) return difference(responses.join(", "), enabled.join(", "))
     evidence = "Question"
-    if (await frame.locator("*:not(p,br,pre,span,div)").count()) throw Error()
     const observed = await readPrompt(frame)
     if (observed !== prompt) return difference(prompt, observed)
     await verifyIdentity()

@@ -342,6 +342,9 @@ export async function writePrompt(frame: Locator, prompt: string, initial: strin
 
 export function readPrompt(frame: Locator) {
   return frame.evaluate(body => {
+    // innerText omits diagrams and other content the workbook cannot verify.
+    // Check the markup and read the text in the same browser task.
+    if (body.querySelector("*:not(p,br,pre,span,div)")) throw Error()
     // Plain text can reopen as text nodes and BRs without its original CSS.
     const nodes = Array.from(body.childNodes)
     if (nodes.every(node => node.nodeType === Node.TEXT_NODE || node.nodeName === "BR")) {
