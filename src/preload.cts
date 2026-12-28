@@ -66,7 +66,7 @@ export type Difference = {
 }
 
 type CoordinationFailure = import("./coordination.js").CoordinationFailure
-export type CreationResult = { recovery?: boolean } & (
+export type CreationResult = { recovery?: "identity" | "content" } & (
   | { state: CoordinationFailure | "operator" | "changed" | "error" }
   | { state: "rejected" | "quota" | "subscription" | "throttled", url?: string, discrepancy?: Difference }
   | { state: "contentChanged", url: string }

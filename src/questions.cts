@@ -224,7 +224,15 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
     }
   }
 
-  async function enter(q: Question, first: boolean) {
+  // innerText alone cannot distinguish stock content from a manual image or link.
+  async function stockMarkup() {
+    evidence("Question")
+    const markup = await frame.innerHTML()
+    if (markup !== defaultPrompt && markup !== `<p>${defaultPrompt}</p>`) throw Error()
+    return markup
+  }
+
+  async function enter(q: Question, first: boolean, recoveredMarkup?: string) {
     evidence("Scoring")
     await guard()
     if (weighted) {
@@ -236,7 +244,7 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
     const initialQuestion = await starter(first, true)
     evidence("Question")
     await guard()
-    await writePrompt(frame, q.prompt, initialQuestion.prompt, guard)
+    await writePrompt(frame, q.prompt, initialQuestion.prompt, guard, recoveredMarkup)
     const initialScores: string[] = []
     for (const [index, value] of q.options.entries()) {
       evidence(letters[index])
@@ -310,7 +318,7 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
     return !!weighted && await readMode() === "Single" && !await weighted.rows.count() &&
       !await scores.count() && await frame.innerText() === defaultPrompt
   }
-  return { active, numbers, starter, enter, compare, untouchedNext }
+  return { active, numbers, starter, enter, compare, untouchedNext, stockMarkup }
 }
 
 export async function writePrompt(frame: Locator, prompt: string, initial: string, guard: () => Promise<void>, emptyMarkup?: string) {

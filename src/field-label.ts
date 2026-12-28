@@ -1,5 +1,5 @@
 import { indonesianControls } from "./assessment-controls.js"
-import type { Language } from "./preload.cjs"
+import type { CreationResult, Language } from "./preload.cjs"
 
 const indonesian = new Map(Object.entries({
   Answer: "Kunci jawaban", confirmation: "Konfirmasi penyimpanan", moduleId: "ID modul",
@@ -25,7 +25,10 @@ export function label(key: string, language: Language) {
   return language === "id" ? indonesian.get(key) ?? key : key === "confirmation" ? "Save confirmation" : key
 }
 
-export function recoveryAdvice(language: Language) {
+export function recoveryAdvice(language: Language, reason: CreationResult["recovery"]) {
+  if (reason === "identity") return language === "id"
+    ? "Modul lain memiliki nama yang sama tetapi ID berbeda. Buka modul asli dari Riwayat Proses dan periksa isinya di Algobash."
+    : "A module with the same name has a different ID. Open the original module from Run History and check its contents in Algobash."
   return language === "id"
     ? "Buku kerja dan akun cocok. Isi modul belum terverifikasi. Buka modul asli dari Riwayat Proses dan periksa soal serta kunci jawaban sebelum menyimpan lagi."
     : "Workbook and account matched. Module content is unverified. Open the original module from Run History and check the questions and answer keys before saving again."

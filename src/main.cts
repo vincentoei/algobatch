@@ -7,7 +7,7 @@ import { RunHistory, present, report, reusedModule, workbookSummary } from "./ru
 import { RunJournal, retention, ensureCreationTable } from "./run-journal.js"
 import { assessmentControls } from "./assessment-controls.js"
 import { assemblyPlan, type Assembly, type AssessmentEvidence } from "./assessment.js"
-import { approvedFields, editorId } from "./editor.cjs"
+import { approvedFields, editorId, moduleStage, type ModuleStage, type OpenQuestion } from "./editor.cjs"
 import { createHash, createPublicKey } from "node:crypto"
 import { canReadBack, assessmentNames, creationContentChanged, verifiedRevision, workbookAssembly, moduleCreations, singleCreation, previewPlan, samePlan } from "./preview.js"
 import { moduleNameKey, validateWorkbook } from "./workbook-validation.js"
@@ -513,13 +513,13 @@ function registerRecruiter() {
         const live = await workbookWorkspace(recruiter, names)
         if (live.identity.account !== process.env.ALGOBATCH_OPERATOR) return { state: "operator" }
         const allocated = new Map<string, string>()
-        const attempts = new Map<string, { stage: string, url?: string }>()
+        const attempts = new Map<string, { stage: ModuleStage, url?: string, opened?: OpenQuestion }>()
         const resumedId = input.resume ? withRecovery((_, journal) => {
           const run = journal.find(live.identity, sheets)
           if (run?.fingerprint !== fingerprint) throw Error()
           for (const row of journal.attempts(run.id)) {
             const url = typeof row.url === "string" ? row.url : undefined
-            attempts.set(String(row.target), { url, stage: String(row.stage) })
+            attempts.set(String(row.target), { url, stage: moduleStage(row.stage), opened: row.opened })
             if (url) {
               const id = editorId(url)
               if (!id || allocated.has(id)) throw Error()
@@ -538,11 +538,11 @@ function registerRecruiter() {
             const blocked = withHistory(history => {
               const id = history.find(`workbook:${resumedId}`)
               if (!id) return
-              const modules = history.list(id)[0].modules.filter(item => !item.reused).map(({ name }) => {
+              const modules = history.creations(id).map(({ name }) => {
                 const prior = attempts.get(creationKey(live.identity.organization, name))
                 const conflict = prior?.url && live.library.some(card => card.source === "company" &&
                   moduleNameKey(card.name) === moduleNameKey(name) && card.id !== editorId(prior.url!))
-                return { name, total: 0, outcome: conflict ? { state: "changed" as const, recovery: true } : undefined }
+                return { name, total: 0, outcome: conflict ? { state: "changed" as const, recovery: "identity" as const } : undefined }
               })
               if (!modules.some(item => item.outcome)) return
               const progress = { modules, verified: 0, stopped: true }
@@ -622,7 +622,8 @@ function registerRecruiter() {
             withHistory(history => history.record(historyId, progress))
             publish()
             const operation = prior?.url
-              ? { kind: "reconcile" as const, url: prior.url, stage: prior.stage, weighted: !!live.reference, restore: ["created", "picker", "picked", "saving"].includes(prior.stage) }
+              ? { kind: "reconcile" as const, ...prior, url: prior.url, weighted: !!live.reference,
+                restore: ["created", "picker", "picked", "saving"].includes(prior.stage) }
               : undefined
             const pendingAttempt = operation ? undefined : previousAttempt(key)
             let restoring = false
@@ -640,7 +641,7 @@ function registerRecruiter() {
                   AND url IS NULL AND target IN (SELECT target FROM run_modules WHERE run_id = ?)`)
                   .run(key, fingerprint, runId)
               }),
-            }, (stage, url) => {
+            }, (stage, url, opened) => {
               if (stage === "restoring") {
                 run.intent("module", item.name)
                 restoring = true
@@ -651,9 +652,9 @@ function registerRecruiter() {
                 allocated.set(id, moduleNameKey(item.name))
                 existing.add(id)
               }
-              withDatabase(db => {
-                if (db.prepare("UPDATE module_creation SET stage = ?, url = ? WHERE target = ? AND fingerprint = ?")
-                  .run(restoring && !["saved", "verified"].includes(stage) ? "restoring" : stage, url, key, fingerprint).changes !== 1) throw Error()
+              withRecovery((db, journal) => {
+                const recorded = restoring && stage !== "saved" && stage !== "verified" ? "restoring" : stage
+                journal.checkpoint(runId, key, fingerprint, recorded, url, opened)
                 if (stage === "created") localHistory(db).record(historyId, progress, { moduleId: editorId(url) })
               })
             }, (phase, question) => {
@@ -665,7 +666,7 @@ function registerRecruiter() {
             item.outcome = { state: error instanceof WorkspaceBlock ? error.state : "error" }
           }
           if (item.outcome && prior?.url && creation.settings.Type.trim() === "Multiple Choice" && item.outcome.state !== "verified") {
-            item.outcome.recovery = true
+            item.outcome.recovery = "content"
           }
           withHistory(history => history.record(historyId, progress))
           if (item.outcome?.state === "verified") {

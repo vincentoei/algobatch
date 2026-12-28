@@ -1317,7 +1317,7 @@ setTimeout(() => {
         }
       })
     }
-    if (sessionStorage.weighted && (query === "Logic 12" || query === "")) {
+    if (sessionStorage.weighted && !sessionStorage.hideListing && (query === "Logic 12" || query === "")) {
       results.innerHTML += '<div><div><div title="Pilihan Ganda"></div><a href="'+location.search+'&show='+(sessionStorage.staleCard ? "other" : "fresh")+'"><p title="Logic 12">Logic 12</p></a></div></div>'
       if (query) return
     }
@@ -1796,7 +1796,7 @@ async function referenceDashboard(page: Page, desktop: ElectronApplication, scen
   await changeDashboard(desktop, `sessionStorage.mode = "reference"; sessionStorage.mixed = "${scenario}"`)
 }
 
-async function restartMixed(info: import("@playwright/test").TestInfo, firstSaved: boolean,
+async function restartMixed(info: import("@playwright/test").TestInfo, stage: "created" | "picked" | "entered",
   inspect: (page: Page, desktop: ElectronApplication) => Promise<void>) {
   test.setTimeout(90000)
   const path = info.outputPath("mixed.xlsx")
@@ -1810,40 +1810,71 @@ async function restartMixed(info: import("@playwright/test").TestInfo, firstSave
       await click("Continue")
       await click("Check organization")
       if (resume) return inspect(page, desktop)
-      await changeDashboard(desktop, 'sessionStorage.interrupt = "' + (firstSaved ? "second" : "first") + '"')
+      await changeDashboard(desktop, 'sessionStorage.interrupt = "' + stage + '"')
       await click("Approve automation plan")
       await click("Create and verify module")
-      await expect(page.getByRole("alert")).toContainText("Add option C is blocked", { timeout: 20000 })
-      await changeDashboard(desktop, 'if (sessionStorage.creates !== "1" || !sessionStorage.picked || sessionStorage.saves) throw Error("Unexpected checkpoint")')
+      await expect(page.getByRole("alert")).toContainText(stage === "created" ? "Questions" : "Add option C is blocked", { timeout: 20000 })
+      await changeDashboard(desktop, `if (sessionStorage.creates !== "1" || !!sessionStorage.picked !== ${stage !== "created"} || sessionStorage.saves) throw Error("Unexpected checkpoint")`)
       await crashDesktop(desktop)
     })
   }
 }
 
-test("Multiple Choice restart completes the untouched stock starter on the original ID", async ({}, info) => {
-  await restartMixed(info, false, async (page, desktop) => {
-    await page.getByRole("button", { name: "Resume Run" }).click()
-    await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href", /moduleId=fresh$/, { timeout: 20000 })
+for (const stage of ["created", "picked"] as const) {
+  test("Multiple Choice restart completes the untouched stock starter after " + stage, async ({}, info) => {
+    await restartMixed(info, stage, async (page, desktop) => {
+      await page.getByRole("button", { name: "Resume Run" }).click()
+      await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href", /moduleId=fresh$/, { timeout: 20000 })
+      await expectModuleSaves(desktop, 1)
+      await changeDashboard(desktop, 'if (sessionStorage.creates) throw Error("Duplicate creation")')
+    })
+  })
+}
+
+test("Multiple Choice restart cannot verify an unconfirmed restoration without the Company ID", async ({}, info) => {
+  await restartMixed(info, "picked", async (page, desktop) => {
+    await changeDashboard(desktop, 'sessionStorage.noToast = sessionStorage.hideListing = "yes"')
+    const resume = page.getByRole("button", { name: "Resume Run" })
+    await resume.click()
+    await expect(page.getByRole("alert")).toContainText("Save confirmation", { timeout: 30000 })
+    await resume.click()
+    await expect(page.getByRole("button", { name: "Check organization" })).toBeEnabled({ timeout: 20000 })
+    await expect(page.getByRole("alert")).toContainText("Save confirmation")
+    await expect(page.getByRole("link", { name: "Verified module" })).toHaveCount(0)
     await expectModuleSaves(desktop, 1)
-    await changeDashboard(desktop, 'if (sessionStorage.creates) throw Error("Duplicate creation")')
   })
 })
 
-test("Multiple Choice restart keeps the saved first question and fills only the stock second question", async ({}, info) => {
-  await restartMixed(info, true, async (page, desktop) => {
-    const first = { name: "Logic 12", level: "Mudah", category: "Logic",
-      question: "Pilih\n    α + β", options: ["One", "Two", "Three"], key: 1 }
-    await changeDashboard(desktop, 'sessionStorage.picked = "original"; sessionStorage.weighted = ' + JSON.stringify(JSON.stringify(first)))
+test("Multiple Choice restart preserves a diagram beside the default prompt", async ({}, info) => {
+  await restartMixed(info, "picked", async (page, desktop) => {
+    await changeDashboard(desktop, 'sessionStorage.richEdit = "yes"')
     await page.getByRole("button", { name: "Resume Run" }).click()
-    await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href", /moduleId=fresh$/, { timeout: 20000 })
-    await expectModuleSaves(desktop, 1)
-    await changeDashboard(desktop, 'if (sessionStorage.creates || sessionStorage.overwrite || sessionStorage.picked !== "original") throw Error("Replayed saved work")')
+    await expect(page.getByRole("alert")).toContainText("Open the original module", { timeout: 20000 })
+    await changeDashboard(desktop, 'if (sessionStorage.creates || sessionStorage.input || sessionStorage.picked || sessionStorage.saves) throw Error("Overwrote manual content")')
+    const history = await page.evaluate(() => window.runHistory.list("id"))
+    expect(JSON.stringify(history)).toContain("Buka modul asli")
   })
 })
+
+for (const replaced of [false, true]) {
+  test("Multiple Choice restart " + (replaced ? "stops on a replaced question ID" : "keeps the saved first question"), async ({}, info) => {
+    await restartMixed(info, "entered", async (page, desktop) => {
+      const first = { name: "Logic 12", level: "Mudah", category: "Logic",
+        question: "Pilih\n    α + β", options: ["One", "Two", "Three"], key: 1 }
+      await changeDashboard(desktop, 'sessionStorage.picked = "original"; sessionStorage.weighted = ' + JSON.stringify(JSON.stringify(first)))
+      if (replaced) await changeDashboard(desktop, 'sessionStorage.replaced = "yes"')
+      await page.getByRole("button", { name: "Resume Run" }).click()
+      if (replaced) await expect(page.getByRole("alert")).toContainText("Open the original module", { timeout: 20000 })
+      else await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href", /moduleId=fresh$/, { timeout: 20000 })
+      await expectModuleSaves(desktop, replaced ? 0 : 1)
+      await changeDashboard(desktop, 'if (sessionStorage.creates || sessionStorage.overwrite || sessionStorage.picked !== "original") throw Error("Replayed saved work")')
+    })
+  })
+}
 
 for (const problem of ["manual edit", "different same-name record", "lost access"]) {
   test("Multiple Choice restart stops for " + problem, async ({}, info) => {
-    await restartMixed(info, false, async (page, desktop) => {
+    await restartMixed(info, "picked", async (page, desktop) => {
       if (problem === "lost access") {
         await desktop.evaluate(async () => {
           const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
@@ -2086,7 +2117,7 @@ if (sessionStorage.mode === "reference") {
     const find = selector => document.querySelector(selector)
     const frame = find("iframe")
     if (sessionStorage.extra) find("#questions").insertAdjacentHTML("beforeend", "<button>2</button>")
-    setTimeout(() => { find("#questions").hidden=false }, 1200)
+    if (sessionStorage.interrupt !== "created") setTimeout(() => { find("#questions").hidden=false }, 1200)
     find("#level").onclick = () => find("#easy").hidden=false
     find("#easy").onclick = () => {
       find("#level").innerText = "Mudah"
@@ -2147,6 +2178,7 @@ if (sessionStorage.mode === "reference") {
           const body = document.createElement("body")
           body.contentEditable = "true"
           body.innerHTML = "<p>Write your description here ....</p>"
+          if (sessionStorage.richEdit) body.insertAdjacentHTML("beforeend", "<img alt='manual diagram'>")
           frame.contentDocument.body.replaceWith(body)
         }
         const index = sessionStorage.mixed === "blocks a changed starter answer" ? 1 : 0
@@ -2234,7 +2266,7 @@ if (sessionStorage.mode === "reference") {
       const mode = find("#questions + button")
       mode.insertAdjacentHTML("afterend", "<button>" + scoringLabel + "</button>")
       const weighted = mode.nextSibling
-      if (sessionStorage.interrupt === "first") find("#add").disabled = true
+      if (sessionStorage.interrupt === "picked") find("#add").disabled = true
       if (sessionStorage.mixed === "blocks ambiguous scoring") weighted.disabled = true
       if (sessionStorage.mixed === "blocks a late answer") {
         const [a, b] = document.querySelectorAll("tbody input[type=radio]")
@@ -2260,7 +2292,7 @@ if (sessionStorage.mode === "reference") {
       find("#add").onclick = () => {
         add()
         if (weighted.disabled) score(find("tbody").lastChild)
-        if (weighted.disabled && sessionStorage.interrupt === "second" && find("tbody").rows.length === 2) find("#add").disabled = true
+        if (weighted.disabled && sessionStorage.interrupt === "entered" && find("tbody").rows.length === 2) find("#add").disabled = true
         if (weighted.disabled && sessionStorage.mixed === "blocks a late option") {
           const option = find("tbody").lastChild.querySelector("input")
           option.readOnly = true
@@ -2290,7 +2322,7 @@ if (sessionStorage.mode === "reference") {
       function advance() {
         const scenario = sessionStorage.mixed
         const id = scenario === "blocks a different module" ? "m1" : "fresh"
-        history.replaceState({}, "", "?moduleId=" + id + "&questionId=q2")
+        history.replaceState({}, "", "?moduleId=" + id + "&questionId=" + (sessionStorage.replaced ? "replacement" : "q2"))
         first.after(second)
         second.disabled = true
         // The route changes before the editor has finished switching.

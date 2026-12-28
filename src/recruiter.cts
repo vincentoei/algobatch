@@ -562,9 +562,9 @@ export class Recruiter {
           return true
         }, { url, target: weighted ? allocation : undefined })
       }
-      const outcome = await runModule(page, creation, operation, allocate, verify, (stage, url) => {
+      const outcome = await runModule(page, creation, operation, allocate, verify, (stage, url, opened) => {
         this.allocating = false
-        checkpoint(stage, url)
+        checkpoint(stage, url, opened)
       }, progress)
       limit ??= await this.checkLimits(page)
       if (limit) return {

@@ -386,6 +386,14 @@ Algobatch can retry a temporary gateway failure twice while reopening an
 editor. It never retries the creation click. Inspect possible unfinished
 records in Algobash when identity or content cannot be established.
 
+For Multiple Choice, **Resume Run** checks the original Module ID, settings,
+ordered questions, options and Answer Keys. If you finished the Module
+manually and everything matches, Algobatch verifies it without saving again.
+In the reference editor, it can fill an untouched starter or continue at
+the recorded blank question after checking the saved questions. If the
+question ID is missing or changed, inspect the original Module in **Run
+History**. A matching name alone cannot identify it.
+
 A rejected Module or a wrong Answer Key leaves independent Modules eligible
 to continue. Check the first reported difference locally. Create a revision
 for corrected content. Unexpected controls, missing evidence, quota and

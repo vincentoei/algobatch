@@ -134,7 +134,7 @@ function RunProgress({ progress, language, open, elapsed }: {
           open(name, url)
         }}>{t[outcome.state]}</a> : t[outcome.state]}
         {(outcome.state === "pending" || outcome.state === "missing") && <p>{t.orphan}</p>}
-        {outcome.recovery ? <p>{recoveryAdvice(language)}</p> : difference && <p>{t.revise}</p>}
+        {outcome.recovery ? <p>{recoveryAdvice(language, outcome.recovery)}</p> : difference && <p>{t.revise}</p>}
       </div>
     })}
     {progress.assembly && progress.assembly !== "ready" && <p role="alert">
