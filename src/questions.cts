@@ -21,22 +21,33 @@ export function promptFrame(form: Locator) {
 }
 
 async function dismissLeverPromotion(page: Page, button: Locator) {
-  const promotion = page.locator("aside:visible").filter({
+  const dismiss = page.getByRole("button", { name: /^(Close|Tutup|Dismiss|×|✕|✖)$/i })
+    .and(page.locator('button:not(a *, dialog *, [role=dialog] *, [role=alertdialog] *, [aria-modal=true] *, [type=submit], [form], form *)'))
+  // The Indonesian promotion names Lever in its headline, separately from the integration action.
+  const cards = page.locator("div:visible, aside:visible, section:visible")
+    .filter({ has: page.getByText(/^Algobash Sekarang Terintegrasi dengan Lever ATS![^\p{L}\p{N}]*$/iu).filter({ visible: true }) })
+    .filter({ has: page.getByText("Kunjungi Menu Integrasi", { exact: true }).filter({ visible: true }) })
+    .filter({ has: dismiss })
+  const linked = page.locator("aside:visible").filter({
     has: page.locator('a[href="/integrations/lever"]:visible').filter({ hasText: /\bLever ATS\b/i }),
   })
+  const promotion = cards.filter({ hasNot: cards }).or(linked)
   if (await promotion.count() !== 1) throw Error()
   const banner = await promotion.elementHandle()
   try {
     const covered = await button.evaluate((target, banner) => {
       const rect = target.getBoundingClientRect()
       const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
-      return banner.contains(hit) && !banner.contains(target) &&
-        !hit?.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')
+      if (!hit || banner.contains(target) || hit.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')) return false
+      // A shared wrapper can contain both the card and an unrelated notice's close button.
+      for (let node: Element | null = hit; node; node = node.parentElement) {
+        if (node === banner) return true
+        if (getComputedStyle(node).position === "fixed") return false
+      }
+      return false
     }, banner)
     if (!covered) throw Error()
-    const close = promotion.getByRole("button", { name: /^(Close|Tutup|Dismiss)$/i })
-      .and(page.locator('button:not(a *, dialog *, [role=dialog] *, [role=alertdialog] *, [aria-modal=true] *, [type=submit], [form], form *)'))
-    const control = await close.elementHandle({ timeout: 1000 })
+    const control = await promotion.locator(dismiss).elementHandle({ timeout: 1000 })
     try {
       if (!await banner.evaluate((node, control) => node.contains(control), control)) throw Error()
       await control.click({ timeout: 1000 })
