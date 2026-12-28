@@ -15,6 +15,9 @@ const indonesian = new Map(Object.entries({
 }))
 
 export function label(key: string, language: Language) {
+  if (/^Add option [A-H]$/.test(key)) return language === "id"
+    ? `Penambahan opsi ${key.slice(-1)} terhalang. Periksa penghalang di Algobash sebelum melanjutkan.`
+    : `${key} is blocked. Review the obstruction in Algobash before continuing.`
   if (language === "id" && /^Score [A-H]$/.test(key)) return "Skor " + key.slice(-1)
   return language === "id" ? indonesian.get(key) ?? key : key === "confirmation" ? "Save confirmation" : key
 }

@@ -20,8 +20,32 @@ export function promptFrame(form: Locator) {
   return form.locator('iframe[title*="Rich Text Area" i]:visible').contentFrame().locator("body")
 }
 
+async function dismissLeverPromotion(page: Page, button: Locator) {
+  const promotion = page.locator("aside:visible").filter({
+    has: page.locator('a[href="/integrations/lever"]:visible').filter({ hasText: /\bLever ATS\b/i }),
+  })
+  if (await promotion.count() !== 1) throw Error()
+  const banner = await promotion.elementHandle()
+  try {
+    const covered = await button.evaluate((target, banner) => {
+      const rect = target.getBoundingClientRect()
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+      return banner.contains(hit) && !banner.contains(target) &&
+        !hit?.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')
+    }, banner)
+    if (!covered) throw Error()
+    const close = promotion.getByRole("button", { name: /^(Close|Tutup|Dismiss)$/i })
+      .and(page.locator('button:not(a *, dialog *, [role=dialog] *, [role=alertdialog] *, [aria-modal=true] *, [type=submit], [form], form *)'))
+    await close.click({ timeout: 1000 })
+    // A new promotion can appear, but never click the same persistent banner twice.
+    await banner.waitForElementState("hidden", { timeout: 1000 })
+  } finally {
+    await banner.dispose()
+  }
+}
+
 export function questionEditor(page: Page, form: Locator, weighted: ReturnType<typeof weightedEditor> | undefined,
-  evidence: (field: string) => void, guard: () => Promise<void>) {
+  evidence: (field: string) => void, guard: () => Promise<void>, verify: () => Promise<void>) {
   const frame = promptFrame(form)
   const group = form.getByRole("group", { name: /^(Options|Pilihan)$/i })
   const inputs = weighted?.inputs ?? group.getByRole("textbox")
@@ -133,6 +157,32 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
     }, { url, value, initial, type })
   }
 
+  async function addOption(index: number) {
+    evidence("Add option " + letters[index])
+    const button = form.getByRole("button", { name: /^(Add option|Tambah pilihan|Tambahkan Opsi)$/i })
+    // Retry only the actionability check, never a click that could have added a row.
+    for (let dismissed = 0; ; dismissed++) {
+      try {
+        await button.click({ trial: true, timeout: 750 })
+        break
+      } catch (error) {
+        if (dismissed >= 2) throw error
+        await guard()
+        await dismissLeverPromotion(page, button)
+        await verify()
+        await guard()
+        const count = await inputs.count()
+        if (count === index + 1) return
+        if (count !== index) throw Error()
+      }
+    }
+    await guard()
+    const count = await inputs.count()
+    if (count === index + 1) return
+    if (count !== index) throw Error()
+    await button.click({ timeout: 1000 })
+  }
+
   async function enter(q: Question, first: boolean) {
     evidence("Scoring")
     await guard()
@@ -151,7 +201,8 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
       evidence(letters[index])
       await guard()
       if (await inputs.count() === index) {
-        await form.getByRole("button", { name: /^(Add option|Tambah pilihan|Tambahkan Opsi)$/i }).click()
+        await addOption(index)
+        evidence(letters[index])
         if (weighted && q.mode === "Weighted") {
           evidence("Score " + letters[index])
           const initial = await scores.nth(index).inputValue()

@@ -1752,6 +1752,14 @@ test("Single Module blocks workspace drift after approval before any creation", 
 })
 
 for (const [scenario, message] of [
+  ["dismisses Lever ATS", ""],
+  ["dismisses recurring Lever ATS", ""],
+  ["uses C added during Lever ATS dismissal", ""],
+  ["blocks persistent Lever ATS", "Soal 1 · Penambahan opsi C terhalang. Periksa penghalang di Algobash sebelum melanjutkan."],
+  ["blocks workspace drift after Lever ATS", "Question 1 · Add option C"],
+  ["blocks Module drift after Lever ATS", "Question 1 · moduleId"],
+  ["blocks a prefilled C after Lever ATS", "Question 1 · C"],
+  ["blocks an unrelated dialog", "Question 1 · Add option C is blocked. Review the obstruction in Algobash before continuing."],
   ["confirms pending edits and verifies every reopened question", ""],
   ["reports a missing score control", "Could not verify. Check the module in Algobash. · Question 2 · Score B"],
   ["blocks ambiguous scoring", "Question 1 · Scoring"],
@@ -1786,7 +1794,7 @@ for (const [scenario, message] of [
       await connectPreview(page, desktop)
       await changeDashboard(desktop, `sessionStorage.mode = "reference"; sessionStorage.mixed = "${scenario}"`)
       const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 8000 })
-      const id = scenario === "reports a changed final score"
+      const id = scenario === "reports a changed final score" || scenario === "blocks persistent Lever ATS"
       if (id) {
         await click("Settings")
         await page.getByLabel("Display language").selectOption("id")
@@ -1805,6 +1813,11 @@ for (const [scenario, message] of [
         await expect(page.getByRole("button", { name: create })).toHaveCount(0)
         if (scenario.startsWith("blocks")) {
           await changeDashboard(desktop, 'if (sessionStorage.saves || sessionStorage.overwrite) throw Error("Unexpected write")')
+          if (scenario.includes("Lever ATS") || scenario === "blocks an unrelated dialog") {
+            await expect(page.getByRole("alert").getByRole("link")).toHaveAttribute("href", /moduleId=fresh$/)
+            const dismissals = scenario.includes("Lever ATS") ? 1 : 0
+            await changeDashboard(desktop, `if (Number(sessionStorage.dismissals || 0) !== ${dismissals} || sessionStorage.unsafe || sessionStorage.creates !== "1") throw Error("Unexpected dialog action")`)
+          }
           if (scenario.startsWith("blocks a late")) {
             await changeDashboard(desktop, 'if (sessionStorage.preserved !== "true") throw Error("Late value was not preserved")')
           }
@@ -1812,6 +1825,10 @@ for (const [scenario, message] of [
         return
       }
       await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href", /moduleId=fresh$/, { timeout: 22000 })
+      if (scenario.includes("Lever ATS")) {
+        const dismissals = scenario.includes("recurring") ? 2 : 1
+        await changeDashboard(desktop, `if (sessionStorage.dismissals !== "${dismissals}" || sessionStorage.unsafe || sessionStorage.creates !== "1" || sessionStorage.saves !== "1") throw Error("Unsafe promotion handling")`)
+      }
       const saved = await desktop.evaluate(async () => {
         const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
         return recruiterPage.evaluate(() => JSON.parse(sessionStorage.weighted))
@@ -2012,6 +2029,45 @@ if (sessionStorage.mode === "reference") {
       }
     }
     if (sessionStorage.mixed) {
+      const obstruction = sessionStorage.mixed
+      if (!saved && (obstruction.includes("Lever ATS") || obstruction === "blocks an unrelated dialog")) {
+        const button = find("#add")
+        let banner = document.createElement("aside")
+        banner.innerHTML = '<a href="/integrations/lever">Connect Lever ATS</a><button type="button" aria-label="Tutup">×</button>'
+        banner.style.cssText = "position:fixed;background:white;z-index:1000"
+        if (obstruction === "blocks an unrelated dialog") banner.setAttribute("role", "dialog")
+        find("tbody").rows[1].querySelector("input").oninput = () => {
+          button.before(banner)
+          const rect = button.getBoundingClientRect()
+          banner.style.left = rect.left + "px"
+          banner.style.top = rect.top + "px"
+        }
+        banner.querySelector("a").onclick = event => {
+          event.preventDefault()
+          sessionStorage.unsafe = "yes"
+        }
+        banner.querySelector("button").onclick = () => {
+          sessionStorage.dismissals = Number(sessionStorage.dismissals || 0) + 1
+          if (obstruction.includes("persistent")) return
+          banner.remove()
+          if (obstruction.includes("recurring") && sessionStorage.dismissals === "1") {
+            const next = banner.cloneNode(true)
+            next.querySelector("button").onclick = banner.querySelector("button").onclick
+            next.querySelector("a").onclick = banner.querySelector("a").onclick
+            banner = next
+            button.before(banner)
+          }
+          if (obstruction.includes("workspace drift")) account.textContent = "other@example.test"
+          if (obstruction.includes("Module drift")) history.replaceState({}, "", "?moduleId=other")
+          if (obstruction.includes("C added") || obstruction.includes("prefilled C")) {
+            add()
+            if (obstruction.includes("prefilled C")) find("tbody").lastChild.querySelector("input").value = "Existing"
+          }
+        }
+        button.addEventListener("click", () => {
+          if (banner.isConnected || obstruction.startsWith("blocks")) sessionStorage.unsafe = "yes"
+        })
+      }
       const first = find("#questions button")
       const second = document.createElement("button")
       second.textContent = "2"
