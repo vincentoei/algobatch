@@ -1610,7 +1610,16 @@ test("Bahasa Indonesia preview offers verified reuse, revision and confirmed rem
   })
 })
 
-for (const outcome of ["wrong link", "menu alert", "verified", "saved without toast", "unrecognized notice", "late confirmation", "wrong key", "extra question", "unexpected A", "unexpected B"]) {
+async function expectModuleSaves(desktop: ElectronApplication, count: number) {
+  await changeDashboard(desktop, `{
+    if (Number(sessionStorage.saves || 0) !== ${count}) throw Error("Unexpected save count")
+    if (sessionStorage.previewClicked) throw Error("Clicked preview")
+  }`)
+}
+
+const saveNotices = ["Module saved", "Module saved successfully!", "Modul berhasil disimpan", "Berhasil menyimpan modul."]
+for (const outcome of ["wrong link", "menu alert", ...saveNotices, "preview banner", "stale banner", "banner with wrong key",
+  "saved without toast", "unrecognized notice", "late confirmation", "wrong key", "extra question", "unexpected A", "unexpected B"]) {
   test("Single Module uses a read-only Company reference and checks " + outcome, async ({}, info) => {
     test.setTimeout(65000)
     const book = new ExcelJS.Workbook()
@@ -1644,10 +1653,18 @@ for (const outcome of ["wrong link", "menu alert", "verified", "saved without to
         if (outcome.startsWith("unexpected")) await changeDashboard(desktop, `sessionStorage.unexpected = "${outcome.at(-1)}"`)
         if (outcome === "menu alert") await changeDashboard(desktop, 'sessionStorage.menuAlert = "yes"')
         if (outcome === "extra question") await changeDashboard(desktop, 'sessionStorage.extra = "yes"')
-        if (outcome === "unrecognized notice") await changeDashboard(desktop, 'sessionStorage.otherNotice = "yes"')
+        // A mismatched listing makes the timeout fallback fail if a valid notice is missed.
+        const confirmed = saveNotices.includes(outcome) || outcome === "preview banner"
+        if (confirmed || outcome === "banner with wrong key" || outcome === "unrecognized notice") {
+          await changeDashboard(desktop, 'sessionStorage.staleCard = "yes"')
+        }
+        if (saveNotices.includes(outcome)) await changeDashboard(desktop, `sessionStorage.notice = "${outcome}"`)
+        if (outcome === "preview banner" || outcome === "banner with wrong key") await changeDashboard(desktop, 'sessionStorage.previewBanner = "yes"')
+        if (outcome === "stale banner") await changeDashboard(desktop, 'sessionStorage.staleBanner = "yes"')
+        if (outcome === "unrecognized notice") await changeDashboard(desktop, 'sessionStorage.notice = "Operation completed"')
         if (outcome === "late confirmation") await changeDashboard(desktop, 'sessionStorage.staleCard = sessionStorage.noToast = "yes"')
         if (outcome === "saved without toast" || outcome === "wrong key") await changeDashboard(desktop, 'sessionStorage.noToast = "yes"')
-        if (outcome === "wrong key") await changeDashboard(desktop, 'sessionStorage.wrongKey = "yes"')
+        if (outcome === "wrong key" || outcome === "banner with wrong key") await changeDashboard(desktop, 'sessionStorage.wrongKey = "yes"')
         await click("Approve automation plan")
         await click("Create and verify module")
         if (outcome === "menu alert") {
@@ -1656,6 +1673,12 @@ for (const outcome of ["wrong link", "menu alert", "verified", "saved without to
           await changeDashboard(desktop, 'delete sessionStorage.menuAlert')
           await click("Check organization")
           await expect(page.getByRole("button", { name: "Approve automation plan" })).toBeEnabled({ timeout: 12000 })
+          return
+        }
+        if (outcome === "stale banner" || outcome === "unrecognized notice") {
+          await expect(page.getByRole("alert")).toContainText("Save confirmation", { timeout: 26000 })
+          await expect(page.getByRole("link", { name: "Verified module" })).toHaveCount(0)
+          await expectModuleSaves(desktop, outcome === "stale banner" ? 0 : 1)
           return
         }
         if (outcome === "late confirmation") {
@@ -1668,16 +1691,20 @@ for (const outcome of ["wrong link", "menu alert", "verified", "saved without to
           expect(await page.evaluate(() => window.preferences.localData("history"))).toMatchObject({ history: 0, recovery: 1 })
           await click("Check organization")
         }
-        if (["verified", "saved without toast", "unrecognized notice", "late confirmation"].includes(outcome)) {
+        if (confirmed || outcome === "saved without toast" || outcome === "late confirmation") {
           await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href", /moduleId=fresh$/, { timeout: 26000 })
           if (outcome === "late confirmation") {
             expect(await page.evaluate(() => window.preferences.localData())).toMatchObject({ history: 0, recovery: 0 })
           }
-          await changeDashboard(desktop, 'if (sessionStorage.saves !== "1") throw Error("Unexpected save count")')
+          await expectModuleSaves(desktop, 1)
         } else if (outcome.startsWith("unexpected") || outcome === "extra question") {
           await expect(page.getByRole("alert")).toContainText(outcome === "extra question" ? "· Questions" : "· Options", { timeout: 15000 })
           await changeDashboard(desktop, 'if (sessionStorage.picked || sessionStorage.weighted || sessionStorage.input) throw Error("Touched unexpected content")')
-        } else await expect(page.getByRole("alert")).toContainText("Answer · B → A", { timeout: 26000 })
+        } else {
+          await expect(page.getByRole("alert")).toContainText("Answer · B → A", { timeout: 26000 })
+          await expect(page.getByRole("link", { name: "Verified module" })).toHaveCount(0)
+          await expectModuleSaves(desktop, 1)
+        }
         expect(await desktop.evaluate(async () => {
           const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
           return recruiterPage.evaluate(() => [sessionStorage.creates, sessionStorage.touched])
@@ -1799,6 +1826,10 @@ for (const [scenario, message] of [
       await connectPreview(page, desktop)
       await changeDashboard(desktop, `sessionStorage.mode = "reference"; sessionStorage.mixed = "${scenario}"`)
       const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 8000 })
+      const previewBanner = scenario.startsWith("confirms") || scenario === "reports a changed final score"
+      if (previewBanner) {
+        await changeDashboard(desktop, 'sessionStorage.staleCard = sessionStorage.previewBanner = "yes"')
+      }
       const id = scenario === "reports a changed final score" || scenario === "blocks persistent Lever ATS"
       if (id) {
         await click("Settings")
@@ -1816,6 +1847,7 @@ for (const [scenario, message] of [
         await expect(page.getByRole("alert")).toContainText(message, { timeout: 22000 })
         await expect(page.getByRole("link", { name: /Verified module|Modul terverifikasi/ })).toHaveCount(0)
         await expect(page.getByRole("button", { name: create })).toHaveCount(0)
+        if (previewBanner) await expectModuleSaves(desktop, 1)
         if (scenario.startsWith("blocks")) {
           await changeDashboard(desktop, 'if (sessionStorage.saves || sessionStorage.overwrite) throw Error("Unexpected write")')
           if (scenario.includes("Lever ATS") || scenario.endsWith("dialog")) {
@@ -1830,6 +1862,7 @@ for (const [scenario, message] of [
         return
       }
       await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href", /moduleId=fresh$/, { timeout: 22000 })
+      if (previewBanner) await expectModuleSaves(desktop, 1)
       if (scenario.includes("Lever ATS")) {
         const dismissals = scenario.includes("recurring") ? 2 : 1
         await changeDashboard(desktop, `if (sessionStorage.dismissals !== "${dismissals}" || sessionStorage.unsafe || sessionStorage.creates !== "1" || sessionStorage.saves !== "1") throw Error("Unsafe promotion handling")`)
@@ -1991,6 +2024,11 @@ if (sessionStorage.mode === "reference") {
     }
     const add = () => find("tbody").insertAdjacentHTML("beforeend", '<tr><td>'+"ABC"[find("tbody").rows.length]+'.</td><td><input type=text></td><td><input type=radio name=key></td></tr>')
     find("#add").onclick = add
+    function previewBanner() {
+      document.body.insertAdjacentHTML("beforeend", '<div>Modul Anda sudah tersimpan, <a href="#preview">klik di sini</a> untuk melihat pratinjau</div>')
+      find('a[href="#preview"]').onclick = () => sessionStorage.previewClicked = "yes"
+    }
+    if (sessionStorage.staleBanner) previewBanner()
     find("#save").onclick = () => {
       if (!sessionStorage.picked) throw Error()
       sessionStorage.saves = Number(sessionStorage.saves || 0) + 1
@@ -1998,7 +2036,8 @@ if (sessionStorage.mode === "reference") {
         name:find("#title").value, question:frame.contentDocument.body.innerText,
         options:Array.from(document.querySelectorAll("td input[type=text]"), o=>o.value),
         key:Array.from(document.querySelectorAll("td input[type=radio]")).findIndex(o=>o.checked)})
-      if (!sessionStorage.noToast) document.body.insertAdjacentHTML("beforeend",'<div role=status>'+(sessionStorage.otherNotice ? "Operation completed" : "Modul berhasil disimpan")+'</div>')
+      if (sessionStorage.previewBanner) previewBanner()
+      else if (!sessionStorage.noToast) document.body.insertAdjacentHTML("beforeend",'<div role=status>'+(sessionStorage.notice || "Modul berhasil disimpan")+'</div>')
     }
     if (saved) {
       find("#category").value=saved.category
