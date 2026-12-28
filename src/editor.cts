@@ -64,7 +64,7 @@ export async function runModule(page: Page, creation: Creation, operation: Modul
         throw Error()
       }
     }
-    const editor = questionEditor(page, form, weighted, field => { evidence = field }, guard)
+    const editor = questionEditor(page, form, weighted, field => { evidence = field }, guard, verify)
     const ready = weighted?.title ?? form
     if (operation.kind === "reconcile") {
       url = operation.url
@@ -290,6 +290,7 @@ export async function runModule(page: Page, creation: Creation, operation: Modul
       return { state: "verified", url: captured }
     }
   } catch {
+    if (/^(Add|Workspace for) option [A-H]$/.test(evidence)) question ??= 1
     return { state: "missing", field: evidence, question, url, discrepancy }
   }
 }

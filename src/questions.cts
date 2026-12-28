@@ -20,8 +20,55 @@ export function promptFrame(form: Locator) {
   return form.locator('iframe[title*="Rich Text Area" i]:visible').contentFrame().locator("body")
 }
 
+async function dismissLeverPromotion(page: Page, button: Locator) {
+  // The captured Indonesian card has an unnamed SVG close button. Scope its
+  // exact icon to the Lever card so other icon-only actions never qualify.
+  const card = page.locator('div:visible:has(> img[src="/images/lever-algo-logo.png"])')
+    .filter({ has: page.getByRole("heading", { name: /^Algobash Sekarang Terintegrasi dengan Lever ATS!/i }) })
+    .filter({ has: page.getByRole("link", { name: "Kunjungi Menu Integrasi", exact: true })
+      .and(page.locator('a[href="/configurations/integrations"]')) })
+  const icon = card.locator("> button")
+    .and(page.locator('button:has(> svg > path[d="M6 18L18 6M6 6l12 12"])'))
+    .and(page.getByRole("button", { name: "", exact: true }))
+  const linked = page.locator("aside:visible").filter({
+    has: page.locator('a[href="/integrations/lever"]:visible').filter({ hasText: /\bLever ATS\b/i }),
+  })
+  const named = linked.getByRole("button", { name: /^(Close|Tutup|Dismiss|×|✕|✖)$/i })
+  const dismiss = icon.or(named)
+    .and(page.locator('button:not(a *, dialog *, [role=dialog] *, [role=alertdialog] *, [aria-modal=true] *, [type=submit], [form], form *)'))
+  const promotion = card.or(linked)
+  if (await promotion.count() !== 1) throw Error()
+  const banner = await promotion.elementHandle()
+  try {
+    const covered = await button.evaluate((target, banner) => {
+      const rect = target.getBoundingClientRect()
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+      if (!hit || banner.contains(target) || hit.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')) return false
+      // A shared wrapper can contain both the card and an unrelated notice's close button.
+      for (let node: Element | null = hit; node; node = node.parentElement) {
+        if (node === banner) return true
+        if (getComputedStyle(node).position === "fixed") return false
+      }
+      return false
+    }, banner)
+    if (!covered) throw Error()
+    if (await dismiss.count() !== 1) throw Error()
+    const control = await dismiss.elementHandle({ timeout: 1000 })
+    try {
+      if (!await banner.evaluate((node, control) => node.contains(control), control)) throw Error()
+      await control.click({ timeout: 1000 })
+    } finally {
+      await control.dispose()
+    }
+    // A new promotion can appear, but never click the same persistent banner twice.
+    await banner.waitForElementState("hidden", { timeout: 1000 })
+  } finally {
+    await banner.dispose()
+  }
+}
+
 export function questionEditor(page: Page, form: Locator, weighted: ReturnType<typeof weightedEditor> | undefined,
-  evidence: (field: string) => void, guard: () => Promise<void>) {
+  evidence: (field: string) => void, guard: () => Promise<void>, verify: () => Promise<void>) {
   const frame = promptFrame(form)
   const group = form.getByRole("group", { name: /^(Options|Pilihan)$/i })
   const inputs = weighted?.inputs ?? group.getByRole("textbox")
@@ -133,6 +180,50 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
     }, { url, value, initial, type })
   }
 
+  async function addOption(index: number) {
+    const action = "Add option " + letters[index]
+    evidence(action)
+    await guard()
+    const button = form.getByRole("button", { name: /^(Add option|Tambah pilihan|Tambahkan Opsi)$/i })
+    // Retry only the actionability check, never a click that could have added a row.
+    for (let dismissed = 0; ; dismissed++) {
+      try {
+        await button.click({ trial: true, timeout: 750 })
+        break
+      } catch (error) {
+        if (dismissed >= 2) throw error
+        await guard()
+        await dismissLeverPromotion(page, button)
+        evidence("Workspace for option " + letters[index])
+        await verify()
+        evidence(action)
+        await guard()
+        const count = await inputs.count()
+        if (count === index + 1) return
+        if (count !== index) throw Error()
+      }
+    }
+    // Playwright may otherwise wait and resolve a replacement after the trial.
+    // Check identity, row count and the hit target in the same task as dispatch.
+    const target = await button.elementHandle()
+    try {
+      const url = page.url()
+      await guard()
+      await inputs.evaluateAll((rows, { target, index, url }) => {
+        if (location.href !== url) throw Error()
+        if (rows.length === index + 1) return
+        if (rows.length !== index || !(target instanceof HTMLElement) || !target.isConnected ||
+          !target.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ||
+          target.closest(":disabled,[aria-disabled=true],[inert],[hidden],[aria-hidden=true]")) throw Error()
+        const rect = target.getBoundingClientRect()
+        if (!target.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) throw Error()
+        target.click()
+      }, { target, index, url })
+    } finally {
+      await target.dispose()
+    }
+  }
+
   async function enter(q: Question, first: boolean) {
     evidence("Scoring")
     await guard()
@@ -149,9 +240,9 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
     const initialScores: string[] = []
     for (const [index, value] of q.options.entries()) {
       evidence(letters[index])
-      await guard()
       if (await inputs.count() === index) {
-        await form.getByRole("button", { name: /^(Add option|Tambah pilihan|Tambahkan Opsi)$/i }).click()
+        await addOption(index)
+        evidence(letters[index])
         if (weighted && q.mode === "Weighted") {
           evidence("Score " + letters[index])
           const initial = await scores.nth(index).inputValue()
@@ -159,7 +250,7 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
           initialScores[index] = initial
           evidence(letters[index])
         }
-      }
+      } else await guard()
       const input = inputs.nth(index)
       const initial = await input.inputValue()
       if (initial && !(weighted && first && starterOption(initial, index))) throw Error()

@@ -49,7 +49,7 @@ function capture(entry: Entry, outcome: CreationResult) {
   if ("discrepancy" in outcome && outcome.discrepancy) locations.push(outcome.discrepancy)
   if ("field" in outcome) locations.push(outcome)
   entry.locations = locations.filter(({ field }) =>
-    /^(Answer|Questions?|Options|Scoring|(?:Score )?[A-H]|Name|Minutes|Positions|Language|Category|Difficulty|Format|AI Guidance|AI Scoring|Randomize Questions|Randomize Options|Description|Instructions|Type|confirmation|moduleId)$/.test(field)
+    /^(Answer|Questions?|Options|Scoring|(?:Score |Add option |Workspace for option )?[A-H]|Name|Minutes|Positions|Language|Category|Difficulty|Format|AI Guidance|AI Scoring|Randomize Questions|Randomize Options|Description|Instructions|Type|confirmation|moduleId)$/.test(field)
   ).map(({ question, field }) => ({ question, field }))
 }
 
