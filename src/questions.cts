@@ -306,7 +306,11 @@ export function questionEditor(page: Page, form: Locator, weighted: ReturnType<t
       if (!observed.trim() || Number(observed) !== Number(expected)) return { expected, observed }
     }
   }
-  return { active, numbers, starter, enter, compare }
+  async function untouchedNext() {
+    return !!weighted && await readMode() === "Single" && !await weighted.rows.count() &&
+      !await scores.count() && await frame.innerText() === defaultPrompt
+  }
+  return { active, numbers, starter, enter, compare, untouchedNext }
 }
 
 export async function writePrompt(frame: Locator, prompt: string, initial: string, guard: () => Promise<void>, emptyMarkup?: string) {

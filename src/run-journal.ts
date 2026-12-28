@@ -52,12 +52,15 @@ export class RunJournal {
   }
 
   attempts(id: number) {
+    if (this.db.prepare(`SELECT 1 FROM module_creation m JOIN run_modules r USING (target)
+      JOIN workbook_runs w ON w.id = r.run_id WHERE w.id = ? AND m.fingerprint <> w.fingerprint`).get(id)) throw Error()
     return this.db.prepare(`SELECT target, stage, url FROM module_creation
       JOIN run_modules USING (target) WHERE run_id = ?`).all(id)
   }
 
   recordIntent(id: number, target: string, fingerprint: string) {
     transaction(this.db, () => {
+      if (!this.db.prepare("SELECT 1 FROM workbook_runs WHERE id = ? AND fingerprint = ?").get(id, fingerprint)) throw Error()
       this.db.prepare("INSERT INTO module_creation (target, fingerprint, stage) VALUES (?, ?, 'intent')")
         .run(target, fingerprint)
       this.db.prepare("INSERT INTO run_modules (target, run_id) VALUES (?, ?)").run(target, id)

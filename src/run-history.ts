@@ -1,5 +1,5 @@
 import { lifetime } from "./retention.js"
-import { label as fieldLabel } from "./field-label.js"
+import { label as fieldLabel, recoveryAdvice } from "./field-label.js"
 import type { DatabaseSync } from "node:sqlite"
 import type { AssemblyOutcome, BatchProgress, CreationResult, Language } from "./preload.cjs"
 import { planDuration, type previewPlan } from "./preview.js"
@@ -7,7 +7,7 @@ import type { ExistingModule } from "./library.cjs"
 
 type Entry = {
   name: string, reused: boolean, url?: string, gap?: "unavailable" | "mismatch",
-  state?: CreationResult["state"] | "started", locations?: { question?: number, field: string }[]
+  recovery?: boolean, state?: CreationResult["state"] | "started", locations?: { question?: number, field: string }[]
 }
 type Summary = { title?: string, minutes?: number, modules: Entry[], assessmentUrl?: string }
 type Run = Summary & {
@@ -41,6 +41,7 @@ export function workbookSummary(plan: ReturnType<typeof previewPlan>): Summary {
 // Project evidence before it reaches SQLite, IPC or the report.
 function capture(entry: Entry, outcome: CreationResult) {
   entry.state = outcome.state
+  entry.recovery = outcome.recovery
   if ("url" in outcome && outcome.url) {
     const id = new URL(outcome.url).searchParams.get("moduleId")
     if (id) entry.url = moduleUrl(id, "company")
@@ -152,7 +153,7 @@ export function present(run: Run, language: Language) {
       started: t("Started · Result unknown", "Dimulai · Hasil belum diketahui"),
       unknown: run.status === "cancelled" ? t("Cancelled before start", "Dibatalkan sebelum dimulai") : t("Not started", "Belum dimulai"),
     }[item.state ?? "unknown"]
-    const action = item.gap === "mismatch" ? t("Workbook differs. Review in Algobash.", "Buku kerja berbeda. Tinjau di Algobash.")
+    const action = item.recovery ? recoveryAdvice(language) : item.gap === "mismatch" ? t("Workbook differs. Review in Algobash.", "Buku kerja berbeda. Tinjau di Algobash.")
       : item.gap ? t("Content unavailable. Review in Algobash.", "Konten tidak tersedia. Tinjau di Algobash.")
       : item.state === "difference" || item.state === "contentChanged"
         ? t("Create a revision and verify it.", "Buat revisi dan verifikasi.")

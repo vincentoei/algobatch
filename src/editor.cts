@@ -36,7 +36,7 @@ export function approvedFields({ settings, questions }: Creation) {
 
 export type ModuleOperation =
   | { kind: "create", existing: Set<string>, weighted: boolean, intent: () => void, blockedBeforeClick: () => void }
-  | { kind: "reconcile", url: string, weighted: boolean, restore?: boolean }
+  | { kind: "reconcile", url: string, weighted: boolean, stage?: string, restore?: boolean }
 
 export async function runModule(page: Page, creation: Creation, operation: ModuleOperation, allocate: () => Promise<boolean>,
   verify: (picker?: boolean) => Promise<void>, checkpoint: Checkpoint, progress?: Progress): Promise<CreationResult> {
@@ -66,15 +66,30 @@ export async function runModule(page: Page, creation: Creation, operation: Modul
     }
     const editor = questionEditor(page, form, weighted, field => { evidence = field }, guard, verify)
     const ready = weighted?.title ?? form
+    let start = 0
     if (operation.kind === "reconcile") {
       url = operation.url
       const captured = editorId(url)
       if (!captured) throw Error()
-      if (!essay) {
-        if (weighted) await confirmCompany(captured)
-        return await reloadAndCompare(url)
-      }
       await reopen(page, url)
+      if (!essay) {
+        await ready.waitFor()
+        await weighted?.waitForQuestion()
+        currentQuestionUrl = await checkIdentity()
+        // A blank form alone cannot prove ownership or rule out a pending save.
+        if (!weighted || operation.stage !== "picked" || await weighted.read("Name") !== "Untitled Module") {
+          const result = await compareSaved(url, operation.stage === "entered" && !!weighted)
+          if (typeof result !== "number") return result
+          start = result
+        } else {
+          evidence = "Positions"
+          if (!await weighted.positions.isVisible() || await weighted.button(jobs[0]).count()) throw Error()
+          for (const [key, value] of Object.entries({ Minutes: "15", Difficulty: "None", Category: "", Language: "English" })) {
+            evidence = key
+            if (await weighted.read(key) !== value) throw Error()
+          }
+        }
+      }
     } else {
       if (await alerts.count() || !await allocate()) {
         operation.blockedBeforeClick()
@@ -133,41 +148,50 @@ export async function runModule(page: Page, creation: Creation, operation: Modul
         save: (target) => dispatch(target.getByRole("button", { name: save }), "saving"),
       })
     }
-    await ready.waitFor()
-    await weighted?.waitForStarter(field => { evidence = field })
-    currentQuestionUrl = await checkIdentity()
-    evidence = "Questions"
-    if (await editor.numbers.count() !== 1) throw Error()
-    if (!weighted) {
-      for (const key of textFields) {
-        evidence = key
-        if (await field(key).inputValue()) throw Error()
+    if (!start) {
+      await ready.waitFor()
+      await weighted?.waitForStarter(field => { evidence = field })
+      currentQuestionUrl = await checkIdentity()
+      evidence = "Questions"
+      if (await editor.numbers.count() !== 1) throw Error()
+      if (!weighted) {
+        for (const key of textFields) {
+          evidence = key
+          if (await field(key).inputValue()) throw Error()
+        }
       }
-    }
-    if (questions.length > 1) await editor.active(0)
-    if (questions.length > 1) question = 1
-    await editor.starter(true)
-    question = undefined
-    if (weighted) {
-      await weighted.fill(expected, field => { evidence = field })
+      if (questions.length > 1 || operation.kind === "reconcile") await editor.active(0)
+      if (questions.length > 1) question = 1
+      const initial = await editor.starter(true)
+      if (operation.kind === "reconcile") {
+        if (!initial.defaultAnswer || await confirmation.count()) throw Error()
+        await checkIdentity()
+        await guard()
+        checkpoint("restoring", url)
+      }
+      question = undefined
+      if (weighted) {
+        await weighted.fill(expected, field => { evidence = field })
+        await checkIdentity()
+      } else {
+        for (const key of textFields) {
+          evidence = key
+          await field(key).fill(expected[key])
+        }
+        for (const key of selects) {
+          evidence = key
+          await field(key).selectOption({ label: expected[key].trim() })
+        }
+      }
+      evidence = "Positions"
+      await pickPositions()
       await checkIdentity()
-    } else {
-      for (const key of textFields) {
-        evidence = key
-        await field(key).fill(expected[key])
-      }
-      for (const key of selects) {
-        evidence = key
-        await field(key).selectOption({ label: expected[key].trim() })
-      }
     }
-    evidence = "Positions"
-    await pickPositions()
-    await checkIdentity()
-    for (const [index, q] of questions.entries()) {
+    for (let index = start; index < questions.length; index++) {
+      const q = questions[index]
       question = questions.length > 1 ? index + 1 : undefined
       progress?.("writing", index + 1)
-      if (index) await advance(index, true)
+      if (index > start) await advance(index, true)
       await editor.enter(q, index === 0)
       const mismatch = await editor.compare(q)
       if (mismatch) return difference(mismatch.expected, mismatch.observed)
@@ -271,9 +295,23 @@ export async function runModule(page: Page, creation: Creation, operation: Modul
         await weighted.waitForQuestion()
       }
       currentQuestionUrl = await checkIdentity()
+      const result = await compareSaved(captured, false)
+      if (typeof result === "number") throw Error()
+      return result
+    }
+
+    async function compareSaved(captured: string, resumeEntered: boolean): Promise<CreationResult | number> {
       const persisted = await compare()
-      if (persisted) return persisted
-      for (const [index, q] of questions.entries()) {
+      const count = await editor.numbers.count()
+      if (!persisted && count !== questions.length) throw Error()
+      const partial = resumeEntered && count > 1 && count <= questions.length
+      if (persisted && !(partial && persisted.field === "Questions")) {
+        if (operation.kind === "reconcile" && operation.stage && persisted.field === "Name" && !persisted.observed) {
+          return { state: "pending", stage: operation.stage, url: captured }
+        }
+        return persisted
+      }
+      for (const [index, q] of questions.slice(0, count).entries()) {
         question = questions.length > 1 ? index + 1 : undefined
         progress?.("checking", index + 1)
         if (index) await advance(index, false)
@@ -282,10 +320,25 @@ export async function runModule(page: Page, creation: Creation, operation: Modul
         const issue = mismatch && difference(mismatch.expected, mismatch.observed)
         await checkIdentity()
         await guard()
+        // Only the last, already-opened stock question can be unfinished.
+        // Never click Add or confirm a previous question save on restart.
+        if (issue && partial && !discrepancy && index === count - 1 && await editor.untouchedNext()) {
+          if (await confirmation.count() || await editor.numbers.count() !== count) throw Error()
+          await checkIdentity()
+          await guard()
+          checkpoint("restoring", captured)
+          return index
+        }
         if (issue) discrepancy ??= issue
-        else progress?.("verified", index + 1)
+        else if (!partial) progress?.("verified", index + 1)
       }
       if (discrepancy) return discrepancy
+      if (persisted) return persisted
+      if (await editor.numbers.count() !== questions.length) throw Error()
+      if (weighted && operation.kind === "reconcile" && (!operation.stage || operation.stage === "saving")) {
+        await confirmCompany(editorId(captured)!)
+      }
+      if (partial) questions.forEach((_, index) => progress?.("verified", index + 1))
       checkpoint("verified", captured)
       return { state: "verified", url: captured }
     }

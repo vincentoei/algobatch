@@ -1775,6 +1775,103 @@ test("Single Module blocks workspace drift after approval before any creation", 
   })
 })
 
+async function mixedQuestions(path: string) {
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
+  book.getWorksheet("Modules")!.getRow(4).values =
+    ["M", "Logic 12", "New", "Multiple Choice", "", "", "", 15, "English", "Easy", "Logic", "BA"]
+  const sheet = book.getWorksheet("Multiple Choice")!
+  sheet.getRow(4).values = ["M", "Pilih\n    α + β", "Single", "One", "Two", "Three", "", "", "", "", "", "B"]
+  sheet.getRow(5).values = ["M", "Nilai ≤ Rp5.000?\n\n    x ≥ 2", "Weighted", " Ya", "Tidak", "±", "", "", "", "", "", "", 0, 2.5, 1]
+  await book.xlsx.writeFile(path)
+}
+
+async function referenceDashboard(page: Page, desktop: ElectronApplication, scenario: string) {
+  await desktop.evaluate(() => {
+    process.env.ALGOBATCH_OPERATOR = "ada@example.test"
+    process.env.ALGOBATCH_REFERENCE_MODULE = "Synthetic"
+    process.env.ALGOBATCH_REFERENCE_POSITION = "BA"
+  })
+  await connectPreview(page, desktop)
+  await changeDashboard(desktop, `sessionStorage.mode = "reference"; sessionStorage.mixed = "${scenario}"`)
+}
+
+async function restartMixed(info: import("@playwright/test").TestInfo, firstSaved: boolean,
+  inspect: (page: Page, desktop: ElectronApplication) => Promise<void>) {
+  test.setTimeout(90000)
+  const path = info.outputPath("mixed.xlsx")
+  await mixedQuestions(path)
+  for (const resume of [false, true]) {
+    await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+      await referenceDashboard(page, desktop, "confirms restart")
+      const click = (name: string) => page.getByRole("button", { name, exact: true }).click()
+      await click("New Import")
+      await page.locator('input[type=file]').setInputFiles(path)
+      await click("Continue")
+      await click("Check organization")
+      if (resume) return inspect(page, desktop)
+      await changeDashboard(desktop, 'sessionStorage.interrupt = "' + (firstSaved ? "second" : "first") + '"')
+      await click("Approve automation plan")
+      await click("Create and verify module")
+      await expect(page.getByRole("alert")).toContainText("Add option C is blocked", { timeout: 20000 })
+      await changeDashboard(desktop, 'if (sessionStorage.creates !== "1" || !sessionStorage.picked || sessionStorage.saves) throw Error("Unexpected checkpoint")')
+      await crashDesktop(desktop)
+    })
+  }
+}
+
+test("Multiple Choice restart completes the untouched stock starter on the original ID", async ({}, info) => {
+  await restartMixed(info, false, async (page, desktop) => {
+    await page.getByRole("button", { name: "Resume Run" }).click()
+    await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href", /moduleId=fresh$/, { timeout: 20000 })
+    await expectModuleSaves(desktop, 1)
+    await changeDashboard(desktop, 'if (sessionStorage.creates) throw Error("Duplicate creation")')
+  })
+})
+
+test("Multiple Choice restart keeps the saved first question and fills only the stock second question", async ({}, info) => {
+  await restartMixed(info, true, async (page, desktop) => {
+    const first = { name: "Logic 12", level: "Mudah", category: "Logic",
+      question: "Pilih\n    α + β", options: ["One", "Two", "Three"], key: 1 }
+    await changeDashboard(desktop, 'sessionStorage.picked = "original"; sessionStorage.weighted = ' + JSON.stringify(JSON.stringify(first)))
+    await page.getByRole("button", { name: "Resume Run" }).click()
+    await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href", /moduleId=fresh$/, { timeout: 20000 })
+    await expectModuleSaves(desktop, 1)
+    await changeDashboard(desktop, 'if (sessionStorage.creates || sessionStorage.overwrite || sessionStorage.picked !== "original") throw Error("Replayed saved work")')
+  })
+})
+
+for (const problem of ["manual edit", "different same-name record", "lost access"]) {
+  test("Multiple Choice restart stops for " + problem, async ({}, info) => {
+    await restartMixed(info, false, async (page, desktop) => {
+      if (problem === "lost access") {
+        await desktop.evaluate(async () => {
+          const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+          await recruiterPage.route("**/edit/weighted?moduleId=fresh", route => route.fulfill({ status: 403, contentType: "text/html", body: "<h1>Access denied</h1>" }))
+        })
+      } else {
+        const record = { name: "Logic 12", level: "Mudah", category: "Logic",
+          question: "Pilih\n    α + β", options: ["One", "Two", "Three"], key: 0,
+          second: { prompt: "Nilai ≤ Rp5.000?\n\n    x ≥ 2", rows: [[" Ya", "0"], ["Tidak", "2.5"], ["±", "1"]] } }
+        await changeDashboard(desktop, 'sessionStorage.weighted = ' + JSON.stringify(JSON.stringify(record)))
+        if (problem === "different same-name record") await changeDashboard(desktop, 'sessionStorage.staleCard = "yes"')
+      }
+      await page.getByRole("button", { name: "Resume Run" }).click()
+      const alert = page.getByRole("alert")
+      await expect(alert).toContainText(problem === "manual edit" ? "Answer · Expected B · Observed A" :
+        problem === "lost access" ? "moduleId" : "Workspace changed", { timeout: 20000 })
+      await expect(alert).toContainText("Open the original module")
+      await expect(page.getByRole("link", { name: "Verified module" })).toHaveCount(0)
+      await changeDashboard(desktop, 'if (sessionStorage.creates || sessionStorage.input || sessionStorage.picked || sessionStorage.saves) throw Error("Unexpected write")')
+      await page.getByRole("button", { name: "Back", exact: true }).click()
+      await page.getByRole("button", { name: "Run History" }).click()
+      await page.locator("summary").filter({ hasText: "Partial" }).click()
+      await expect(page.getByRole("article")).toContainText("Open the original module")
+      await expect(page.getByRole("link", { name: "Logic 12" })).toHaveAttribute("href", /show=fresh$/)
+    })
+  })
+}
+
 for (const [scenario, message] of [
   ["dismisses Lever ATS", ""],
   ["dismisses Lever ATS in Bahasa Indonesia", ""],
@@ -1805,23 +1902,10 @@ for (const [scenario, message] of [
 ]) {
   test("mixed Module " + scenario, async ({}, info) => {
     test.setTimeout(60000)
-    const book = new ExcelJS.Workbook()
-    await book.xlsx.readFile("docs/algobatch-template.xlsx", { ignoreNodes: ["dataValidations"] })
-    book.getWorksheet("Modules")!.getRow(4).values =
-      ["M", "Logic 12", "New", "Multiple Choice", "", "", "", 15, "English", "Easy", "Logic", "BA"]
-    const sheet = book.getWorksheet("Multiple Choice")!
-    sheet.getRow(4).values = ["M", "Pilih\n    α + β", "Single", "One", "Two", "Three", "", "", "", "", "", "B"]
-    sheet.getRow(5).values = ["M", "Nilai ≤ Rp5.000?\n\n    x ≥ 2", "Weighted", " Ya", "Tidak", "±", "", "", "", "", "", "", 0, 2.5, 1]
     const path = info.outputPath("mixed.xlsx")
-    await book.xlsx.writeFile(path)
+    await mixedQuestions(path)
     await withDesktop(info.outputPath("profile"), async (page, desktop) => {
-      await desktop.evaluate(() => {
-        process.env.ALGOBATCH_OPERATOR = "ada@example.test"
-        process.env.ALGOBATCH_REFERENCE_MODULE = "Synthetic"
-        process.env.ALGOBATCH_REFERENCE_POSITION = "BA"
-      })
-      await connectPreview(page, desktop)
-      await changeDashboard(desktop, `sessionStorage.mode = "reference"; sessionStorage.mixed = "${scenario}"`)
+      await referenceDashboard(page, desktop, scenario)
       const click = (name: string) => page.getByRole("button", { name, exact: true }).click({ timeout: 8000 })
       const previewBanner = scenario.startsWith("confirms") || scenario === "reports a changed final score"
       if (previewBanner) {
@@ -2150,6 +2234,7 @@ if (sessionStorage.mode === "reference") {
       const mode = find("#questions + button")
       mode.insertAdjacentHTML("afterend", "<button>" + scoringLabel + "</button>")
       const weighted = mode.nextSibling
+      if (sessionStorage.interrupt === "first") find("#add").disabled = true
       if (sessionStorage.mixed === "blocks ambiguous scoring") weighted.disabled = true
       if (sessionStorage.mixed === "blocks a late answer") {
         const [a, b] = document.querySelectorAll("tbody input[type=radio]")
@@ -2175,6 +2260,7 @@ if (sessionStorage.mode === "reference") {
       find("#add").onclick = () => {
         add()
         if (weighted.disabled) score(find("tbody").lastChild)
+        if (weighted.disabled && sessionStorage.interrupt === "second" && find("tbody").rows.length === 2) find("#add").disabled = true
         if (weighted.disabled && sessionStorage.mixed === "blocks a late option") {
           const option = find("tbody").lastChild.querySelector("input")
           option.readOnly = true
@@ -2212,12 +2298,12 @@ if (sessionStorage.mode === "reference") {
           find("tbody").replaceChildren()
           const body = frame.contentDocument.body
           body.style.whiteSpace = "pre-wrap"
-          body.innerText = saved?.second.prompt || (scoringLabel === "Penilaian Skor" ? "Write your description here ...." : "")
+          body.innerText = saved?.second?.prompt || (scoringLabel === "Penilaian Skor" ? "Write your description here ...." : "")
           if (scenario === "blocks unexpected content") body.innerText = "Existing prompt"
           if (scenario === "blocks unexpected content" || scenario === "blocks a different module") {
             body.oninput = () => sessionStorage.overwrite = "yes"
           }
-          if (saved) {
+          if (saved?.second) {
             if (scenario === "reports a missing zero") saved.second.rows[0][1] = ""
             if (scenario === "reports reordered options") saved.second.rows.unshift(saved.second.rows.splice(1, 1)[0])
             if (scenario === "reports a changed final score") saved.second.rows[2][1] = "4"
@@ -2239,15 +2325,24 @@ if (sessionStorage.mode === "reference") {
       if (saved) {
         first.after(second)
         second.onclick = advance
-      } else {
+        if (!saved.second) {
+          const edited = () => sessionStorage.overwrite = "yes"
+          document.addEventListener("input", () => { if (first.disabled) edited() })
+          find("#questions [aria-label]").onclick = edited
+          frame.addEventListener("load", () => {
+            frame.contentDocument.body.oninput = () => { if (first.disabled) edited() }
+          })
+        }
+      }
+      if (!saved?.second) {
         const save = find("#save").onclick
         // TinyMCE strips indentation following a line break outside preformatted blocks.
         function savedPrompt() {
           const body = frame.contentDocument.body
           return body.querySelector("pre") ? body.innerText : body.innerText.replace(/^( +)/gm, "")
         }
-        let previous
-        find("#questions [aria-label]").onclick = () => {
+        let previous = saved
+        if (!saved) find("#questions [aria-label]").onclick = () => {
           document.body.insertAdjacentHTML("beforeend", scoringLabel === "Penilaian Skor"
             ? '<dialog aria-modal="true"><div>Pindah Pertanyaan</div><div>Pertanyaan Anda belum disimpan. Apakah Anda ingin menyimpan pertanyaan ini terlebih dahulu?</div><button>Ya</button><button>Tidak</button><button>Batalkan</button></dialog>'
             : '<dialog aria-label="Pindah Pertanyaan"><button>Ya</button></dialog>')
@@ -3860,6 +3955,35 @@ async function crashDesktop(desktop: ElectronApplication) {
   expect(process.kill(mainPid, "SIGKILL")).toBe(true)
   await closed
 }
+
+test("Multiple Choice restart verifies manual completion after position selection without writes", async ({}, info) => {
+  test.setTimeout(60000)
+  await singleModule(info, async (page, desktop) => {
+    await changeDashboard(desktop, 'sessionStorage.fault = "waiting module"')
+    await page.getByRole("button", { name: "Create and verify module" }).click()
+    await expect.poll(() => desktop.evaluate(async () => {
+      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+      return recruiterPage.evaluate(() => sessionStorage.pickerSaved)
+    }).catch(() => undefined), { timeout: 12000 }).toBe("new-1")
+    await crashDesktop(desktop)
+  })
+  await singleModule(info, async (page, desktop) => {
+    const manual = {
+      Name: "Logic 12", Minutes: "20", Description: "Sample", Instructions: "Pick one",
+      Language: "English", Difficulty: "Easy", Category: "Logic", Positions: "BA",
+      "Randomize Questions": "No", "Randomize Options": "Yes",
+      prompt: "Choose λ\n  x", Scoring: "Single", A: "One", B: "Two", C: "Three", answer: 1,
+    }
+    await desktop.evaluate(() => { process.env.CONFLICT = "stale" })
+    await page.getByRole("button", { name: "Resume Run" }).click()
+    await expect(page.getByRole("alert")).toContainText("clear the reservation", { timeout: 12000 })
+    await desktop.evaluate(() => { delete process.env.CONFLICT })
+    await changeDashboard(desktop, 'sessionStorage["saved:new-1"] = ' + JSON.stringify(JSON.stringify(manual)))
+    await page.getByRole("button", { name: "Resume Run" }).click()
+    await expect(page.getByRole("link", { name: "Verified module" })).toHaveAttribute("href", /moduleId=new-1$/, { timeout: 12000 })
+    await changeDashboard(desktop, 'if (sessionStorage.creates || sessionStorage.pickerSaved || sessionStorage.saveClicks) throw Error("Repeated write")')
+  }, false, true)
+})
 
 for (const timing of ["before", "after"]) {
   test("restart " + timing + " Module save never repeats creation or save", async ({}, info) => {

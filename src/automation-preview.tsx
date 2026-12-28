@@ -1,6 +1,6 @@
 import { aiWarning } from "./essay-settings"
 import { assessmentCopy, coordinationCopy } from "./assessment-builder"
-import { label } from "./field-label"
+import { label, recoveryAdvice } from "./field-label"
 import { AssessmentSettingsForm, SelectionReview } from "./assessment-settings-form"
 import type { Review } from "./assessment-settings"
 import { useEffect, useState } from "react"
@@ -134,7 +134,7 @@ function RunProgress({ progress, language, open, elapsed }: {
           open(name, url)
         }}>{t[outcome.state]}</a> : t[outcome.state]}
         {(outcome.state === "pending" || outcome.state === "missing") && <p>{t.orphan}</p>}
-        {difference && <p>{t.revise}</p>}
+        {outcome.recovery ? <p>{recoveryAdvice(language)}</p> : difference && <p>{t.revise}</p>}
       </div>
     })}
     {progress.assembly && progress.assembly !== "ready" && <p role="alert">
@@ -172,8 +172,8 @@ export function AutomationPreview({ draft, language, verified, onRunning, onComp
       setProgress(previous => previous && ({ ...previous, modules: previous.modules.map(item => {
         const outcome = item.outcome
         if (outcome?.state === "difference") {
-          const { field, question, url } = outcome
-          return { ...item, outcome: { state: "missing" as const, field, question, url } }
+          const { field, question, url, recovery } = outcome
+          return { ...item, outcome: { state: "missing" as const, field, question, url, recovery } }
         }
         return outcome && "discrepancy" in outcome ? { ...item, outcome: { ...outcome, discrepancy: undefined } } : item
       }) }))
