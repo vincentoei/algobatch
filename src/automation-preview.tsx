@@ -144,7 +144,9 @@ function RunProgress({ progress, language, open, elapsed }: {
   </section>
 }
 
-export function AutomationPreview({ draft, language, verified, onRunning, onComplete }: {
+export function AutomationPreview({ onRunStarted, checkRef, draft, language, verified, onRunning, onComplete }: {
+  onRunStarted: () => void
+  checkRef: React.Ref<HTMLButtonElement>
   onComplete: () => void
   draft: WorkbookDraft, language: Language, verified: boolean, onRunning: (running: boolean) => void
 }) {
@@ -209,7 +211,7 @@ export function AutomationPreview({ draft, language, verified, onRunning, onComp
       if (interrupted?.expired) fresh.library = fresh.library.filter(item =>
         item.source !== "company" || !interrupted.ids?.includes(item.id))
       setLive(fresh)
-      if (interrupted) setRun(interrupted)
+      if (interrupted) { onRunStarted(); setRun(interrupted) }
       const next = previewPlan(draft, fresh, choices, review)
       // An allocated but unsaved Module can still have its default title.
       const target = singleCreation(next)?.settings.Name ??
@@ -267,6 +269,7 @@ export function AutomationPreview({ draft, language, verified, onRunning, onComp
       setStopping(false)
       setApproval(undefined)
       if (resume) setRun(input)
+      onRunStarted()
       onRunning(true)
       setElapsed(0)
       setStarted(performance.now())
@@ -308,7 +311,7 @@ export function AutomationPreview({ draft, language, verified, onRunning, onComp
   return <section className="space-y-3 rounded-xl border border-teal-700 p-4 text-sm wrap-anywhere">
     <h2 className="text-lg font-semibold">{t.title}</h2>
     {!progress && !run && <p>{verified ? !approval && t.safe : t.offline}</p>}
-    {verified && <Button disabled={busy} onClick={() => check(false)}>{busy ? t.busy : t.check}</Button>}
+    {verified && <Button ref={checkRef} disabled={busy} onClick={() => check(false)}>{busy ? t.busy : t.check}</Button>}
     {notice && <p role="alert">{t[notice]}</p>}
     {progress?.interrupted && !busy && <p role="status">{t[progress.interrupted]}</p>}
     {run && busy && progress?.current && (stopping ? <p role="status">{t.boundary}</p> : <div className="flex gap-2">
