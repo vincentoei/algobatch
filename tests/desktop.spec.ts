@@ -1554,8 +1554,10 @@ test("workbook approval guides keyboard users from offline review to verified pr
     await activation.press("Enter")
     await expect(page.getByLabel("Organization", { exact: true })).toBeFocused()
     await activationFixture(desktop)
+    // A fresh Windows profile can take up to 15 seconds to persist its secure storage key.
+    if (process.platform === "win32") test.setTimeout(info.timeout + 15000)
     await activate(page)
-    await expect(page.getByLabel("Recruiter email")).toBeVisible()
+    await expect(page.getByLabel("Recruiter email")).toBeVisible({ timeout: 20000 })
     await button("New Import").click()
     await expect(button("Modules · Row 4 · Language")).toHaveText("Indonesian")
     await button("Go to Algobash connection").press("Enter")
