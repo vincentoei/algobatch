@@ -144,7 +144,8 @@ function RunProgress({ progress, language, open, elapsed }: {
   </section>
 }
 
-export function AutomationPreview({ checkRef, draft, language, verified, onRunning, onComplete }: {
+export function AutomationPreview({ onRunStarted, checkRef, draft, language, verified, onRunning, onComplete }: {
+  onRunStarted: () => void
   checkRef: React.Ref<HTMLButtonElement>
   onComplete: () => void
   draft: WorkbookDraft, language: Language, verified: boolean, onRunning: (running: boolean) => void
@@ -210,7 +211,7 @@ export function AutomationPreview({ checkRef, draft, language, verified, onRunni
       if (interrupted?.expired) fresh.library = fresh.library.filter(item =>
         item.source !== "company" || !interrupted.ids?.includes(item.id))
       setLive(fresh)
-      if (interrupted) setRun(interrupted)
+      if (interrupted) { onRunStarted(); setRun(interrupted) }
       const next = previewPlan(draft, fresh, choices, review)
       // An allocated but unsaved Module can still have its default title.
       const target = singleCreation(next)?.settings.Name ??
@@ -268,6 +269,7 @@ export function AutomationPreview({ checkRef, draft, language, verified, onRunni
       setStopping(false)
       setApproval(undefined)
       if (resume) setRun(input)
+      onRunStarted()
       onRunning(true)
       setElapsed(0)
       setStarted(performance.now())

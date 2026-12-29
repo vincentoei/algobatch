@@ -2,7 +2,7 @@ import { Activation } from "./activation"
 import type { DeviceStatus } from "./device"
 import { label } from "./assessment-settings-form"
 import { ModuleLibrary } from "./module-library"
-import { Activity, useEffect, useState } from "react"
+import { Activity, useEffect, useImperativeHandle, useRef, useState } from "react"
 import type { Language } from "./preload.cjs"
 import type { Status } from "./recruiter.cjs"
 import { Button } from "./components/ui/button"
@@ -42,13 +42,20 @@ const copy = {
   },
 }
 
-export type ConnectionStep = "activate" | "retry" | "update" | "connect" | "verify" | "verified"
+export type ConnectionStep = "activate" | "retry" | "update" | "connect" | "verify" | "verified" | "review"
 
 export function Connection({ language, library, onStep, hidden, ref }: {
   hidden: boolean, onStep: (step: ConnectionStep) => void, language: Language, library: boolean
-  ref: React.Ref<HTMLElement>
+  ref: React.Ref<{ focus: () => void }>
 }) {
   const t = copy[language]
+  const section = useRef<HTMLElement>(null)
+  useImperativeHandle(ref, () => ({
+    focus() {
+      const target = section.current?.querySelector<HTMLElement>("input:enabled, [role=status][tabindex], button:enabled")
+      ;(target ?? section.current)?.focus()
+    },
+  }), [])
   const [status, setStatus] = useState<Status>({ state: "offline" })
   const [device, setDevice] = useState<DeviceStatus>()
   useEffect(() => {
@@ -64,6 +71,7 @@ export function Connection({ language, library, onStep, hidden, ref }: {
     : device.state !== "active" ? "activate"
     : busy ? "verify"
     : status.state === "offline" ? "connect"
+    : status.state === "review" ? "review"
     : status.state === "verified" ? "verified" : "verify"
   useEffect(() => onStep(step), [step, onStep])
   useEffect(() => {
@@ -88,7 +96,7 @@ export function Connection({ language, library, onStep, hidden, ref }: {
   }
 
   const active = device?.state === "active"
-  return <section ref={ref} tabIndex={-1} hidden={hidden && !status.publication && device?.state !== "unavailable" && device?.state !== "incompatible"} className="mb-5 rounded-2xl border border-slate-200 bg-white p-5">
+  return <section ref={section} tabIndex={-1} hidden={hidden && !status.publication && device?.state !== "unavailable" && device?.state !== "incompatible"} className="mb-5 rounded-2xl border border-slate-200 bg-white p-5">
     {!device ? null : device.state !== "active" ? <Activation language={language} status={device} update={setDevice} /> :
     status.state === "offline" ? <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
       event.preventDefault()
@@ -112,7 +120,7 @@ export function Connection({ language, library, onStep, hidden, ref }: {
             status.locale === "mixed" ? "Bahasa Indonesia / English" : status.locale === "id" ? "Bahasa Indonesia" : "English"].join(" · ")
           : t[status.state]}</p>}
         {status.reservationLost && <p role="alert">{t.reservationLost}</p>}
-        {status.publication && <p role="status" className="font-medium">
+        {status.publication && <p role="status" tabIndex={-1} className="font-medium">
           {status.publication.outcome === "ready" ? t.review : t[status.publication.outcome]} {status.publication.id}
         </p>}
       </div>

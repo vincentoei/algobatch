@@ -53,7 +53,8 @@ function App({ initialLanguage }: { initialLanguage: Language }) {
   const [running, setRunning] = useState(false)
   const [recoveryVersion, resetRecovery] = useState(0)
   const [step, setStep] = useState<ConnectionStep>("retry")
-  const connection = useRef<HTMLElement>(null)
+  const connection = useRef<{ focus: () => void }>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const [saving, setSaving] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
   const [current, setCurrent] = useState<Destination>()
@@ -61,10 +62,8 @@ function App({ initialLanguage }: { initialLanguage: Language }) {
   const CurrentIcon = current && icons[current]
   function openConnection() {
     flushSync(() => setCurrent(step === "update" ? "settings" : undefined))
-    const section = connection.current
-    const target = step === "update" ? document.querySelector<HTMLElement>("h1")
-      : section?.querySelector<HTMLElement>("input:enabled, [role=status], button:enabled") ?? section
-    target?.focus()
+    if (step === "update") heading.current?.focus()
+    else connection.current?.focus()
   }
   async function changeLanguage(next: Language) {
     setSaving(true)
@@ -91,7 +90,7 @@ function App({ initialLanguage }: { initialLanguage: Language }) {
             <ArrowLeft size={16} /> {t.back}
           </Button>
         )}
-        <h1 tabIndex={-1} className="mb-7 text-3xl font-semibold tracking-tight">{current ? t[current].name : t.dashboard}</h1>
+        <h1 ref={heading} tabIndex={-1} className="mb-7 text-3xl font-semibold tracking-tight">{current ? t[current].name : t.dashboard}</h1>
         <Connection hidden={!!current && current !== "library"} ref={connection} onStep={setStep} library={current === "library"} language={language} />
         <section hidden={current !== "import"} className="rounded-2xl border border-slate-200 bg-white p-8">
           <FileSpreadsheet className="mb-4 text-teal-800" size={32} />

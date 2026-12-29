@@ -111,6 +111,12 @@ test("device activation persists across restart and revocation requires a fresh 
     await page.getByLabel("Recruiter email").fill("ada@example.test")
     await page.getByRole("button", { name: "Connect to Algobash" }).click()
     await expect(page.getByText(/Could not check device access/)).toBeVisible()
+    await page.getByRole("button", { name: "New Import" }).click()
+    await chooseWorkbook(page, "Choose workbook", "docs/algobatch-sample.xlsx")
+    await page.getByRole("button", { name: "Continue" }).click()
+    await page.getByRole("button", { name: "Approve workbook" }).click()
+    await page.getByRole("button", { name: "Review device access" }).press("Enter")
+    await expect(page.getByRole("button", { name: "Retry" })).toBeFocused()
     await activationFixture(desktop)
     await page.getByRole("button", { name: "Retry" }).click()
     await expect(page.getByLabel("Recruiter email")).toBeVisible()
@@ -1519,6 +1525,10 @@ for (const [mode, scenario] of [
   })
 }
 
+async function expectNoDashboardWrites(desktop: ElectronApplication) {
+  expect(await desktop.evaluate(() => (globalThis as typeof globalThis & { writes: string[] }).writes)).toEqual([])
+}
+
 test("workbook approval guides keyboard users from offline review to verified preview", async ({}, info) => {
   await withDesktop(info.outputPath("profile"), async (page, desktop) => {
     await desktop.evaluate(({ BrowserWindow, dialog }, filePath) => {
@@ -1564,7 +1574,7 @@ test("workbook approval guides keyboard users from offline review to verified pr
     await expect(button("Check organization")).toBeFocused()
     await expect(button("Check organization")).toBeInViewport()
     await expect(button("Approve automation plan")).toHaveCount(0)
-    expect(await desktop.evaluate(() => (globalThis as typeof globalThis & { writes: string[] }).writes)).toEqual([])
+    await expectNoDashboardWrites(desktop)
   })
 })
 
@@ -1596,7 +1606,7 @@ test("Automation Preview rechecks before approval, invalidates drift and never w
     await expect(page.getByRole("status").filter({ hasText: "Select Check organization" })).toBeVisible()
     await click("Go to Automation Preview")
     await expect(page.getByRole("button", { name: "Check organization" })).toBeFocused()
-    expect(await desktop.evaluate(() => (globalThis as typeof globalThis & { writes: string[] }).writes)).toEqual([])
+    await expectNoDashboardWrites(desktop)
     await click("Check organization")
     const approve = page.getByRole("button", { name: "Approve automation plan" })
     await expect(approve).toBeDisabled()
@@ -1622,7 +1632,7 @@ test("Automation Preview rechecks before approval, invalidates drift and never w
     await click("Back to validation")
     await click("Continue")
     await expect(page.getByText(/Approved locally/)).toHaveCount(0)
-    expect(await desktop.evaluate(() => (globalThis as typeof globalThis & { writes: string[] }).writes)).toEqual([])
+    await expectNoDashboardWrites(desktop)
     await changeDashboard(desktop, 'if (localStorage.write) throw Error("Unexpected edit")')
   })
 })
@@ -3106,6 +3116,7 @@ async function batch(info: import("@playwright/test").TestInfo, counts: number[]
     await click(useIndonesian ? "Impor Baru" : "New Import")
     await page.locator('input[type=file]').setInputFiles(path)
     await click(useIndonesian ? "Lanjutkan" : "Continue")
+    if (scenario === "resume") await click(useIndonesian ? "Setujui buku kerja" : "Approve workbook")
     await click(useIndonesian ? "Periksa organisasi" : "Check organization")
     await click(useIndonesian ? "Setujui rencana otomatisasi" : "Approve automation plan")
     await click(useIndonesian ? "Buat dan verifikasi semua modul" : "Create and verify modules")
@@ -4003,6 +4014,7 @@ for (const language of ["en", "id"] as const) {
   test("pause at a Module boundary and resume after checking saved content" + (id ? " (id)" : " (en)"), async ({}, info) => {
     await batch(info, [2, 1], "resume", async (page, desktop) => {
       await page.getByRole("button", { name: id ? "Jeda proses" : "Pause Run" }).click({ timeout: 5000 })
+      await expect(page.getByRole("status").filter({ hasText: /Workbook approved on this device|Buku kerja disetujui di perangkat ini/ })).toHaveCount(0)
       await expect(page.getByText(id ? /Proses dijeda/ : /Run paused/)).toBeVisible({ timeout: 15000 })
       await changeDashboard(desktop, 'if (sessionStorage.creates !== "1" || !sessionStorage["saved:new-1"]) throw Error()')
       await page.getByRole("button", { name: id ? "Lanjutkan proses" : "Resume Run" }).click()

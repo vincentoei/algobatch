@@ -36,7 +36,7 @@ const messages = {
     next: "Continue", back: "Back to validation", approve: "Approve workbook", approved: "Workbook approved",
     steps: {
       activate: "Go to device activation", retry: "Review device access", update: "Open update settings",
-      connect: "Go to Algobash connection", verify: "View verification instructions", verified: "Go to Automation Preview",
+      connect: "Go to Algobash connection", verify: "View verification instructions", review: "View assessment status", verified: "Go to Automation Preview",
     },
     check: "Select Check organization in Automation Preview. Approve the automation plan separately before starting a run.",
     confirmation: "Workbook approved on this device. No changes have started in Algobash. You can still review and export offline.",
@@ -81,7 +81,7 @@ const messages = {
     next: "Lanjutkan", back: "Kembali ke validasi", approve: "Setujui buku kerja", approved: "Buku kerja disetujui",
     steps: {
       activate: "Buka aktivasi perangkat", retry: "Tinjau akses perangkat", update: "Buka pengaturan pembaruan",
-      connect: "Buka koneksi Algobash", verify: "Lihat petunjuk verifikasi", verified: "Buka Pratinjau Otomatisasi",
+      connect: "Buka koneksi Algobash", verify: "Lihat petunjuk verifikasi", review: "Lihat status asesmen", verified: "Buka Pratinjau Otomatisasi",
     },
     check: "Pilih Periksa organisasi di Pratinjau Otomatisasi. Setujui rencana otomatisasi secara terpisah sebelum memulai proses.",
     confirmation: "Buku kerja disetujui di perangkat ini. Belum ada perubahan yang dimulai di Algobash. Anda tetap dapat meninjau dan mengekspor secara luring.",
@@ -124,7 +124,8 @@ export function WorkbookImport({ active, language, action, step, openConnection,
   const [failed, setFailed] = useState(false)
   const [completed, setCompleted] = useState(false)
   const [review, setReview] = useState(false)
-  const [approved, setApproved] = useState(false)
+  const [approval, setApproval] = useState<"pending" | "approved" | "started">("pending")
+  const approved = approval === "approved"
   const [save, setSave] = useState<"saving" | "saved" | "failed">()
   const [editing, setEditing] = useState<{ sheet: string, address: string, row?: number, field?: string }>()
   const [repair, setRepair] = useState<{ sheet: string, code: "missing" | "extra" }>()
@@ -171,7 +172,7 @@ export function WorkbookImport({ active, language, action, step, openConnection,
   function finishEdit() {
     setEditing(undefined)
     setRepair(undefined)
-    setApproved(false)
+    setApproval("pending")
     setSave(undefined)
   }
 
@@ -388,7 +389,7 @@ export function WorkbookImport({ active, language, action, step, openConnection,
               <p>{t.guidance}</p>
             </aside>
           )}
-          {review && <AutomationPreview checkRef={check} key={recoveryVersion} onComplete={() => { setCompleted(true); setConfirmDelete(false) }} onRunning={setRunning} verified={verified && active} draft={draft} language={language} />}
+          {review && <AutomationPreview checkRef={check} onRunStarted={() => setApproval("started")} key={recoveryVersion} onComplete={() => { setCompleted(true); setConfirmDelete(false) }} onRunning={setRunning} verified={verified && active} draft={draft} language={language} />}
           {review && !verified && draft.canApplyPreset && <p className="text-sm text-amber-900">{t.availability}</p>}
           {assessment && (
             <p className="font-medium">
@@ -409,12 +410,14 @@ export function WorkbookImport({ active, language, action, step, openConnection,
             {review ? (
               <>
                 <Button variant="ghost" disabled={running} onClick={() => setReview(false)}>{t.back}</Button>
-                <Button disabled={approved} onClick={() => setApproved(true)}>{approved ? t.approved : t.approve}</Button>
-                <div className={approved ? "w-full space-y-3 rounded-lg bg-teal-50 p-4" : "sr-only"}>
-                  <p role="status" id="workbook-confirmation">{approved && <>{t.confirmation} {verified && t.check}</>}</p>
-                  {approved && <Button autoFocus aria-describedby="workbook-confirmation"
-                    onClick={() => verified ? check.current?.focus() : openConnection()}>{t.steps[step]}</Button>}
-                </div>
+                {approval !== "started" && <>
+                  <Button disabled={approved} onClick={() => setApproval("approved")}>{approved ? t.approved : t.approve}</Button>
+                  <div className={approved ? "w-full space-y-3 rounded-lg bg-teal-50 p-4" : "sr-only"}>
+                    <p role="status" id="workbook-confirmation">{approved && <>{t.confirmation} {verified && t.check}</>}</p>
+                    {approved && <Button autoFocus aria-describedby="workbook-confirmation"
+                      onClick={() => verified ? check.current?.focus() : openConnection()}>{t.steps[step]}</Button>}
+                  </div>
+                </>}
               </>
             ) : (
               <Button disabled={!preview?.ok || !modules.rows.length || !!editing} onClick={() => setReview(true)}>{t.next}</Button>
