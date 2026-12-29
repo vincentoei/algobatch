@@ -2,10 +2,11 @@ import { Updates } from "./updates"
 import { LocalData } from "./local-data-view"
 import { HistoryView } from "./history-view"
 import { DurationThreshold } from "./assessment-builder"
-import { Connection } from "./connection"
+import { Connection, type ConnectionStep } from "./connection"
 import { PresetEditor } from "./presets"
 import { RoleDirectory } from "./roles"
-import { useState } from "react"
+import { flushSync } from "react-dom"
+import { useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import {
   ArrowLeft, ArrowRight, FileSpreadsheet, History, Layers, Library, Settings, SlidersHorizontal,
@@ -51,12 +52,20 @@ function App({ initialLanguage }: { initialLanguage: Language }) {
   const [language, setLanguage] = useState(initialLanguage)
   const [running, setRunning] = useState(false)
   const [recoveryVersion, resetRecovery] = useState(0)
-  const [verified, setVerified] = useState(false)
+  const [step, setStep] = useState<ConnectionStep>("retry")
+  const connection = useRef<HTMLElement>(null)
   const [saving, setSaving] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
   const [current, setCurrent] = useState<Destination>()
   const t = messages[language]
   const CurrentIcon = current && icons[current]
+  function openConnection() {
+    flushSync(() => setCurrent(step === "update" ? "settings" : undefined))
+    const section = connection.current
+    const target = step === "update" ? document.querySelector<HTMLElement>("h1")
+      : section?.querySelector<HTMLElement>("input:enabled, [role=status], button:enabled") ?? section
+    target?.focus()
+  }
   async function changeLanguage(next: Language) {
     setSaving(true)
     try {
@@ -82,13 +91,13 @@ function App({ initialLanguage }: { initialLanguage: Language }) {
             <ArrowLeft size={16} /> {t.back}
           </Button>
         )}
-        <h1 className="mb-7 text-3xl font-semibold tracking-tight">{current ? t[current].name : t.dashboard}</h1>
-        <Connection hidden={!!current && current !== "library"} onVerified={setVerified} library={current === "library"} language={language} />
+        <h1 tabIndex={-1} className="mb-7 text-3xl font-semibold tracking-tight">{current ? t[current].name : t.dashboard}</h1>
+        <Connection hidden={!!current && current !== "library"} ref={connection} onStep={setStep} library={current === "library"} language={language} />
         <section hidden={current !== "import"} className="rounded-2xl border border-slate-200 bg-white p-8">
           <FileSpreadsheet className="mb-4 text-teal-800" size={32} />
           <p className="mb-6">{t.import.description}</p>
           <p className="mb-6 text-slate-700">{t.moduleLanguageHelp}</p>
-          <WorkbookImport running={running} setRunning={setRunning} recoveryVersion={recoveryVersion} verified={verified} active={current === "import"} language={language} action={t.import.action} />
+          <WorkbookImport running={running} setRunning={setRunning} recoveryVersion={recoveryVersion} step={step} openConnection={openConnection} active={current === "import"} language={language} action={t.import.action} />
         </section>
         {current === "import" || current === "library" ? null : current && CurrentIcon ? (
           <section className="rounded-2xl border border-slate-200 bg-white p-8">
