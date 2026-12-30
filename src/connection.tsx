@@ -1,3 +1,4 @@
+import { assessmentCopy } from "./assessment-builder"
 import { Activation } from "./activation"
 import type { DeviceStatus } from "./device"
 import { label } from "./assessment-settings-form"
@@ -20,6 +21,9 @@ const copy = {
     login: "Sign in directly in the Algobash window.",
     challenge: "Enter your verification code in Algobash.",
     paused: "Session expired. Sign in again in Algobash. If no login form appears, sign out and reconnect.",
+    unconfirmedIdentity: "You can browse Modules. To resume automation, return to the Dashboard and open the account menu.",
+    mismatch: "Stopped. The account or workspace differs. Switch back to the expected account and workspace in Algobash.",
+    restricted: "Stopped. This page is restricted. Return to the Algobash Dashboard.",
     blocked: "Stopped. Close any tutorial and open the account menu. Check the email and exact workspace name. Use English or Bahasa Indonesia.",
     cleanup: "Could not sign out completely. Retry sign-out to remove local session data.",
     failed: "Could not check Algobash. Sign out and reconnect.",
@@ -36,6 +40,9 @@ const copy = {
     login: "Masuk langsung di jendela Algobash.",
     challenge: "Masukkan kode verifikasi Anda di Algobash.",
     paused: "Sesi berakhir. Masuk kembali di Algobash. Jika formulir masuk tidak muncul, keluar lalu hubungkan kembali.",
+    unconfirmedIdentity: "Anda dapat melihat Modul. Untuk melanjutkan otomatisasi, kembali ke Dasbor dan buka menu akun.",
+    mismatch: "Dihentikan. Akun atau ruang kerja berbeda. Kembali ke akun dan ruang kerja yang sesuai di Algobash.",
+    restricted: "Dihentikan. Halaman ini dibatasi. Kembali ke Dasbor Algobash.",
     blocked: "Dihentikan. Tutup tutorial dan buka menu akun. Periksa email dan nama ruang kerja yang tepat. Gunakan bahasa Inggris atau Bahasa Indonesia.",
     cleanup: "Gagal keluar sepenuhnya. Coba keluar lagi untuk menghapus data sesi lokal.",
     failed: "Algobash tidak dapat diperiksa. Keluar lalu hubungkan kembali.",
@@ -118,7 +125,7 @@ export function Connection({ language, library, onStep, hidden, ref }: {
         {status.state !== "review" && <p role="status" tabIndex={-1} className="break-all">{status.state === "verified"
           ? [t.verified, status.identity.organization, status.identity.account,
             status.locale === "mixed" ? "Bahasa Indonesia / English" : status.locale === "id" ? "Bahasa Indonesia" : "English"].join(" · ")
-          : t[status.state]}</p>}
+          : status.state === "assemblyStopped" ? assessmentCopy[language][status.reason] : t[status.state]}</p>}
         {status.reservationLost && <p role="alert">{t.reservationLost}</p>}
         {status.publication && <p role="status" tabIndex={-1} className="font-medium">
           {status.publication.outcome === "ready" ? t.review : t[status.publication.outcome]} {status.publication.id}

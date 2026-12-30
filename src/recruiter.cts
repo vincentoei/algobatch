@@ -3,7 +3,7 @@ import { moduleKey } from "./module-key.js"
 import type { Publication, Comparison, PublicationTarget } from "./publication.js"
 import { moduleNameKey } from "./workbook-validation.js"
 import { assessmentControls, selectionControls } from "./assessment-controls.js"
-import { assembleAssessment, pickerLink } from "./assembly.cjs"
+import { assembleAssessment, pickerLink, type AssemblyResult } from "./assembly.cjs"
 import type { Assembly } from "./assessment.js"
 import { allocation, categoryField, companyMenu, closeAccount, readReference, referenceLink } from "./weighted.cjs"
 import { essayType } from "./essay.cjs"
@@ -16,10 +16,13 @@ import { chromium, type Browser, type ElementHandle, type Page } from "playwrigh
 
 const origin = "https://team2.algobash.com"
 export type Identity = { account: string, organization: string }
+type StoppedAssembly = Exclude<AssemblyResult, "ready" | "duplicate" | "previous">
 export type Status = (
-  | { state: "review" | "offline" | "login" | "challenge" | "paused" | "cleanup" | "blocked" | "failed" }
+  | { state: "review" | "offline" | "login" | "challenge" | "paused" | "cleanup" | "unconfirmedIdentity" | "mismatch" | "restricted" | "blocked" | "failed" }
+  | { state: "assemblyStopped", reason: StoppedAssembly }
   | { state: "verified", identity: Identity, locale: "en" | "id" | "mixed" }) & { publication?: Publication, reservationLost?: boolean }
 
+const tutorialSelector = ":is([data-tutorial],[data-onboarding],[data-demo])"
 const dashboard = /^\/(?:dashboard|modules|assessments)?\/?$/
 const authentication = /^\/(?:login|2fa|verify|otp|auth)\/?$/
 const modules = new Map<string, "en" | "id">([["Modules", "en"], ["Modul", "id"]])
@@ -32,12 +35,12 @@ function allowed(url: string, editor = false) {
     && !/participant|invitation|invite|candidate/i.test(target.search + target.hash)
 }
 
-type Inspection = { review?: boolean, openMenu?: boolean, library?: boolean, weighted?: boolean, pickerMenu?: ElementHandle, editor?: boolean, picker?: boolean }
+type Inspection = { manual?: boolean, review?: boolean, openMenu?: boolean, library?: boolean, weighted?: boolean, pickerMenu?: ElementHandle, editor?: boolean, picker?: boolean }
 
 async function inspect(page: Page, identity: Identity, options: Inspection = {}): Promise<Status> {
   const { library, editor, picker } = options
-  if (!allowed(page.url(), editor)) return { state: "blocked" }
-  const snapshot = await page.evaluate(({ allowMenu, weighted, pickerMenu }) => {
+  if (!allowed(page.url(), editor)) return { state: "restricted" }
+  const snapshot = await page.evaluate(({ allowMenu, weighted, pickerMenu, tutorialSelector }) => {
     const visible = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector))
       .filter(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true })
         && node.getClientRects().length && !node.closest('[hidden],[aria-hidden=true],[inert]'))
@@ -63,13 +66,13 @@ async function inspect(page: Page, identity: Identity, options: Inspection = {})
       return { opened: true, url: location.href }
     }
     return {
-      url: location.href, expired, challenge, login, overlay, organization, modules, assessments,
+      url: location.href, tutorial: visible(tutorialSelector).length > 0, expired, challenge, login, overlay, organization, modules, assessments,
       closedAccount: !accounts.length && menu.length === 1,
       assessment: visible('input[aria-label="Judul asesmen"],input[aria-label="Judul Ujian"],input[aria-label="Assessment title"]').length === 1,
       sameMenu: overlay && !accounts.length && menu.length === 1 && menu[0] === pickerMenu,
       account: accounts.length === 1 ? accounts[0] : undefined,
     }
-  }, { allowMenu: !!options.openMenu, weighted: options.weighted, pickerMenu: options.pickerMenu })
+  }, { tutorialSelector, allowMenu: !!options.openMenu, weighted: options.weighted, pickerMenu: options.pickerMenu })
   if (!allowed(snapshot.url, editor) || page.url() !== snapshot.url) return { state: "blocked" }
   if (snapshot.opened) return inspect(page, identity, { ...options, openMenu: false })
   if (snapshot.challenge) return { state: "challenge" }
@@ -85,6 +88,13 @@ async function inspect(page: Page, identity: Identity, options: Inspection = {})
     (snapshot.closedAccount || snapshot.account === identity.account) &&
     (withoutHeading || snapshot.organization === identity.organization)) return { state: "review" }
   if (options.review) return { state: "blocked" }
+  const current = new URL(snapshot.url)
+  if (options.manual && !current.searchParams.has("ca") && /^\/(?:modules|dashboard)?\/?$/.test(current.pathname)) {
+    if (snapshot.overlay || snapshot.tutorial || !moduleLanguage || !assessmentLanguage) return { state: "blocked" }
+    if ((snapshot.account && snapshot.account !== identity.account) ||
+      (snapshot.organization && snapshot.organization !== identity.organization)) return { state: "mismatch" }
+    if (!snapshot.account || !snapshot.organization) return { state: "unconfirmedIdentity" }
+  }
   const samePicker = picker && options.weighted && options.pickerMenu && snapshot.sameMenu
   if ((snapshot.overlay && !picker) || (!samePicker && snapshot.account !== identity.account) || (!withoutHeading && snapshot.organization !== identity.organization)
     || !moduleLanguage || !assessmentLanguage) return { state: "blocked" }
@@ -119,6 +129,7 @@ export class Recruiter {
   private reviewUrl?: string
   private reader?: Promise<Page>
   private handoff?: Handoff
+  private stoppedPicker?: StoppedAssembly
   private retryAt = 0
   private deferredDashboard = false
   private paymentRequired = false
@@ -170,6 +181,13 @@ export class Recruiter {
     })
     this.page = await context.newPage()
     const page = this.page
+    page.on("framenavigated", frame => {
+      if (frame === page.mainFrame()) this.stoppedPicker = undefined
+      // A denied document stays blocked until a new Dashboard navigation.
+      // The next check still needs fresh account and organization evidence.
+      if (frame === page.mainFrame() && !this.editing && !this.handoff && allowed(frame.url()) &&
+        /^\/(?:dashboard\/?)?$/.test(new URL(frame.url()).pathname)) this.denied = false
+    })
     page.on("response", response => {
       if (this.page !== page || ![401, 402, 429].includes(response.status()) || new URL(response.url()).origin !== origin) return
       if (response.frame() !== page.mainFrame() || !["document", "xhr", "fetch"].includes(response.request().resourceType())) return
@@ -286,10 +304,10 @@ export class Recruiter {
       handoff.url = undefined
       await this.connect(identity)
     }
-    return this.check(true)
+    return this.check("publication")
   }
 
-  async check(requested = false): Promise<Status> {
+  async check(mode: "session" | "publication" | "assembly" = "session"): Promise<Status> {
     if (this.cleanup) return { state: "cleanup" }
     if (!this.identity) return { state: "offline" }
     const page = this.page
@@ -303,15 +321,16 @@ export class Recruiter {
       }
       return { state: "failed", publication }
     }
-    if (this.handoff) return this.reviewStatus(page, identity, this.handoff, requested)
+    if (this.handoff) return this.reviewStatus(page, identity, this.handoff, mode === "publication")
     if (this.deferredDashboard) {
       if (Date.now() < this.retryAt) return { state: "paused" }
       await this.returnToDashboard(page)
     }
     if (page.url() !== this.reviewUrl) this.reviewUrl = undefined
-    let status: Status = this.denied ? { state: "blocked" } : await inspect(page, this.identity, {
+    let status: Status = this.denied ? { state: "restricted" } : await inspect(page, this.identity, {
+      manual: mode === "session" && !this.reviewUrl,
       // Like the library, the Module picker has an account menu but no organization heading.
-      library: this.verified && new URL(page.url()).searchParams.get("ca") === "create",
+      library: mode === "assembly" && this.verified && new URL(page.url()).searchParams.get("ca") === "create",
       openMenu: this.openMenu && !this.needsLogin, editor: !!this.reviewUrl,
       weighted: !!this.reviewUrl && !!process.env.ALGOBATCH_REFERENCE_MODULE,
     })
@@ -323,7 +342,7 @@ export class Recruiter {
     }
     const cookies = status.state === "verified" && !this.verified && !this.needsLogin
       ? await page.context().cookies(origin) : undefined
-    if (this.denied) status = { state: "blocked" }
+    if (this.denied) status = { state: "restricted" }
     else if (this.needsLogin) status = { state: "paused" }
     if (status.state === "verified") {
       if (cookies) this.store.save(this.identity, cookies)
@@ -334,7 +353,12 @@ export class Recruiter {
       this.store.clear()
       this.verified = false
       this.paused = true
-      await page.bringToFront()
+      if (status.state !== "unconfirmedIdentity") await page.bringToFront()
+    }
+    // A failed picker can lack the workspace heading. Keep the result
+    // visible without extending the active picker’s verification exception.
+    if (this.stoppedPicker && status.state === "blocked" && !this.denied) {
+      return { state: "assemblyStopped", reason: this.stoppedPicker }
     }
     if (this.paused && status.state === "login") return { state: "paused" }
     return status
@@ -425,7 +449,7 @@ export class Recruiter {
       await renew()
       await this.requireAvailability(page)
       this.openMenu = true
-      if ((await this.check()).state !== "verified") throw Error("Unverified workspace")
+      if ((await this.check("assembly")).state !== "verified") throw Error("Unverified workspace")
       await closeAccount(page)
       this.openMenu = true
     }, intent, id => checkpoint("opened", id), comparisons)
@@ -438,6 +462,9 @@ export class Recruiter {
         target: { id, title: plan.settings.Title, minutes: plan.minutes, modules: plan.modules.map(({ item }) => moduleKey(item)) },
       }
       await page.bringToFront()
+    } else if (plan.workspace.picker && result !== "duplicate" && result !== "previous" &&
+      new URL(page.url()).pathname === "/modules" && new URL(page.url()).searchParams.get("ca") === "create") {
+      this.stoppedPicker = result
     }
     return result
   }
@@ -494,7 +521,7 @@ export class Recruiter {
     const menu = page.getByRole("button", { name: /^(New Module|Module Baru|Modul Baru)$/i, expanded: false })
       .and(page.locator('[aria-haspopup="menu"]'))
     if (await menu.count()) {
-      if (await page.locator("[data-tutorial]:visible,[data-onboarding]:visible,[data-demo]:visible").count()) throw Error()
+      if (await page.locator(tutorialSelector + ":visible").count()) throw Error()
       await menu.click({ timeout: 4000 })
       await page.getByRole("button", { name: /^(Multiple Choice|Pilihan Ganda)$/i }).waitFor({ timeout: 4000 })
     }
@@ -529,19 +556,20 @@ export class Recruiter {
       }
       if (["login", "challenge", "paused"].includes(status.state)) this.needsLogin = true
       if (this.denied || this.needsLogin || status.state !== "verified" ||
-        await page.locator("[data-tutorial]:visible,[data-onboarding]:visible,[data-demo]:visible").count()) throw Error()
+        await page.locator(tutorialSelector + ":visible").count()) throw Error()
     }
     this.editing = true
     page.setDefaultTimeout(weighted ? 10000 : 4000)
     try {
       const allocate = async () => {
+        let url = page.url()
         let control = page.getByRole("button", { name: creation.settings.Type.trim() === "Essay" ? essayType : /^(Multiple Choice|Pilihan Ganda)$/i })
         if (weighted) {
-          const { link, cards } = await companyMenu(page, verify, creation.settings.Name)
+          const { link, cards, target } = await companyMenu(page, verify, creation.settings.Name)
           if (cards.some(card => moduleNameKey(card.name) === moduleNameKey(creation.settings.Name))) throw Error()
           control = link
-        }
-        const url = page.url()
+          url = target.href
+        } else if (url !== origin + "/") return false
         await control.click({ trial: true })
         await verify()
         if (operation.kind !== "create") throw Error()
@@ -549,7 +577,7 @@ export class Recruiter {
         this.allocating = weighted
         // Playwright may wait for a control. Check for late alerts and click
         // in the same browser task on both allocation paths.
-        return control.evaluate((node, { url, target }) => {
+        const clicked = await control.evaluate((node, { url, target }) => {
           if (location.href !== url || !(node instanceof HTMLElement) || !node.isConnected ||
             !node.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ||
             node.closest(":disabled,[aria-disabled=true],[inert],[hidden],[aria-hidden=true]")) return false
@@ -561,6 +589,7 @@ export class Recruiter {
           node.click()
           return true
         }, { url, target: weighted ? allocation : undefined })
+        return clicked && url
       }
       const outcome = await runModule(page, creation, operation, allocate, verify, (stage, url, opened) => {
         this.allocating = false
@@ -607,6 +636,7 @@ export class Recruiter {
   async close() {
     await this.browser?.close()
     this.handoff = undefined
+    this.stoppedPicker = undefined
     this.reviewUrl = undefined
     this.paymentRequired = this.throttled = this.deferredDashboard = false
     this.browser = this.page = this.identity = undefined

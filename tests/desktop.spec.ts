@@ -1,3 +1,4 @@
+import type { Status } from "../src/recruiter.cjs"
 import ExcelJS from "exceljs"
 import { DatabaseSync } from "node:sqlite"
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test"
@@ -955,6 +956,8 @@ async function dashboardFixture(desktop: ElectronApplication) {
               if (location.pathname === "/modules") {
                 sessionStorage.librarySession = "active"
                 dashboard()
+                if (sessionStorage.language === "id") indonesian()
+                if (sessionStorage.language === "en") english()
                 document.querySelector("[aria-label=Organization]").remove()
               } else if (sessionStorage.librarySession) {
                 dashboard()
@@ -1051,6 +1054,62 @@ async function changeDashboard(desktop: ElectronApplication, script: string) {
   }, script)
 }
 
+for (const { language, localize, modules, menu, guidance, verified } of [
+  { language: "en", localize: "english()", modules: "Modules", menu: "Account menu", guidance: /Dashboard.*account menu/, verified: "Verified" },
+  { language: "id", localize: "indonesian()", modules: "Modul", menu: "Menu akun", guidance: /Dasbor.*menu akun/, verified: "Terverifikasi" },
+]) {
+  test("idle Modules browsing and Dashboard recovery " + language, async ({}, info) => {
+    await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+      await connectPreview(page, desktop)
+      if (language === "id") {
+        await page.getByRole("button", { name: "Settings" }).click()
+        await page.getByLabel("Display language").selectOption("id")
+        await page.getByRole("button", { name: "Kembali" }).click()
+      }
+      const status = page.getByRole("status")
+      await changeDashboard(desktop, `sessionStorage.language = "${language}"; ${localize}`)
+      await recruiterClick(desktop, modules)
+      await expect(status).toHaveText(guidance)
+      expect(await page.evaluate(() => window.recruiter.workspace())).toBeNull()
+      await expectNoDashboardWrites(desktop)
+      await changeDashboard(desktop, `
+        history.pushState({}, "", "/")
+        dashboard()
+        ${localize}
+        const account = document.querySelector("header span")
+        account.hidden = true
+        const menu = document.createElement("button")
+        menu.textContent = "${menu}"
+        menu.onclick = () => { account.hidden = false }
+        account.after(menu)
+      `)
+      expect(await page.evaluate(async () => (await window.recruiter.check()).state)).toBe("unconfirmedIdentity")
+      await expect(status).toHaveText(guidance)
+      await recruiterClick(desktop, menu)
+      await expect(status).toContainText(verified)
+      await expectNoDashboardWrites(desktop)
+    })
+  })
+}
+
+test("Modules distinguishes fresh identity, mismatch, restricted pages and expiry", async ({}, info) => {
+  await withDesktop(info.outputPath("profile"), async (page, desktop) => {
+    await connectPreview(page, desktop)
+    async function check(script: string, state: Status["state"]) {
+      await changeDashboard(desktop, script)
+      expect(await page.evaluate(async () => (await window.recruiter.check()).state)).toBe(state)
+      if (state !== "verified") expect(await page.evaluate(() => window.recruiter.workspace())).toBeNull()
+      await expectNoDashboardWrites(desktop)
+    }
+    await check('history.pushState({}, "", "/modules")', "verified")
+    await check('document.querySelector("header span:last-child").remove(); document.querySelector("header span").textContent = "other@example.test"', "mismatch")
+    await check('dashboard(); document.querySelector("header span:last-child").textContent = "Example labs"', "mismatch")
+    await check('dashboard(); history.pushState({}, "", "/modules?invite=1")', "restricted")
+    await check('history.pushState({}, "", "/modules"); document.body.insertAdjacentHTML("beforeend", "<div role=alert>Sesi berakhir</div>")', "paused")
+    await check("dashboard()", "paused")
+  })
+})
+
 test("recruiter completes login and 2FA in bundled Chromium before mixed controls verify", async ({}, info) => {
   await withDesktop(info.outputPath("profile"), async (page, desktop) => {
     await connectFixture(page, desktop)
@@ -1084,7 +1143,7 @@ test("recruiter dashboard checks the account menu, organization branding and nav
     const status = page.getByRole("status")
     await expect(status).toHaveText("Verified · Example Labs · ada@example.test · Bahasa Indonesia")
     await changeDashboard(desktop, 'document.querySelector("h1").replaceWith("Example Labs")')
-    await expect(status).toContainText("Stopped")
+    await expect(status).toHaveText(/Dashboard.*account menu/)
     await changeDashboard(desktop, 'document.querySelector("img + div div").innerHTML = "<h1>Example Labs</h1>"')
     await expect(status).toContainText("Verified")
     await changeDashboard(desktop, 'document.querySelector("h1").innerText = "Other"')
@@ -1240,11 +1299,17 @@ test("wrong identity, unsupported controls, tutorials and excluded workflows sto
       await changeDashboard(desktop, 'history.replaceState({}, "", "/"); dashboard()')
     }
     await expect(status).toContainText("Verified")
+    await changeDashboard(desktop, 'document.cookie = "sid=synthetic-session; Secure; Path=/"')
     await desktop.evaluate(async () => {
       const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
       await recruiterPage.goto("https://candidate.example.test/").catch(() => {})
     })
-    await expect(status).toContainText("Stopped")
+    await expect(status).toContainText("restricted")
+    await desktop.evaluate(async () => {
+      const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+      await recruiterPage.goto("https://team2.algobash.com/")
+    })
+    await expect(status).toContainText("Verified")
     await page.getByRole("button", { name: "Sign out" }).click()
   })
 })
@@ -1323,7 +1388,8 @@ setTimeout(() => {
     if (sessionStorage.menuAlert && query === "Logic 12") {
       results.addEventListener("click", event => {
         if (event.target.textContent === "Module Baru") {
-          document.body.insertAdjacentHTML("beforeend", '<p role=alertdialog>Dashboard changed</p>')
+          if (sessionStorage.menuAlert === "navigate") history.pushState({}, "", "/modules")
+          else document.body.insertAdjacentHTML("beforeend", '<p role=alertdialog>Dashboard changed</p>')
           sessionStorage.alertShown = "yes"
         }
       })
@@ -1572,6 +1638,12 @@ test("workbook approval guides keyboard users from offline review to verified pr
     await button("New Import").click()
     await recruiterClick(desktop, "Log in")
     await recruiterClick(desktop, "Verify")
+    await expect(button("Go to Automation Preview")).toBeVisible()
+    await recruiterClick(desktop, "Modul")
+    await expect(button("View verification instructions")).toBeVisible()
+    await changeDashboard(desktop, 'history.back()')
+    await expect(button("Go to Automation Preview")).toBeVisible()
+    await expect(button("Modules · Row 4 · Language")).toHaveText("Indonesian")
     await button("Go to Automation Preview").press("Enter")
     await expect(button("Check organization")).toBeFocused()
     await expect(button("Check organization")).toBeInViewport()
@@ -1700,7 +1772,7 @@ const saveScenarios: Record<string, Record<string, string>> = {
   "late confirmation": { noToast: "yes", staleCard: "yes" },
   "wrong key": { noToast: "yes", wrongKey: "yes" },
 }
-for (const outcome of ["wrong link", "menu alert", ...Object.keys(saveScenarios), "extra question", "unexpected A", "unexpected B"]) {
+for (const outcome of ["wrong link", "manual navigation", "manual editor", "menu alert", ...Object.keys(saveScenarios), "extra question", "unexpected A", "unexpected B"]) {
   test("Single Module uses a read-only Company reference and checks " + outcome, async ({}, info) => {
     test.setTimeout(65000)
     const book = new ExcelJS.Workbook()
@@ -1732,6 +1804,8 @@ for (const outcome of ["wrong link", "menu alert", ...Object.keys(saveScenarios)
       })
       if (outcome !== "wrong link") {
         if (outcome.startsWith("unexpected")) await changeDashboard(desktop, `sessionStorage.unexpected = "${outcome.at(-1)}"`)
+        if (outcome === "manual editor") await changeDashboard(desktop, 'sessionStorage.holdEditor = "yes"')
+        if (outcome === "manual navigation") await changeDashboard(desktop, 'sessionStorage.menuAlert = "navigate"')
         if (outcome === "menu alert") await changeDashboard(desktop, 'sessionStorage.menuAlert = "yes"')
         if (outcome === "extra question") await changeDashboard(desktop, 'sessionStorage.extra = "yes"')
         if (saveScenarios[outcome]) {
@@ -1739,7 +1813,17 @@ for (const outcome of ["wrong link", "menu alert", ...Object.keys(saveScenarios)
         }
         await click("Approve automation plan")
         await click("Create and verify module")
-        if (outcome === "menu alert") {
+        if (outcome === "manual editor") {
+          await desktop.evaluate(async () => {
+            const { recruiterPage } = globalThis as unknown as { recruiterPage: Page }
+            await recruiterPage.waitForURL("https://team2.algobash.com/modules/edit/weighted", { timeout: 15000 })
+            await recruiterPage.goto("https://team2.algobash.com/modules/edit/weighted?moduleId=fresh")
+          })
+          await expect(page.getByRole("alert")).toBeVisible({ timeout: 20000 })
+          await changeDashboard(desktop, 'if (sessionStorage.picked || sessionStorage.input || sessionStorage.saves) throw Error("Wrote to manual draft")')
+          return
+        }
+        if (outcome === "menu alert" || outcome === "manual navigation") {
           await expect(page.getByRole("alert")).toContainText("Workspace changed", { timeout: 15000 })
           await changeDashboard(desktop, 'if (!sessionStorage.alertShown || sessionStorage.creates) throw Error("Unsafe allocation")')
           await changeDashboard(desktop, 'delete sessionStorage.menuAlert')
@@ -1834,6 +1918,16 @@ test("Assessment toggles cannot authorize Module creation", async ({}, info) => 
     await expect(page.getByText(/Unsupported or unresolved.*Randomize Questions.*Randomize Options/)).toBeVisible()
     await changeDashboard(desktop, 'if (sessionStorage.creates) throw Error("Unexpected allocation")')
   }, false, true)
+})
+
+test("an approved Run cannot write from Modules without current workspace evidence", async ({}, info) => {
+  await singleModule(info, async (page, desktop) => {
+    await recruiterClick(desktop, "Modul")
+    await page.getByRole("button", { name: "Create and verify module" }).click({ timeout: 3000 })
+    await expect(page.getByRole("alert")).toContainText("Could not verify the workspace")
+    await expectNoDashboardWrites(desktop)
+    await changeDashboard(desktop, 'if (sessionStorage.creates) throw Error("Unexpected creation")')
+  })
 })
 
 test("Single Module blocks workspace drift after approval before any creation", async ({}, info) => {
@@ -2166,7 +2260,7 @@ if (sessionStorage.mode === "reference") {
   document.querySelector('[aria-label=Organization]').remove()
   if (location.pathname === "/modules/edit/weighted" && !location.search) {
     sessionStorage.creates = Number(sessionStorage.creates || 0) + 1
-    location.replace("?moduleId=fresh")
+    if (!sessionStorage.holdEditor) location.replace("?moduleId=fresh")
   } else if (location.search === "?moduleId=fresh") {
     const account = document.querySelector("header span")
     account.hidden = true
