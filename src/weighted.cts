@@ -35,7 +35,7 @@ export async function companyMenu(page: Page, verify: () => Promise<void>, name:
     .and(page.locator('a[href="/modules/edit/weighted"]'))
   await link.waitFor()
   if (await link.evaluate(node => (node as HTMLAnchorElement).href) !== allocation) throw Error()
-  return { cards, menu, link }
+  return { cards, menu, link, target }
 }
 
 export async function referenceLink(page: Page, verify: () => Promise<void>, id: string, name: string) {

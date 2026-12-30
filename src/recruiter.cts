@@ -17,7 +17,7 @@ import { chromium, type Browser, type ElementHandle, type Page } from "playwrigh
 const origin = "https://team2.algobash.com"
 export type Identity = { account: string, organization: string }
 export type Status = (
-  | { state: "review" | "offline" | "login" | "challenge" | "paused" | "cleanup" | "blocked" | "failed" }
+  | { state: "review" | "offline" | "login" | "challenge" | "paused" | "cleanup" | "unconfirmedIdentity" | "mismatch" | "restricted" | "blocked" | "failed" }
   | { state: "verified", identity: Identity, locale: "en" | "id" | "mixed" }) & { publication?: Publication, reservationLost?: boolean }
 
 const dashboard = /^\/(?:dashboard|modules|assessments)?\/?$/
@@ -32,11 +32,11 @@ function allowed(url: string, editor = false) {
     && !/participant|invitation|invite|candidate/i.test(target.search + target.hash)
 }
 
-type Inspection = { review?: boolean, openMenu?: boolean, library?: boolean, weighted?: boolean, pickerMenu?: ElementHandle, editor?: boolean, picker?: boolean }
+type Inspection = { manual?: boolean, review?: boolean, openMenu?: boolean, library?: boolean, weighted?: boolean, pickerMenu?: ElementHandle, editor?: boolean, picker?: boolean }
 
 async function inspect(page: Page, identity: Identity, options: Inspection = {}): Promise<Status> {
   const { library, editor, picker } = options
-  if (!allowed(page.url(), editor)) return { state: "blocked" }
+  if (!allowed(page.url(), editor)) return { state: "restricted" }
   const snapshot = await page.evaluate(({ allowMenu, weighted, pickerMenu }) => {
     const visible = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector))
       .filter(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true })
@@ -63,7 +63,7 @@ async function inspect(page: Page, identity: Identity, options: Inspection = {})
       return { opened: true, url: location.href }
     }
     return {
-      url: location.href, expired, challenge, login, overlay, organization, modules, assessments,
+      url: location.href, tutorial: visible("[data-tutorial],[data-onboarding],[data-demo]").length > 0, expired, challenge, login, overlay, organization, modules, assessments,
       closedAccount: !accounts.length && menu.length === 1,
       assessment: visible('input[aria-label="Judul asesmen"],input[aria-label="Judul Ujian"],input[aria-label="Assessment title"]').length === 1,
       sameMenu: overlay && !accounts.length && menu.length === 1 && menu[0] === pickerMenu,
@@ -85,6 +85,14 @@ async function inspect(page: Page, identity: Identity, options: Inspection = {})
     (snapshot.closedAccount || snapshot.account === identity.account) &&
     (withoutHeading || snapshot.organization === identity.organization)) return { state: "review" }
   if (options.review) return { state: "blocked" }
+  if (options.manual) {
+    if (snapshot.overlay || snapshot.tutorial || !moduleLanguage || !assessmentLanguage) return { state: "blocked" }
+    if ((snapshot.account && snapshot.account !== identity.account) ||
+      (snapshot.organization && snapshot.organization !== identity.organization)) return { state: "mismatch" }
+    if ((!snapshot.account || !snapshot.organization) && /^\/(?:modules|dashboard)?\/?$/.test(new URL(snapshot.url).pathname)) {
+      return { state: "unconfirmedIdentity" }
+    }
+  }
   const samePicker = picker && options.weighted && options.pickerMenu && snapshot.sameMenu
   if ((snapshot.overlay && !picker) || (!samePicker && snapshot.account !== identity.account) || (!withoutHeading && snapshot.organization !== identity.organization)
     || !moduleLanguage || !assessmentLanguage) return { state: "blocked" }
@@ -286,10 +294,10 @@ export class Recruiter {
       handoff.url = undefined
       await this.connect(identity)
     }
-    return this.check(true)
+    return this.check("publication")
   }
 
-  async check(requested = false): Promise<Status> {
+  async check(mode: "session" | "publication" | "assembly" = "session"): Promise<Status> {
     if (this.cleanup) return { state: "cleanup" }
     if (!this.identity) return { state: "offline" }
     const page = this.page
@@ -303,15 +311,16 @@ export class Recruiter {
       }
       return { state: "failed", publication }
     }
-    if (this.handoff) return this.reviewStatus(page, identity, this.handoff, requested)
+    if (this.handoff) return this.reviewStatus(page, identity, this.handoff, mode === "publication")
     if (this.deferredDashboard) {
       if (Date.now() < this.retryAt) return { state: "paused" }
       await this.returnToDashboard(page)
     }
     if (page.url() !== this.reviewUrl) this.reviewUrl = undefined
-    let status: Status = this.denied ? { state: "blocked" } : await inspect(page, this.identity, {
+    let status: Status = this.denied ? { state: "restricted" } : await inspect(page, this.identity, {
+      manual: mode === "session" && !this.reviewUrl,
       // Like the library, the Module picker has an account menu but no organization heading.
-      library: this.verified && new URL(page.url()).searchParams.get("ca") === "create",
+      library: mode === "assembly" && this.verified && new URL(page.url()).searchParams.get("ca") === "create",
       openMenu: this.openMenu && !this.needsLogin, editor: !!this.reviewUrl,
       weighted: !!this.reviewUrl && !!process.env.ALGOBATCH_REFERENCE_MODULE,
     })
@@ -323,7 +332,7 @@ export class Recruiter {
     }
     const cookies = status.state === "verified" && !this.verified && !this.needsLogin
       ? await page.context().cookies(origin) : undefined
-    if (this.denied) status = { state: "blocked" }
+    if (this.denied) status = { state: "restricted" }
     else if (this.needsLogin) status = { state: "paused" }
     if (status.state === "verified") {
       if (cookies) this.store.save(this.identity, cookies)
@@ -334,7 +343,7 @@ export class Recruiter {
       this.store.clear()
       this.verified = false
       this.paused = true
-      await page.bringToFront()
+      if (status.state !== "unconfirmedIdentity") await page.bringToFront()
     }
     if (this.paused && status.state === "login") return { state: "paused" }
     return status
@@ -425,7 +434,7 @@ export class Recruiter {
       await renew()
       await this.requireAvailability(page)
       this.openMenu = true
-      if ((await this.check()).state !== "verified") throw Error("Unverified workspace")
+      if ((await this.check("assembly")).state !== "verified") throw Error("Unverified workspace")
       await closeAccount(page)
       this.openMenu = true
     }, intent, id => checkpoint("opened", id), comparisons)
@@ -535,13 +544,14 @@ export class Recruiter {
     page.setDefaultTimeout(weighted ? 10000 : 4000)
     try {
       const allocate = async () => {
+        let url = page.url()
         let control = page.getByRole("button", { name: creation.settings.Type.trim() === "Essay" ? essayType : /^(Multiple Choice|Pilihan Ganda)$/i })
         if (weighted) {
-          const { link, cards } = await companyMenu(page, verify, creation.settings.Name)
+          const { link, cards, target } = await companyMenu(page, verify, creation.settings.Name)
           if (cards.some(card => moduleNameKey(card.name) === moduleNameKey(creation.settings.Name))) throw Error()
           control = link
-        }
-        const url = page.url()
+          url = target.href
+        } else if (url !== origin + "/") return false
         await control.click({ trial: true })
         await verify()
         if (operation.kind !== "create") throw Error()
