@@ -1,3 +1,4 @@
+import { assessmentCopy } from "./assessment-builder"
 import { Activation } from "./activation"
 import type { DeviceStatus } from "./device"
 import { label } from "./assessment-settings-form"
@@ -124,7 +125,7 @@ export function Connection({ language, library, onStep, hidden, ref }: {
         {status.state !== "review" && <p role="status" tabIndex={-1} className="break-all">{status.state === "verified"
           ? [t.verified, status.identity.organization, status.identity.account,
             status.locale === "mixed" ? "Bahasa Indonesia / English" : status.locale === "id" ? "Bahasa Indonesia" : "English"].join(" · ")
-          : t[status.state]}</p>}
+          : status.state === "assemblyStopped" ? assessmentCopy[language][status.reason] : t[status.state]}</p>}
         {status.reservationLost && <p role="alert">{t.reservationLost}</p>}
         {status.publication && <p role="status" tabIndex={-1} className="font-medium">
           {status.publication.outcome === "ready" ? t.review : t[status.publication.outcome]} {status.publication.id}

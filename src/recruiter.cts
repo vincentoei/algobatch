@@ -3,7 +3,7 @@ import { moduleKey } from "./module-key.js"
 import type { Publication, Comparison, PublicationTarget } from "./publication.js"
 import { moduleNameKey } from "./workbook-validation.js"
 import { assessmentControls, selectionControls } from "./assessment-controls.js"
-import { assembleAssessment, pickerLink } from "./assembly.cjs"
+import { assembleAssessment, pickerLink, type AssemblyResult } from "./assembly.cjs"
 import type { Assembly } from "./assessment.js"
 import { allocation, categoryField, companyMenu, closeAccount, readReference, referenceLink } from "./weighted.cjs"
 import { essayType } from "./essay.cjs"
@@ -16,8 +16,10 @@ import { chromium, type Browser, type ElementHandle, type Page } from "playwrigh
 
 const origin = "https://team2.algobash.com"
 export type Identity = { account: string, organization: string }
+type StoppedAssembly = Exclude<AssemblyResult, "ready" | "duplicate" | "previous">
 export type Status = (
   | { state: "review" | "offline" | "login" | "challenge" | "paused" | "cleanup" | "unconfirmedIdentity" | "mismatch" | "restricted" | "blocked" | "failed" }
+  | { state: "assemblyStopped", reason: StoppedAssembly }
   | { state: "verified", identity: Identity, locale: "en" | "id" | "mixed" }) & { publication?: Publication, reservationLost?: boolean }
 
 const tutorialSelector = ":is([data-tutorial],[data-onboarding],[data-demo])"
@@ -86,13 +88,12 @@ async function inspect(page: Page, identity: Identity, options: Inspection = {})
     (snapshot.closedAccount || snapshot.account === identity.account) &&
     (withoutHeading || snapshot.organization === identity.organization)) return { state: "review" }
   if (options.review) return { state: "blocked" }
-  if (options.manual) {
+  const current = new URL(snapshot.url)
+  if (options.manual && !current.searchParams.has("ca") && /^\/(?:modules|dashboard)?\/?$/.test(current.pathname)) {
     if (snapshot.overlay || snapshot.tutorial || !moduleLanguage || !assessmentLanguage) return { state: "blocked" }
     if ((snapshot.account && snapshot.account !== identity.account) ||
       (snapshot.organization && snapshot.organization !== identity.organization)) return { state: "mismatch" }
-    if ((!snapshot.account || !snapshot.organization) && /^\/(?:modules|dashboard)?\/?$/.test(new URL(snapshot.url).pathname)) {
-      return { state: "unconfirmedIdentity" }
-    }
+    if (!snapshot.account || !snapshot.organization) return { state: "unconfirmedIdentity" }
   }
   const samePicker = picker && options.weighted && options.pickerMenu && snapshot.sameMenu
   if ((snapshot.overlay && !picker) || (!samePicker && snapshot.account !== identity.account) || (!withoutHeading && snapshot.organization !== identity.organization)
@@ -128,6 +129,7 @@ export class Recruiter {
   private reviewUrl?: string
   private reader?: Promise<Page>
   private handoff?: Handoff
+  private stoppedPicker?: StoppedAssembly
   private retryAt = 0
   private deferredDashboard = false
   private paymentRequired = false
@@ -180,6 +182,7 @@ export class Recruiter {
     this.page = await context.newPage()
     const page = this.page
     page.on("framenavigated", frame => {
+      if (frame === page.mainFrame()) this.stoppedPicker = undefined
       // A denied document stays blocked until a new Dashboard navigation.
       // The next check still needs fresh account and organization evidence.
       if (frame === page.mainFrame() && !this.editing && !this.handoff && allowed(frame.url()) &&
@@ -352,6 +355,11 @@ export class Recruiter {
       this.paused = true
       if (status.state !== "unconfirmedIdentity") await page.bringToFront()
     }
+    // A failed picker can lack the workspace heading. Keep the result
+    // visible without extending the active picker’s verification exception.
+    if (this.stoppedPicker && status.state === "blocked" && !this.denied) {
+      return { state: "assemblyStopped", reason: this.stoppedPicker }
+    }
     if (this.paused && status.state === "login") return { state: "paused" }
     return status
   }
@@ -454,6 +462,9 @@ export class Recruiter {
         target: { id, title: plan.settings.Title, minutes: plan.minutes, modules: plan.modules.map(({ item }) => moduleKey(item)) },
       }
       await page.bringToFront()
+    } else if (plan.workspace.picker && result !== "duplicate" && result !== "previous" &&
+      new URL(page.url()).pathname === "/modules" && new URL(page.url()).searchParams.get("ca") === "create") {
+      this.stoppedPicker = result
     }
     return result
   }
@@ -625,6 +636,7 @@ export class Recruiter {
   async close() {
     await this.browser?.close()
     this.handoff = undefined
+    this.stoppedPicker = undefined
     this.reviewUrl = undefined
     this.paymentRequired = this.throttled = this.deferredDashboard = false
     this.browser = this.page = this.identity = undefined
