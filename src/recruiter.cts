@@ -20,6 +20,7 @@ export type Status = (
   | { state: "review" | "offline" | "login" | "challenge" | "paused" | "cleanup" | "unconfirmedIdentity" | "mismatch" | "restricted" | "blocked" | "failed" }
   | { state: "verified", identity: Identity, locale: "en" | "id" | "mixed" }) & { publication?: Publication, reservationLost?: boolean }
 
+const tutorialSelector = ":is([data-tutorial],[data-onboarding],[data-demo])"
 const dashboard = /^\/(?:dashboard|modules|assessments)?\/?$/
 const authentication = /^\/(?:login|2fa|verify|otp|auth)\/?$/
 const modules = new Map<string, "en" | "id">([["Modules", "en"], ["Modul", "id"]])
@@ -37,7 +38,7 @@ type Inspection = { manual?: boolean, review?: boolean, openMenu?: boolean, libr
 async function inspect(page: Page, identity: Identity, options: Inspection = {}): Promise<Status> {
   const { library, editor, picker } = options
   if (!allowed(page.url(), editor)) return { state: "restricted" }
-  const snapshot = await page.evaluate(({ allowMenu, weighted, pickerMenu }) => {
+  const snapshot = await page.evaluate(({ allowMenu, weighted, pickerMenu, tutorialSelector }) => {
     const visible = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector))
       .filter(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true })
         && node.getClientRects().length && !node.closest('[hidden],[aria-hidden=true],[inert]'))
@@ -63,13 +64,13 @@ async function inspect(page: Page, identity: Identity, options: Inspection = {})
       return { opened: true, url: location.href }
     }
     return {
-      url: location.href, tutorial: visible("[data-tutorial],[data-onboarding],[data-demo]").length > 0, expired, challenge, login, overlay, organization, modules, assessments,
+      url: location.href, tutorial: visible(tutorialSelector).length > 0, expired, challenge, login, overlay, organization, modules, assessments,
       closedAccount: !accounts.length && menu.length === 1,
       assessment: visible('input[aria-label="Judul asesmen"],input[aria-label="Judul Ujian"],input[aria-label="Assessment title"]').length === 1,
       sameMenu: overlay && !accounts.length && menu.length === 1 && menu[0] === pickerMenu,
       account: accounts.length === 1 ? accounts[0] : undefined,
     }
-  }, { allowMenu: !!options.openMenu, weighted: options.weighted, pickerMenu: options.pickerMenu })
+  }, { tutorialSelector, allowMenu: !!options.openMenu, weighted: options.weighted, pickerMenu: options.pickerMenu })
   if (!allowed(snapshot.url, editor) || page.url() !== snapshot.url) return { state: "blocked" }
   if (snapshot.opened) return inspect(page, identity, { ...options, openMenu: false })
   if (snapshot.challenge) return { state: "challenge" }
@@ -178,6 +179,12 @@ export class Recruiter {
     })
     this.page = await context.newPage()
     const page = this.page
+    page.on("framenavigated", frame => {
+      // A denied document stays blocked until a new Dashboard navigation.
+      // The next check still needs fresh account and organization evidence.
+      if (frame === page.mainFrame() && !this.editing && !this.handoff && allowed(frame.url()) &&
+        /^\/(?:dashboard\/?)?$/.test(new URL(frame.url()).pathname)) this.denied = false
+    })
     page.on("response", response => {
       if (this.page !== page || ![401, 402, 429].includes(response.status()) || new URL(response.url()).origin !== origin) return
       if (response.frame() !== page.mainFrame() || !["document", "xhr", "fetch"].includes(response.request().resourceType())) return
@@ -503,7 +510,7 @@ export class Recruiter {
     const menu = page.getByRole("button", { name: /^(New Module|Module Baru|Modul Baru)$/i, expanded: false })
       .and(page.locator('[aria-haspopup="menu"]'))
     if (await menu.count()) {
-      if (await page.locator("[data-tutorial]:visible,[data-onboarding]:visible,[data-demo]:visible").count()) throw Error()
+      if (await page.locator(tutorialSelector + ":visible").count()) throw Error()
       await menu.click({ timeout: 4000 })
       await page.getByRole("button", { name: /^(Multiple Choice|Pilihan Ganda)$/i }).waitFor({ timeout: 4000 })
     }
@@ -538,7 +545,7 @@ export class Recruiter {
       }
       if (["login", "challenge", "paused"].includes(status.state)) this.needsLogin = true
       if (this.denied || this.needsLogin || status.state !== "verified" ||
-        await page.locator("[data-tutorial]:visible,[data-onboarding]:visible,[data-demo]:visible").count()) throw Error()
+        await page.locator(tutorialSelector + ":visible").count()) throw Error()
     }
     this.editing = true
     page.setDefaultTimeout(weighted ? 10000 : 4000)
@@ -559,7 +566,7 @@ export class Recruiter {
         this.allocating = weighted
         // Playwright may wait for a control. Check for late alerts and click
         // in the same browser task on both allocation paths.
-        return control.evaluate((node, { url, target }) => {
+        const clicked = await control.evaluate((node, { url, target }) => {
           if (location.href !== url || !(node instanceof HTMLElement) || !node.isConnected ||
             !node.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ||
             node.closest(":disabled,[aria-disabled=true],[inert],[hidden],[aria-hidden=true]")) return false
@@ -571,6 +578,7 @@ export class Recruiter {
           node.click()
           return true
         }, { url, target: weighted ? allocation : undefined })
+        return clicked && url
       }
       const outcome = await runModule(page, creation, operation, allocate, verify, (stage, url, opened) => {
         this.allocating = false

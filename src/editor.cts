@@ -2,7 +2,7 @@ import { reopen } from "./reopen.cjs"
 import { essayType, runEssay } from "./essay.cjs"
 import { errors } from "playwright-core"
 import { searchLibrary } from "./library.cjs"
-import { weightedEditor } from "./weighted.cjs"
+import { allocation, weightedEditor } from "./weighted.cjs"
 import { questionEditor, questionFields } from "./questions.cjs"
 import type { Locator, Page } from "playwright-core"
 import type { CreationResult, Difference } from "./preload.cjs"
@@ -47,7 +47,7 @@ export type ModuleOperation =
   | { kind: "create", existing: Set<string>, weighted: boolean, intent: () => void, blockedBeforeClick: () => void }
   | { kind: "reconcile", url: string, weighted: boolean, stage?: ModuleStage, opened?: OpenQuestion, restore?: boolean }
 
-export async function runModule(page: Page, creation: Creation, operation: ModuleOperation, allocate: () => Promise<boolean>,
+export async function runModule(page: Page, creation: Creation, operation: ModuleOperation, allocate: () => Promise<string | false>,
   verify: (picker?: boolean) => Promise<void>, checkpoint: Checkpoint, progress?: Progress): Promise<CreationResult> {
   const { settings } = creation
   const { questions, jobs } = approvedFields(creation)
@@ -101,14 +101,19 @@ export async function runModule(page: Page, creation: Creation, operation: Modul
         }
       }
     } else {
-      if (await alerts.count() || !await allocate()) {
+      const source = !await alerts.count() && await allocate()
+      if (!source) {
         operation.blockedBeforeClick()
         return { state: "changed" }
       }
       await page.waitForURL(target => !!editorId(target.href), { waitUntil: "commit" })
-      url = page.url()
-      const allocated = editorId(url)
-      if (!allocated || operation.existing.has(allocated)) return { state: "changed" }
+      // A manually opened draft can also have a new ID. Only follow the
+      // allocation click or the weighted editor's intermediate redirect.
+      const draft = await page.evaluate(() => ({ url: location.href, from: document.referrer }))
+      const allocated = editorId(draft.url)
+      if (!allocated || operation.existing.has(allocated) || page.url() !== draft.url ||
+        (draft.from !== source && !(weighted && draft.from === allocation))) return { state: "changed" }
+      url = draft.url
       checkpoint("created", url)
     }
     const id = editorId(url)!
